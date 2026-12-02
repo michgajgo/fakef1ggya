@@ -6,9 +6,10 @@ export type Quality = {
   twoHands: number; // share of the last ~2 s with both hands found, 0..1
 };
 
-// fists = drive, an open palm with the fingers up = DRS. There is no hand brake any more:
-// the palms are the DRS control, the keyboard keeps its own brake and reverse.
-export type Gesture = "drive" | "drs" | "none";
+// fists = drive, an open hand with the fingers up = DRS, an open hand with the fingers pointing
+// down and the back of the hand toward the camera = brake. The brake is held, not tapped: the car
+// keeps braking while the hand stays like that.
+export type Gesture = "drive" | "drs" | "brake" | "none";
 
 type Pt = { x: number; y: number };
 type Rect = { x: number; y: number; w: number; h: number };
@@ -25,7 +26,8 @@ export type VisionState = {
   lean: number; // body lean, degrees (+ = right)
   grip: number; // 0 open palms .. 1 fists
   gesture: Gesture;
-  drs: boolean; // an open palm is asking for DRS
+  drs: boolean; // an open hand with the fingers up is asking for DRS
+  brake: boolean; // an open hand with the fingers down (back of the hand showing) is braking
   fps: number;
   latency: number; // ms the tracker needs per frame
   lostFor: number; // ms since hands were last seen
@@ -84,7 +86,7 @@ export type Sensitivity = keyof typeof SENSITIVITY;
 
 export class Vision {
   state: VisionState = {
-    ready: false, hands: 0, source: "none", steer: 0, rawAngle: 0, angle: 0, center: 0, lean: 0, grip: 1, gesture: "none", drs: false,
+    ready: false, hands: 0, source: "none", steer: 0, rawAngle: 0, angle: 0, center: 0, lean: 0, grip: 1, gesture: "none", drs: false, brake: false,
     fps: 0, latency: 0, lostFor: 0, points: [], shoulders: null, wheel: null, zoom: null, mode: "worker",
     quality: { light: "ok", distance: null, twoHands: 0 },
   };
@@ -588,18 +590,26 @@ export class Vision {
       s.grip = grips.reduce((a, b) => a + b, 0) / grips.length;
       // fingers of tiny far-away hands are too blurry to read: keep the last gesture then
       if (size >= 0.03) {
-        // DRS: any open palm, wherever it is held, as long as the fingers point up. A hand
-        // lying flat on the wheel is not a DRS request, and a fist never is.
-        const openUp = hands.some((l, k) => this.open[sides[k]] && P(l[12]).y < P(l[0]).y - handSize(l, P) * 0.15);
-        cand = openUp ? "drs" : "drive";
+        // DRS: any open hand, wherever it is held, as long as the fingers point up. Brake: an
+        // open hand with the fingers well below the wrist, which is the hand turned so the back
+        // faces the camera with the fingers hanging down. A fist on the wheel is neither, and a
+        // hand lying flat is neither: only a clear up/down reach counts.
+        const up = (l: number[][]) => P(l[12]).y < P(l[0]).y - handSize(l, P) * 0.15;
+        const down = (l: number[][]) => P(l[12]).y > P(l[0]).y + handSize(l, P) * 0.45;
+        const openUp = hands.some((l, k) => this.open[sides[k]] && up(l));
+        const openDown = hands.some((l, k) => this.open[sides[k]] && down(l));
+        cand = openDown ? "brake" : openUp ? "drs" : "drive";
       }
     }
     if (cand !== this.candidate) { this.candidate = cand; this.candSince = now; }
-    // a palm must be held a moment before the wing opens, so a loose landmark cannot tap DRS
-    const hold = cand === "drs" ? 180 : cand === "none" ? 600 : 110;
+    // a palm must be held a moment before the wing opens, so a loose landmark cannot tap DRS;
+    // the brake answers quickly in both directions, because a late release is a lost corner
+    const brake = cand === "brake" || this.gesture === "brake";
+    const hold = cand === "none" ? 600 : brake ? 100 : 180;
     if (cand !== this.gesture && now - this.candSince >= hold) this.gesture = cand;
     s.gesture = this.gesture;
     s.drs = this.gesture === "drs";
+    s.brake = this.gesture === "brake";
   }
 
   calibrate() {
