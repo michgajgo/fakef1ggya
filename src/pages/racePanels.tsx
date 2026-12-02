@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useEffect, useState } from "react";
 import { RaceCtx } from "./raceCtx";
 import CameraView from "../components/CameraView";
 import { PART_NAMES, fmtTime } from "../game/engine";
@@ -11,6 +11,15 @@ import { CheckPanel, DamagePanel, GESTURE_TEXT, MicIcon, PracticeResults, RADIO_
 export function RacePanels() {
   const c = useContext(RaceCtx);
   const { LEVELS, WEATHER, afterPose, allReady, assist, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather } = c;
+  // On a phone (or on a keyboard without a camera) DRS is a button rather than a hand signal.
+  // The engine reads the same key the keyboard uses, so a tap toggles it on and off.
+  const [touchDrs, setTouchDrs] = useState(false);
+  useEffect(() => () => { keys.current.KeyD = false; }, [keys]);
+  const toggleDrs = () => {
+    const next = !touchDrs;
+    setTouchDrs(next);
+    keys.current.KeyD = next;
+  };
   return (
     <>
       {/* tyre + pit */}
@@ -393,6 +402,10 @@ export function RacePanels() {
               ))}
             </div>
           ))}
+          <button type="button" onClick={toggleDrs} aria-pressed={touchDrs} aria-label="DRS 열기 또는 닫기"
+            className={`h-16 min-w-16 select-none rounded-full px-4 text-base font-bold backdrop-blur ${touchDrs ? "bg-[#2bd46b]/80 text-[#06210f]" : hud?.drs.available ? "bg-[#f5c518]/70 text-[#241d00]" : "bg-white/15"}`}>
+            DRS
+          </button>
         </div>
       )}
 
