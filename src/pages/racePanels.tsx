@@ -391,21 +391,26 @@ export function RacePanels() {
 
       {/* touch controls */}
       {phase === "racing" && !camReady && (
-        <div className="absolute inset-x-0 bottom-32 hidden justify-between px-3 max-md:flex pointer-coarse:flex [@media(max-height:640px)]:bottom-6 [@media(max-height:640px)]:px-6">
-          {[[["ArrowLeft", "◀", "왼쪽"], ["ArrowRight", "▶", "오른쪽"]], [["ArrowDown", "브레이크", "브레이크 (멈춘 뒤 계속 누르면 후진)"]]].map((group, g) => (
-            <div key={g} className="flex gap-3">
-              {group.map(([code, label, aria]) => (
-                <button key={code} aria-label={aria} className="h-16 min-w-16 select-none rounded-full bg-white/15 px-4 text-lg font-bold backdrop-blur active:bg-white/30"
-                  onTouchStart={(e) => { e.preventDefault(); keys.current[code] = true; }} onTouchEnd={() => { keys.current[code] = false; }} onTouchCancel={() => { keys.current[code] = false; }}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          ))}
-          <button type="button" onClick={toggleDrs} aria-pressed={touchDrs} aria-label="DRS 열기 또는 닫기"
-            className={`h-16 min-w-16 select-none rounded-full px-4 text-base font-bold backdrop-blur ${touchDrs ? "bg-[#2bd46b]/80 text-[#06210f]" : hud?.drs.available ? "bg-[#f5c518]/70 text-[#241d00]" : "bg-white/15"}`}>
-            DRS
-          </button>
+        <div className="absolute inset-x-0 bottom-32 hidden items-end justify-between px-3 max-md:flex pointer-coarse:flex [@media(max-height:640px)]:bottom-6 [@media(max-height:640px)]:px-6">
+          <div className="flex gap-3">
+            {([["ArrowLeft", "◀", "왼쪽"], ["ArrowRight", "▶", "오른쪽"]] as const).map(([code, label, aria]) => (
+              <button key={code} aria-label={aria} className="h-16 min-w-16 select-none rounded-full bg-white/15 px-4 text-lg font-bold backdrop-blur active:bg-white/30"
+                onTouchStart={(e) => { e.preventDefault(); keys.current[code] = true; }} onTouchEnd={() => { keys.current[code] = false; }} onTouchCancel={() => { keys.current[code] = false; }}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {/* brake sits under DRS on the right thumb, where the other driving buttons are */}
+          <div className="flex flex-col items-center gap-2">
+            <button type="button" onClick={toggleDrs} aria-pressed={touchDrs} aria-label="DRS 열기 또는 닫기"
+              className={`h-16 min-w-16 select-none rounded-full px-4 text-base font-bold backdrop-blur ${touchDrs ? "bg-[#2bd46b]/80 text-[#06210f]" : hud?.drs.available ? "bg-[#f5c518]/70 text-[#241d00]" : "bg-white/15"}`}>
+              DRS
+            </button>
+            <button aria-label="브레이크 (멈춘 뒤 계속 누르면 후진)" className="h-16 min-w-16 select-none rounded-full bg-white/15 px-4 text-base font-bold backdrop-blur active:bg-white/30"
+              onTouchStart={(e) => { e.preventDefault(); keys.current.ArrowDown = true; }} onTouchEnd={() => { keys.current.ArrowDown = false; }} onTouchCancel={() => { keys.current.ArrowDown = false; }}>
+              브레이크
+            </button>
+          </div>
         </div>
       )}
 

@@ -1409,15 +1409,17 @@ export class Race {
         drawDisplay(p.rig.display, gear, Math.round(Math.abs(p.v) * 3.6), Math.max(0, Math.min(1, (this.rpm - 6000) / 6000)), p.dmg.fl + p.dmg.fr + p.dmg.rw > 0.3);
       }
     } else {
-      // cockpit: inside the body, so braking dives and kerbs are felt a little (the driver's view)
+      // cockpit: the driver's eye sits just below the halo hoop, which puts the arch overhead and
+      // the top of the wheel in the lower third of the frame like the broadcast onboard. The old
+      // eye was above the helmet, so the halo all but disappeared and the view read as a nose cam.
       const body = p.rig.body;
       root.updateMatrixWorld(true);
-      const eye = body.localToWorld(this.tmpEye.set(0, 0.93, 0.17));
-      const look = body.localToWorld(this.tmpLook.set(0, 0.78, 20));
+      const eye = body.localToWorld(this.tmpEye.set(0, 0.88, 0.09));
+      const look = body.localToWorld(this.tmpLook.set(0, 0.37, 22));
       cam.position.copy(eye).add(jitter.multiplyScalar(0.15));
       cam.lookAt(look);
       cam.near = 0.1;
-      cam.fov += (74 + Math.max(0, p.v) * 0.06 - cam.fov) * (1 - Math.exp(-dt * 4));
+      cam.fov += (76 + Math.max(0, p.v) * 0.05 - cam.fov) * (1 - Math.exp(-dt * 4));
       this.camInit = false;
       if (p.rig.display && performance.now() - this.displayT > 66) {
         this.displayT = performance.now();

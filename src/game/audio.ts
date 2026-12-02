@@ -32,13 +32,16 @@ export class EngineAudio {
   private muted = false;
   private ducked = false;
   private wantRun = false;
-  private prevThrottle = 0;
   // while a gear change ducks the exhaust, update() must not schedule the gain back up
   private cutUntil = 0;
+  // parameter automation runs at 60 Hz: scheduling every AudioParam at 120 fps was enough
+  // main-thread audio work to make phones stutter
+  private lastCtl = -1;
 
   constructor() {
-    // interactive latency: throttle and note should not be a beat apart on a phone
-    const ctx = (this.ctx = new AudioContext({ latencyHint: "interactive" }));
+    // the browser's default buffer: asking for the smallest one made a busy tablet underrun
+    // (the crackle between notes), and the difference in latency is not audible in the car
+    const ctx = (this.ctx = new AudioContext());
     this.master = ctx.createGain();
     this.master.gain.value = 0.6;
     // A gentle glue, not a wall. The old -12 dB / 8:1 limiter was working on almost every
@@ -99,10 +102,10 @@ export class EngineAudio {
     this.wind = ctx.createGain(); this.wind.gain.value = 0;
     noise.connect(this.windF).connect(this.wind).connect(this.master);
     // the thin rush of air over the halo and wing mirrors, which only arrives at speed
-    const hf = ctx.createBiquadFilter(); hf.type = "highpass"; hf.frequency.value = 5200;
+    const hf = ctx.createBiquadFilter(); hf.type = "highpass"; hf.frequency.value = 4800;
     this.hiss = ctx.createGain(); this.hiss.gain.value = 0;
     noise.connect(hf).connect(this.hiss).connect(this.master);
-    this.scrubF = ctx.createBiquadFilter(); this.scrubF.type = "bandpass"; this.scrubF.frequency.value = 2400; this.scrubF.Q.value = 3;
+    this.scrubF = ctx.createBiquadFilter(); this.scrubF.type = "bandpass"; this.scrubF.frequency.value = 2200; this.scrubF.Q.value = 1.1;
     this.scrub = ctx.createGain(); this.scrub.gain.value = 0;
     noise.connect(this.scrubF).connect(this.scrub).connect(this.master);
     const cf = ctx.createBiquadFilter(); cf.type = "lowpass"; cf.frequency.value = 700;
@@ -118,7 +121,7 @@ export class EngineAudio {
     const rlb = ctx.createBiquadFilter(); rlb.type = "lowpass"; rlb.frequency.value = 420; rlb.Q.value = 0.7;
     this.rainLow = ctx.createGain(); this.rainLow.gain.value = 0;
     noise.connect(rlb).connect(this.rainLow).connect(this.master);
-    const rpb = ctx.createBiquadFilter(); rpb.type = "bandpass"; rpb.frequency.value = 2600; rpb.Q.value = 0.8;
+    const rpb = ctx.createBiquadFilter(); rpb.type = "bandpass"; rpb.frequency.value = 2200; rpb.Q.value = 0.6;
     this.rainPatter = ctx.createGain(); this.rainPatter.gain.value = 0;
     noise.connect(rpb).connect(this.rainPatter).connect(this.master);
     // slow, shallow movement: rain gets heavier and lighter as squalls pass over
@@ -137,6 +140,8 @@ export class EngineAudio {
 
   update(rpm: number, throttle: number, speed: number, slip: number, crowd: number) {
     const t = this.ctx.currentTime;
+    if (t - this.lastCtl < 1 / 60) return;
+    this.lastCtl = t;
     const f = (rpm / 60) * 3; // 6 cylinders, 3 firings per revolution
     this.o1.frequency.setTargetAtTime(f / 2, t, 0.02);
     this.o2.frequency.setTargetAtTime(f / 2, t, 0.02);
@@ -152,19 +157,18 @@ export class EngineAudio {
     if (t >= this.cutUntil) this.eng.gain.setTargetAtTime(0.09 + throttle * 0.17, t, 0.05);
     this.windF.frequency.setTargetAtTime(300 + speed * 12, t, 0.1);
     this.wind.gain.setTargetAtTime(Math.min(0.22, (speed / 95) ** 2 * 0.22), t, 0.1);
-    this.hiss.gain.setTargetAtTime(Math.min(0.045, Math.max(0, speed - 40) / 260), t, 0.15);
+    this.hiss.gain.setTargetAtTime(Math.min(0.03, Math.max(0, speed - 40) / 300), t, 0.15);
     // tyre scrub: a band that rises with the slide, so a lock-up is a squeal and a small slip is a hiss
-    this.scrubF.frequency.setTargetAtTime(1800 + Math.min(1, slip) * 2200, t, 0.08);
-    this.scrub.gain.setTargetAtTime(Math.min(0.18, slip * 0.25), t, 0.05);
+    // a wide, soft band: a narrow high-Q peak here squealed like an electrical hiss when the
+    // tyres slid a little on every corner
+    this.scrubF.frequency.setTargetAtTime(1200 + Math.min(1, slip) * 1500, t, 0.08);
+    this.scrub.gain.setTargetAtTime(Math.min(0.12, slip * 0.16), t, 0.05);
     this.crowd.gain.setTargetAtTime(crowd * 0.12, t, 0.3);
     // turbo: spools in above ~7000 rpm and only sings while the throttle is down
     const spool = Math.max(0, Math.min(1, (rpm - 7000) / 5500));
     this.turbo.frequency.setTargetAtTime(1500 + spool * 4200, t, 0.12);
     this.turboF.frequency.setTargetAtTime(1500 + spool * 4200, t, 0.12);
     this.turboG.gain.setTargetAtTime(spool * throttle * 0.045, t, 0.1);
-    // lifting off high up the revs: the unburnt fuel cracks in the exhaust on the overrun
-    if (this.prevThrottle > 0.5 && throttle < 0.15 && rpm > 6000) this.crackle(0.9);
-    this.prevThrottle = throttle;
   }
 
   shift() {
@@ -176,8 +180,6 @@ export class EngineAudio {
     else g.cancelScheduledValues(t);
     g.setTargetAtTime(0.035, t, 0.012);
     this.cutUntil = t + 0.11;
-    // a soft pop after the cut: the exhaust reloading as the next gear goes in
-    this.crackle(0.5, 0.09);
   }
 
   thud(power: number) {
@@ -202,7 +204,7 @@ export class EngineAudio {
     const t = this.ctx.currentTime, k = Math.max(0, Math.min(1, level));
     this.rainG.gain.setTargetAtTime(k * 0.075, t, 0.5);
     this.rainLow.gain.setTargetAtTime(k * 0.05, t, 0.6);
-    this.rainPatter.gain.setTargetAtTime(k * 0.024, t, 0.5);
+    this.rainPatter.gain.setTargetAtTime(k * 0.016, t, 0.5);
     // no movement at all when it is dry, or the LFO alone would leave a faint patter playing
     this.rainLfoGain.gain.setTargetAtTime(k * 0.008, t, 0.5);
   }
@@ -225,43 +227,12 @@ export class EngineAudio {
       g.gain.exponentialRampToValueAtTime(0.0008, t + 1.4 + Math.random() * 1.6);
       setTimeout(() => { try { g.disconnect(); f.disconnect(); } catch { /* already gone */ } }, 4200);
     }
-    // a close strike has a sharp crack on top of the rumble
-    if (power > 0.8) {
-      const f = ctx.createBiquadFilter(); f.type = "highpass"; f.frequency.value = 900;
-      const g = ctx.createGain();
-      this.noise.connect(f).connect(g).connect(this.master);
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.15 * power, t0 + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.28);
-      setTimeout(() => { try { g.disconnect(); f.disconnect(); } catch { /* already gone */ } }, 1200);
-    }
   }
 
   mute(m: boolean) { this.muted = m; this.level(); }
 
   // quieter while the engineer talks, so the voice stays clear
   duck(on: boolean) { this.ducked = on; this.level(); }
-
-  // A few short bursts of filtered noise: the crackle of fuel in the exhaust on the overrun.
-  // Each burst gets its own filter and gain, torn down again afterwards, so the bed stays clean.
-  private crackle(amount: number, spread = 0.11) {
-    const ctx = this.ctx;
-    const n = 2 + Math.floor(Math.random() * 3);
-    for (let k = 0; k < n; k++) {
-      const t = ctx.currentTime + k * spread * (0.5 + Math.random());
-      const g = ctx.createGain();
-      const f = ctx.createBiquadFilter();
-      f.type = "bandpass";
-      f.frequency.value = 900 + Math.random() * 1400;
-      f.Q.value = 1.4;
-      this.noise.connect(f).connect(g).connect(this.master);
-      const peak = 0.05 + Math.random() * 0.05;
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(peak * amount, t + 0.006);
-      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.07 + Math.random() * 0.06);
-      setTimeout(() => { try { g.disconnect(); f.disconnect(); } catch { /* already gone */ } }, 500);
-    }
-  }
 
   // bodywork grinding along the road after a hit
   private hit(power: number) {
