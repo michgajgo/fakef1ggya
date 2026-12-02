@@ -1,0 +1,39 @@
+name: Apply audio, camera and touch patch
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Patch tarball URL
+        required: true
+      sha256:
+        description: SHA-256 of the tarball
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+      - name: Fetch, verify, unpack
+        env:
+          PATCH_URL: ${{ inputs.url }}
+          PATCH_SHA: ${{ inputs.sha256 }}
+        run: |
+          curl -fsSL "$PATCH_URL" -o /tmp/patch.tgz
+          echo "$PATCH_SHA  /tmp/patch.tgz" | sha256sum -c -
+          tar -xzf /tmp/patch.tgz -C .
+      - name: Commit and push
+        run: |
+          git config user.name "codebuff"
+          git config user.email "codebuff@users.noreply.github.com"
+          git rm -q .github/workflows/apply-patch.yml
+          git add -A src
+          git commit -m "Remove audio crackle, open on cockpit view and move brake under DRS"
+          git push origin HEAD:main
