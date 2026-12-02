@@ -17,7 +17,7 @@ export function loadTrack(id: string) {
 
 // Grip and power model shared by the AI speed profile and the player car.
 export const PHYS = {
-  top: 101, // m/s ≈ 364 km/h
+  top: 360 / 3.6, // m/s ≈ 360 km/h: the fastest straight-line speed in the game
   latBase: 31, // a little more corner grip than before: the camera steering needs to bite
   latAero: 0.0052,
   brakeBase: 14,
@@ -31,12 +31,14 @@ export const brakeLimit = (v: number) => PHYS.brakeBase + PHYS.brakeAero * v * v
 // dragMul < 1 is the DRS flap: the same car pushes a little less air on a straight
 export const accelLimit = (v: number, dragMul = 1) => Math.min(PHYS.tractionMax, PHYS.power / Math.max(v, 1)) - PHYS.drag * v * v * dragMul - 0.12;
 
-// Hard speed ceilings, in m/s. The Apex car tops out at 330 km/h on its own and 365 km/h with the
-// DRS flap open; the rest of the grid sits a little lower, and their wing is worth less.
-export const TOP_SPEED = 330 / 3.6;
-export const TOP_SPEED_DRS = 365 / 3.6;
-export const RIVAL_TOP = 324 / 3.6;
-export const RIVAL_TOP_DRS = 338 / 3.6;
+// Hard speed ceilings, in m/s. A modern F1 car tops out around 330–360 km/h on a long straight
+// (lap averages are far lower: 160–260 km/h depending on the circuit), and the DRS flap is worth
+// about 15 km/h at the end of a straight. The Apex car sits at the top of that window, the rest
+// of the grid a little below it.
+export const TOP_SPEED = 345 / 3.6;
+export const TOP_SPEED_DRS = 360 / 3.6; // +15 km/h with the flap open
+export const RIVAL_TOP = 335 / 3.6;
+export const RIVAL_TOP_DRS = 350 / 3.6; // +15 km/h
 
 export class Track {
   n: number;
