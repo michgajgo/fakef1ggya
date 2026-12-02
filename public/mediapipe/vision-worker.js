@@ -21,9 +21,11 @@ async function load(src, prefer) {
       baseOptions: { modelAssetPath: src.hand, delegate },
       runningMode: "VIDEO",
       numHands: 2,
-      minHandDetectionConfidence: 0.16,
-      minHandPresenceConfidence: 0.16,
-      minTrackingConfidence: 0.14,
+      // the same forgiving thresholds as the main-thread path: hands at arm's length, or a player
+      // sitting back from the camera, are worth far more than the odd loose landmark
+      minHandDetectionConfidence: 0.12,
+      minHandPresenceConfidence: 0.12,
+      minTrackingConfidence: 0.12,
     });
     pose = await Vision.PoseLandmarker.createFromOptions(files, {
       baseOptions: { modelAssetPath: src.pose, delegate },
