@@ -147,10 +147,15 @@ export function fmtTime(t: number) {
   return `${m}:${s.toFixed(3).padStart(6, "0")}`;
 }
 
-// How much lateral grip the wheel may ask for, as a multiple of what the tyres have. Above 1 the
-// car washes wide when the wheel is wound on; at 1.6 the front bites and the car follows the
-// wheel to the limit instead of ploughing on.
 const STEER_BITE = 1.6;
+const MAX_STEER_CURVATURE = 0.185; // about a 5.4 m radius at low speed
+
+function playerLateralLimit(speed: number) {
+  // Give the player more front-end grip in slower corners, tapering the gain
+  // as speed rises so small corrections still feel controlled on fast straights.
+  const highSpeed = Math.max(0, Math.min(1, (speed - 32) / 48));
+  return latLimit(speed) * (1.18 - highSpeed * 0.10);
+}
 const SPRAY_C = new THREE.Color(), SPRAY_W = new THREE.Color(0.9, 0.92, 0.95);
 // Apex GP (F1 The Movie) puts a little more straight-line speed on the car than the rest of the grid
 const teamBoost = (team: number) => (TEAMS[team]?.id === "apex" ? 1.035 : 1);
@@ -834,7 +839,7 @@ export class Race {
       const dGoal = tr.sample(tr.raceD, c.s + look);
       const kWant = tr.sample(tr.raceK, c.s + look * 0.5) + ((dGoal - c.d) * 2) / (look * look) - (c.psi * 2) / look;
       const v2a = Math.max(c.v * c.v, 1);
-      const kMaxA = Math.min(0.155, (STEER_BITE * latLimit(c.v)) / v2a);
+      const kMaxA = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v)) / v2a);
       steer = Math.max(-1, Math.min(1, -kWant / kMaxA));
     } else if (this.human && this.phase === "racing") steer = this.humanSteer(c, dt);
     if (this.input.auto) {
@@ -867,7 +872,9 @@ export class Race {
     const v2 = Math.max(c.v * c.v, 1);
     // Full lock asks for a tighter arc and the tyres below allow more of it, so turning the
     // hands in a corner actually turns the car instead of running wide.
-    const kMax = Math.min(0.155, (STEER_BITE * latLimit(c.v)) / v2);
+    const lateralLimit = playerLateralLimit(c.v);
+    const kMax = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * lateralLimit) / v2);
+    const turnIn = Math.min(1, Math.abs(steer) / 0.55);
     if (this.input.steerAssist && !this.autopilot && c.v > 1 && !off) {
       const handFade = 1 - Math.min(1, Math.abs(steer) / 0.45);
       // Match the car's lane curvature when the wheel is centred. The racing line can
@@ -886,11 +893,11 @@ export class Race {
       }
       steer = Math.max(-1, Math.min(1, steer - assistedK / kMax));
     }
-    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * 18));
+    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (18 + 5 * turnIn)));
     const kCmd = -c.steer * kMax;
     // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a little
     const longUse = Math.min(1, (brake * brakeLimit(c.v)) / Math.max(1, brakeLimit(c.v) * 1.25));
-    const kGrip = (latLimit(c.v) * gripMul * Math.max(0.72, Math.sqrt(1 - longUse * longUse))) / v2;
+    const kGrip = (lateralLimit * gripMul * Math.max(0.72, Math.sqrt(1 - longUse * longUse))) / v2;
     let kAct = kCmd;
     this.slip = 0;
     if (Math.abs(kCmd) > kGrip && c.v > 0) {
@@ -902,7 +909,7 @@ export class Race {
     }
     // Let the tyres take up the steering smoothly. Use the same tangent as the
     // rendered car so crossing a track sample cannot inject its own turn.
-    c.kYaw += (kAct - c.kYaw) * (1 - Math.exp(-dt * 12));
+    c.kYaw += (kAct - c.kYaw) * (1 - Math.exp(-dt * (12 + 4 * turnIn)));
     const sDot = (c.v * Math.cos(c.psi)) / Math.max(0.2, 1 - kT * c.d);
     const nextS = c.s + sDot * dt;
     const trackTurn = tr.heading(nextS) - tr.heading(c.s);

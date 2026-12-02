@@ -79,7 +79,7 @@ const deg = (dy: number, dx: number) => (Math.atan2(dy, dx) * 180) / Math.PI;
 
 // degrees of hand turn for full lock: a racing wheel does not need a quarter turn
 // (the camera reads a smaller twist more reliably than a big one)
-export const SENSITIVITY = { low: 52, normal: 38, high: 28 } as const;
+export const SENSITIVITY = { low: 46, normal: 31, high: 23 } as const;
 export type Sensitivity = keyof typeof SENSITIVITY;
 
 export class Vision {
@@ -554,8 +554,8 @@ export class Vision {
       // straight ahead and tiny turns at the edge of the neutral zone.
       this.wheelCentered = Math.abs(a) <= dead + (this.wheelCentered ? 0.8 : 0);
       a = this.wheelCentered ? 0 : Math.sign(a) * Math.max(0, Math.abs(a) - dead);
-      // linear: every degree of hand turn moves the wheel the same amount
-      s.steer = clamp(a / (this.maxAngle - dead - (play - 1.2)), -1, 1);
+      // Scale the turn outside neutral so the selected angle reaches full steering.
+      s.steer = clamp(a / (this.maxAngle - dead - play), -1, 1);
     } else {
       s.lostFor = now - this.lastSeen;
       // hold the wheel for a moment (a missed frame), then let it return to centre

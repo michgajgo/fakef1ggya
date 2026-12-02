@@ -228,7 +228,8 @@ export default function RacePage() {
       const left = k.ArrowLeft || k.KeyA, right = k.ArrowRight || k.KeyD;
       const gas = k.ArrowUp || k.KeyW, brk = k.ArrowDown || k.KeyS || k.Space;
       const kt = (right ? 1 : 0) - (left ? 1 : 0);
-      kSteer += Math.max(-dt * (kt ? 3.2 : 6), Math.min(dt * (kt ? 3.2 : 6), kt - kSteer));
+      const keyStep = dt * (kt ? 4 : 6);
+      kSteer += Math.max(-keyStep, Math.min(keyStep, kt - kSteer));
       const vision = visionRef.current, v = vision?.state;
       // while waiting on the grid and under the lights, whatever the hands hold is straight ahead
       if (vision) vision.centering = r.phase === "racing" || r.phase === "finished" ? "slow" : "fast";
@@ -236,16 +237,16 @@ export default function RacePage() {
       // holding the brake at a standstill selects reverse, like a road car's automatic
       revHold = brk && !gas && r.playerSpeed < 0.4 ? revHold + dt : brk && revHold > 0.45 ? revHold : 0;
       let steer = kSteer, throttle = gas ? 1 : 0, brake = brk ? 1 : 0, auto = assist && !gas, reverse = revHold > 0.45;
-      // The tracker updates 15–30 times a second, so its steps are smoothed into a continuous
-      // wheel. A fixed-rate exponential follow is stable at any frame rate; the stiff spring it
-      // replaces overshot when a frame ran long, which is what snapped the wheel to full lock.
+      // Blend the tracker samples into a smooth wheel movement. Clearly tracked
+      // two-handed turns respond faster while small corrections keep the same damping.
       if (v?.ready && Number.isFinite(v.steer)) {
         const st = wheel.current;
         const want = Math.max(-1, Math.min(1, v.steer));
-        const follow = 1 - Math.exp(-dt * 24);
+        const firmTurn = v.source === "hands" && Math.abs(want) > 0.15;
+        const follow = 1 - Math.exp(-dt * (firmTurn ? 31 : 24));
         const next = st.s + (want - st.s) * follow;
         // a single glitched reading cannot swing the whole wheel in one frame
-        const step = Math.max(0.03, dt * 5.5);
+        const step = Math.max(0.03, dt * (firmTurn ? 7.5 : 5.5));
         st.s = want === 0 && Math.abs(next) < 0.004 ? 0 : Math.max(st.s - step, Math.min(st.s + step, next));
       }
       if (v?.ready && !left && !right) {
