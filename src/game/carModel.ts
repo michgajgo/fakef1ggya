@@ -577,6 +577,22 @@ export type CarRig = {
 
 export type CarLook = { primary: string; secondary: string; accent: string; helmet: string; name: string; livery?: string };
 
+// The engine turns the flap a fixed fraction of the way each physics step, which from the T-cam
+// reads as a snap. This adds a second, slower filter on top of it, so the wing can actually be
+// seen lifting — and, more to the point, dropping back as the brakes go on — over about a third
+// of a second, the way the real actuator moves.
+function softHinge(group: THREE.Group) {
+  let shown = group.rotation.x, last = performance.now();
+  const ease = () => {
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    shown += (group.rotation.x - shown) * (1 - Math.exp(-dt * 6));
+    group.rotation.x = Math.abs(shown) < 1e-4 ? 0 : shown;
+  };
+  group.traverse((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh) mesh.onBeforeRender = ease; });
+}
+
 // seat 1 is the second driver of the team: same colours, set out differently so the two cars
 // can be told apart on track
 export function buildCar(team: CarLook, num: number, player = false, seat = 0): CarRig {
@@ -619,6 +635,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const rearWing = wingGroup(g.rear, RW_PIVOT);
   // only the player's car can open DRS, so the rivals do not carry a flap mesh of their own
   const drsFlap = player ? wingGroup({ accent: g.rearFlap }, REAR_FLAP_PIVOT) : new THREE.Group();
+  if (player) softHinge(drsFlap);
 
   const light = new THREE.Mesh(g.light, (m.light as THREE.MeshStandardMaterial).clone());
   body.add(light);
