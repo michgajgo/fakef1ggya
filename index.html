@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>에쁘 1 시뮬 ㅠㅠㅠ</title>
+    <meta name="description" content="카메라 앞에서 두 손으로 핸들을 돌려 실제 F1 서킷을 달리는 3D 레이싱 게임 · 제작자: 성주현" />
+    <meta name="author" content="성주현" />
+    <meta property="og:title" content="에쁘 1 시뮬 ㅠㅠㅠ" />
+    <meta property="og:description" content="카메라 앞에서 두 손으로 핸들을 돌려 실제 F1 서킷을 달리는 3D 레이싱 게임 · 제작자: 성주현" />
+    <meta property="og:image" content="https://michgajgo.github.io/fakef1ggya/profile.png" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="에쁘 1 시뮬 ㅠㅠㅠ" />
+    <meta name="twitter:image" content="https://michgajgo.github.io/fakef1ggya/profile.png" />
+    <meta name="color-scheme" content="dark light" />
+    <script>
+      // 기기 설정(라이트/다크)을 첫 그림 전에 바로 반영해, 어두운 화면이 한 번 번쩍이지 않게 해요.
+      (function () {
+        try {
+          var dark = !window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches;
+          document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- Body face: Pretendard Variable, always. -->
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+    <!--
+      Second family (display / serif), exactly one per template. Two ways:
+
+      A. Google Fonts (OFL): keep the two preconnects below and add ONE stylesheet link with
+         display=swap and only the weights you use, e.g.
+         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@300;400&display=swap" />
+         Korean: Noto Serif KR · Gowun Batang · Nanum Myeongjo · Hahmlet · Song Myung · Black Han Sans ·
+         Do Hyeon · Gothic A1 · IBM Plex Sans KR · Bagel Fat One · Gugi
+         Latin display for wordmarks / numerals: Inter Tight · Instrument Serif · Space Grotesk ·
+         Bebas Neue · Anton · JetBrains Mono · IBM Plex Mono
+
+      B. Self-hosted: put the woff2 under public/fonts/ with its license file beside it, declare
+         @font-face in src/styles.css with font-display: swap, and delete the two preconnects.
+
+      Then point the token at it in src/styles.css:
+         @theme static { --font-display: "Noto Serif KR", var(--font-body); }
+      and use it through `font-display` / `.display` only. check.mjs fails the build if a
+      declared family never loads, so the token must name a face this page actually links.
+    -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700&display=swap" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <!--
+      부팅 안전망: 앱이 실행되지 않으면 흰 화면 대신 이유를 보여준다.
+      (구형 아이패드/아이폰 사파리처럼 모듈 스크립트가 실행되지 않는 경우에도 동작해야 하므로
+      ES5 문법의 일반 스크립트로 둔다. 앱이 정상 렌더되면 아무것도 하지 않는다.)
+    -->
+    <script>
+      (function () {
+        var shown = false;
+        var boxEl = null;
+        function esc(s) {
+          return String(s == null ? "" : s).replace(/[&<>\"]/g, function (c) {
+            return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '\"': "&quot;" })[c];
+          });
+        }
+        function show(reason) {
+          if (shown) return;
+          var root = document.getElementById("root");
+          if (root && root.childNodes.length > 0) return;
+          shown = true;
+          var box = document.createElement("div");
+          box.setAttribute(
+            "style",
+            "position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483000;background:#101218;color:#eef0f4;" +
+              "display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;" +
+              "font:15px/1.65 -apple-system,BlinkMacSystemFont,system-ui,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;" +
+              "-webkit-overflow-scrolling:touch;overflow:auto",
+          );
+          box.innerHTML =
+            '<div style="max-width:560px">' +
+            '<div style="font-size:19px;font-weight:800;letter-spacing:-.01em;margin-bottom:10px">화면을 불러오지 못했어요</div>' +
+            '<div style="color:#a9b0bd;margin-bottom:16px">게임 파일을 내려받는 중이거나, 이 브라우저가 실행하지 못했습니다.<br>' +
+            "새로고침을 한 번 눌러 주세요. 계속 그러면 브라우저를 최신 버전으로 업데이트해 주세요.</div>" +
+            '<button id="boot-reload" style="appearance:none;border:0;border-radius:12px;padding:12px 20px;margin-bottom:18px;' +
+            'background:#e10600;color:#fff;font:inherit;font-weight:700;cursor:pointer">새로고침</button>' +
+            '<div style="color:#7f8794;font-size:12px;line-height:1.7;word-break:break-all">' +
+            "이유: " + esc(reason) + "<br>" +
+            "기기: " + esc(navigator.userAgent) + "<br>" +
+            "주소: " + esc(location.href) +
+            "</div></div>";
+          document.body.appendChild(box);
+          boxEl = box;
+          var btn = document.getElementById("boot-reload");
+          if (btn) btn.onclick = function () { location.reload(); };
+          // a slow download can finish after the message is up: the moment the app draws, the
+          // message goes away instead of sitting on top of a working game
+          var watch = setInterval(function () {
+            var r = document.getElementById("root");
+            if (r && r.childNodes.length > 0) {
+              clearInterval(watch);
+              if (boxEl && boxEl.parentNode) boxEl.parentNode.removeChild(boxEl);
+              boxEl = null;
+            }
+          }, 400);
+        }
+        // only a real script error means the app cannot run: a game that brought itself up and
+        // then hit a non-fatal error keeps playing
+        window.addEventListener("error", function (e) {
+          var r = document.getElementById("root");
+          if (r && r.childNodes.length > 0) return;
+          show(e && e.message ? e.message : "스크립트 오류");
+        });
+        window.addEventListener("unhandledrejection", function (e) {
+          var r = document.getElementById("root");
+          if (r && r.childNodes.length > 0) return;
+          var reason = e && e.reason;
+          show((reason && (reason.message || reason)) || "처리되지 않은 오류");
+        });
+        // 모듈 스크립트가 아예 실행되지 않는 경우(구형 브라우저)는 오류 이벤트가 오지 않을 수 있다.
+        // 20초: 아이패드에서 처음 받는 1.5 MB의 게임 파일은 10초를 넘길 수 있다.
+        setTimeout(function () { show("앱이 20초 안에 시작되지 않았습니다"); }, 20000);
+      })();
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

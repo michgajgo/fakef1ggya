@@ -1,0 +1,635 @@
+@import "tailwindcss";
+
+/*
+  BAZE base tokens (base-2026-11-09). Every token is a CSS custom property declared once in
+  `@theme static`, so Tailwind utilities (font-display, text-step-3, bg-ground, text-ink,
+  leading-body, tracking-display …) and plain CSS (var(--step-3)) read the same value, and
+  `static` keeps every variable in the output even before a utility uses it. A template
+  changes a token in ONE place — usually `--font-display` and the color block — and never
+  redefines the scale.
+
+  Type:   two families per template. Body stays Pretendard; `--font-display` is the second
+          family (load it in index.html, see the comment there). `--font-mono` only for code/data.
+  Scale:  --step--1 … --step-6 are fluid between 375 px and 1440 px. --display-md / --display-lg
+          are the 56→128 px and 72→200 px headline sizes the rebuild brief allows.
+  Ground: light tokens by default; `[data-ground="dark"]` on <body>, a <section> or any wrapper
+          swaps the whole set, including the +weight/+tracking/+leading compensation for
+          light-on-dark text. A `hard-cut` page alternates sections carrying that attribute.
+  Motion: .reveal / .reveal-stagger run on `animation-timeline: view()`; browsers without it
+          get an IntersectionObserver fallback from src/lib/reveal.ts (installed by App.tsx).
+          prefers-reduced-motion turns every non-essential motion off at the bottom of this file.
+*/
+
+@theme static {
+  /* --- families ------------------------------------------------------------------ */
+  --font-body: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+  --font-display: "Titillium Web", var(--font-body);
+  --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: var(--font-body);
+
+  /* --- fluid type scale (375 → 1440 px, ratio 1.2 → 1.25) ------------------------ */
+  --step--1: clamp(0.85rem, 0.832rem + 0.075vw, 0.9rem);
+  --step-0: clamp(1rem, 0.956rem + 0.188vw, 1.125rem);
+  --step-1: clamp(1.156rem, 1.068rem + 0.376vw, 1.406rem);
+  --step-2: clamp(1.35rem, 1.207rem + 0.61vw, 1.756rem);
+  --step-3: clamp(1.575rem, 1.355rem + 0.939vw, 2.2rem);
+  --step-4: clamp(1.85rem, 1.533rem + 1.352vw, 2.75rem);
+  --step-5: clamp(2.175rem, 1.73rem + 1.897vw, 3.438rem);
+  --step-6: clamp(2.563rem, 1.953rem + 2.601vw, 4.294rem);
+  --display-md: clamp(3.5rem, 1.915rem + 6.761vw, 8rem);
+  --display-lg: clamp(4.5rem, 1.683rem + 12.019vw, 12.5rem);
+  --text-step--1: var(--step--1);
+  --text-step-0: var(--step-0);
+  --text-step-1: var(--step-1);
+  --text-step-2: var(--step-2);
+  --text-step-3: var(--step-3);
+  --text-step-4: var(--step-4);
+  --text-step-5: var(--step-5);
+  --text-step-6: var(--step-6);
+  --text-display-md: var(--display-md);
+  --text-display-lg: var(--display-lg);
+
+  /* line-height inverse to size; tracking tightens as size grows */
+  --leading-display: 0.92;
+  --leading-heading: 1.15;
+  --leading-body: 1.7;
+  --tracking-display: -0.035em;
+  --tracking-heading: -0.02em;
+  --tracking-body: 0em;
+  --tracking-caps: 0.12em;
+  --weight-display: 600;
+  --weight-body: 400;
+  --measure: 65ch; /* body measure 45–75ch */
+
+  /* --- ground colors: bg-ground, bg-ground-2, bg-surface, text-ink, text-ink-2, text-ink-3,
+         border-line, bg-accent, text-on-accent ----------------------------------------- */
+  --color-ground: #ffffff;
+  --color-ground-2: #f4f5f7;
+  --color-surface: #ffffff;
+  --color-ink: #15181d;
+  --color-ink-2: #4a5160;
+  --color-ink-3: #7c8595;
+  --color-line: #e4e7ec;
+  --color-accent: #15181d;
+  --color-on-accent: #ffffff;
+  --color-field: #ffffff;        /* input background */
+  --color-line-strong: #b9c0cb;  /* border on hover / focused field */
+  --color-ring: #15181d;         /* focus ring (`:focus-visible`) */
+
+  /* --- state colors: text-ok, bg-warn/15, border-danger … — never the only indicator --- */
+  --color-ok: #1f7a4d;
+  --color-warn: #a86b12;
+  --color-danger: #b42318;
+  --color-info: #1d5fb8;
+  --color-on-state: #ffffff;
+
+  /* --- elevation: shadow-1 … shadow-3, rounded-control / rounded-card / rounded-media --- */
+  --shadow-1: 0 1px 2px rgb(21 24 29 / 0.06), 0 1px 1px rgb(21 24 29 / 0.04);
+  --shadow-2: 0 4px 12px rgb(21 24 29 / 0.08), 0 1px 3px rgb(21 24 29 / 0.06);
+  --shadow-3: 0 16px 40px rgb(21 24 29 / 0.14), 0 2px 6px rgb(21 24 29 / 0.06);
+  --radius-control: 6px;
+  --radius-card: 12px;
+  --radius-media: 4px;
+
+  /* --- density: h-control, py-section, px-gutter, max-w-page -------------------------- */
+  --spacing-control: 44px;       /* touch target; --spacing-control-sm for dense owner tables */
+  --spacing-control-sm: 36px;
+  --spacing-section: clamp(4rem, 2.5rem + 6.4vw, 10rem);   /* 64 → 160 px between acts */
+  --spacing-gutter: clamp(1rem, 0.1rem + 3.9vw, 3.5rem);   /* 16 → 56 px side padding */
+  --container-page: 1440px;
+
+  /* --- motion ---------------------------------------------------------------------- */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out-quart: cubic-bezier(0.76, 0, 0.24, 1);
+  --duration-reveal: 0.8s;
+}
+
+:root { color-scheme: light; }
+
+/* Dark ground: set on <body> for a dark page, on a <section> for a hard cut. */
+[data-ground="dark"] {
+  --color-ground: #0b0d10;
+  --color-ground-2: #121519;
+  --color-surface: #171b21;
+  --color-ink: #f2f3f5;
+  --color-ink-2: #b4bac6;
+  --color-ink-3: #7f8794;
+  --color-line: #262b33;
+  --color-accent: #f2f3f5;
+  --color-on-accent: #0b0d10;
+  --color-field: #121519;
+  --color-line-strong: #3d4552;
+  --color-ring: #f2f3f5;
+  --color-ok: #4cc38a;
+  --color-warn: #e0a84a;
+  --color-danger: #f0665c;
+  --color-info: #6ea8ff;
+  --color-on-state: #0b0d10;
+  /* dark surfaces separate by border and tone, not shadow */
+  --shadow-1: 0 0 0 1px rgb(255 255 255 / 0.04);
+  --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.06), 0 8px 24px rgb(0 0 0 / 0.5);
+  --shadow-3: 0 0 0 1px rgb(255 255 255 / 0.08), 0 24px 60px rgb(0 0 0 / 0.65);
+  /* light-on-dark compensation */
+  --weight-body: 430;
+  --tracking-body: 0.006em;
+  --leading-body: 1.75;
+  --tracking-display: -0.025em;
+  color-scheme: dark;
+}
+[data-ground="light"] {
+  --color-ground: #ffffff;
+  --color-ground-2: #f4f5f7;
+  --color-surface: #ffffff;
+  --color-ink: #15181d;
+  --color-ink-2: #4a5160;
+  --color-ink-3: #7c8595;
+  --color-line: #e4e7ec;
+  --color-accent: #15181d;
+  --color-on-accent: #ffffff;
+  --color-field: #ffffff;
+  --color-line-strong: #b9c0cb;
+  --color-ring: #15181d;
+  --color-ok: #1f7a4d;
+  --color-warn: #a86b12;
+  --color-danger: #b42318;
+  --color-info: #1d5fb8;
+  --color-on-state: #ffffff;
+  --shadow-1: 0 1px 2px rgb(21 24 29 / 0.06), 0 1px 1px rgb(21 24 29 / 0.04);
+  --shadow-2: 0 4px 12px rgb(21 24 29 / 0.08), 0 1px 3px rgb(21 24 29 / 0.06);
+  --shadow-3: 0 16px 40px rgb(21 24 29 / 0.14), 0 2px 6px rgb(21 24 29 / 0.06);
+  --weight-body: 400;
+  --tracking-body: 0em;
+  --leading-body: 1.7;
+  --tracking-display: -0.035em;
+  color-scheme: light;
+}
+[data-ground] {
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-weight: var(--weight-body);
+  letter-spacing: var(--tracking-body);
+  line-height: var(--leading-body);
+}
+
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: var(--step-0);
+  font-weight: var(--weight-body);
+  line-height: var(--leading-body);
+  letter-spacing: var(--tracking-body);
+  background: var(--color-ground);
+  color: var(--color-ink);
+  word-break: keep-all;
+  -webkit-font-smoothing: antialiased;
+}
+:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
+code, kbd, pre, samp, .mono { font-family: var(--font-mono); }
+/* Field defaults from the density + field tokens; checkbox/radio/range/file/color keep native size. */
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), select, textarea) {
+  background: var(--color-field); color: var(--color-ink); border: 1px solid var(--color-line);
+  border-radius: var(--radius-control); min-height: var(--spacing-control);
+}
+:is(input, select, textarea):hover { border-color: var(--color-line-strong); }
+:is(input, select, textarea):focus-visible { border-color: var(--color-line-strong); outline-offset: 0; }
+::placeholder { color: var(--color-ink-3); }
+
+/* --- type helpers (plain classes; Tailwind utilities cover the rest) ------------------- */
+.display {
+  font-family: var(--font-display);
+  font-size: var(--display-md);
+  font-weight: var(--weight-display);
+  line-height: var(--leading-display);
+  letter-spacing: var(--tracking-display);
+  text-wrap: balance;
+}
+.display-lg { font-size: var(--display-lg); }
+.measure { max-inline-size: var(--measure); }
+.caps { font-size: var(--step--1); letter-spacing: var(--tracking-caps); text-transform: uppercase; }
+.tnum { font-variant-numeric: tabular-nums; }
+/* Elevation that follows the ground: Tailwind's shadow-1/2/3 inline the light value, so a surface
+   that can sit on [data-ground="dark"] uses .elev-* (or `box-shadow: var(--shadow-2)` in CSS). */
+.elev-1 { box-shadow: var(--shadow-1); }
+.elev-2 { box-shadow: var(--shadow-2); }
+.elev-3 { box-shadow: var(--shadow-3); }
+
+/* --- motion ------------------------------------------------------------------------------
+   .reveal              one entrance per section: fades + rises as it enters the viewport
+   .reveal-stagger      children reveal in order (up to 8 — set --i yourself beyond that)
+   .reveal-fade / .reveal-scale  variants on the same timeline
+   .scrub-view          scrub ANY animation you declare by the element's own viewport entry
+   .scrub-root          scrub by document scroll (progress bars, parallax, image sequences)
+   .parallax            drifts by --parallax (default 12vh) while it crosses the viewport
+   .pin-track / .pin-stage   a tall track whose child stays pinned for --pin-steps screens
+   .scroll-progress     a 2 px bar that fills with document scroll
+   Fallback: src/lib/reveal.ts adds .is-inview via IntersectionObserver and sets
+   html[data-reveal="observer"]; the no-JS, no-support path keeps everything visible. */
+@keyframes reveal-up   { from { opacity: 0; translate: 0 var(--reveal-y, 28px); } to { opacity: 1; translate: 0 0; } }
+@keyframes reveal-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes reveal-scale { from { opacity: 0; scale: 0.96; } to { opacity: 1; scale: 1; } }
+@keyframes scrub-fill  { from { scale: 0 1; } to { scale: 1 1; } }
+@keyframes parallax-y  { from { translate: 0 var(--parallax, 12vh); } to { translate: 0 calc(var(--parallax, 12vh) * -1); } }
+
+.reveal-stagger > :nth-child(2) { --i: 1; }
+.reveal-stagger > :nth-child(3) { --i: 2; }
+.reveal-stagger > :nth-child(4) { --i: 3; }
+.reveal-stagger > :nth-child(5) { --i: 4; }
+.reveal-stagger > :nth-child(6) { --i: 5; }
+.reveal-stagger > :nth-child(7) { --i: 6; }
+.reveal-stagger > :nth-child(n + 8) { --i: 7; }
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .reveal, .reveal-stagger > * {
+      animation: reveal-up linear both;
+      animation-timeline: view();
+      animation-range: entry calc(5% + var(--i, 0) * 6%) entry calc(45% + var(--i, 0) * 6%);
+    }
+    .reveal-fade, .reveal-fade.reveal-stagger > * { animation-name: reveal-fade; }
+    .reveal-scale, .reveal-scale.reveal-stagger > * { animation-name: reveal-scale; }
+    .scrub-view { animation-timeline: view(); animation-fill-mode: both; animation-timing-function: linear; }
+    .scrub-root { animation-timeline: scroll(root); animation-fill-mode: both; animation-timing-function: linear; }
+    .scroll-progress { animation: scrub-fill linear both; animation-timeline: scroll(root); }
+    .parallax { animation: parallax-y linear both; animation-timeline: view(); }
+  }
+  @supports not (animation-timeline: view()) {
+    .reveal, .reveal-stagger > * {
+      transition: opacity var(--duration-reveal) var(--ease-out-expo), translate var(--duration-reveal) var(--ease-out-expo), scale var(--duration-reveal) var(--ease-out-expo);
+      transition-delay: calc(var(--i, 0) * 70ms);
+    }
+    html[data-reveal="observer"] :is(.reveal, .reveal-stagger > *):not(.is-inview) { opacity: 0; translate: 0 var(--reveal-y, 28px); }
+    html[data-reveal="observer"] :is(.reveal-fade, .reveal-fade.reveal-stagger > *):not(.is-inview) { translate: 0 0; }
+    html[data-reveal="observer"] :is(.reveal-scale, .reveal-scale.reveal-stagger > *):not(.is-inview) { translate: 0 0; scale: 0.96; }
+    /* .scroll-progress and .scrub-* read --progress (0–1) from trackScrollProgress() in reveal.ts */
+    .scroll-progress { scale: var(--progress, 0) 1; }
+  }
+}
+.scroll-progress { position: fixed; inset: 0 0 auto 0; height: 2px; background: var(--color-accent); transform-origin: 0 50%; z-index: 50; pointer-events: none; }
+.pin-track { position: relative; height: calc(var(--pin-steps, 3) * 100vh); height: calc(var(--pin-steps, 3) * 100dvh); }
+.pin-stage { position: sticky; top: 0; height: 100vh; height: 100dvh; overflow: hidden; }
+
+/* View Transitions for route changes (react-router <Link viewTransition>). */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.28s; animation-timing-function: var(--ease-in-out-quart); }
+
+/* Every interactive element answers hover and focus; templates refine, never remove. */
+a, button, [role="button"], summary { transition: color 0.18s, background-color 0.18s, border-color 0.18s, opacity 0.18s, translate 0.18s; }
+
+/* --- reduced motion: everything non-essential off, final states kept ------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-timeline: auto !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+  .reveal, .reveal-stagger > *, .parallax { opacity: 1 !important; translate: none !important; scale: none !important; }
+  .scroll-progress { display: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+
+/* --- owner screens (src/owner/) -------------------------------------------------------
+   The drawer is a bottom sheet below 900 px and a right panel above; both slide once on open. */
+@keyframes owner-sheet-up { from { translate: 0 100%; } }
+@keyframes owner-panel-in { from { translate: 100% 0; } }
+@keyframes owner-fade-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .owner-sheet { animation: owner-sheet-up 0.32s var(--ease-out-expo); }
+  .owner-fade { animation: owner-fade-in 0.2s ease-out; }
+  @media (min-width: 900px) { .owner-sheet { animation-name: owner-panel-in; } }
+}
+
+/* AIR/GRID */
+body { background: #101218; color: #f4f5f7; }
+@keyframes load { 0% { translate: -100% 0; } 100% { translate: 300% 0; } }
+.race { touch-action: none; }
+
+/* 소스코드 화면: 코드 색 */
+.code-view .hljs-comment, .code-view .hljs-quote { color: #6f7789; }
+.code-view .hljs-keyword, .code-view .hljs-selector-tag, .code-view .hljs-literal { color: #ff7a6e; }
+.code-view .hljs-string, .code-view .hljs-regexp, .code-view .hljs-template-tag { color: #9fdc8f; }
+.code-view .hljs-number, .code-view .hljs-symbol { color: #f5c518; }
+.code-view .hljs-title, .code-view .hljs-title.function_, .code-view .hljs-section { color: #7cb6ff; }
+.code-view .hljs-built_in, .code-view .hljs-type, .code-view .hljs-title.class_ { color: #c9a2ff; }
+.code-view .hljs-attr, .code-view .hljs-attribute, .code-view .hljs-property, .code-view .hljs-name { color: #ffc27a; }
+.code-view .hljs-variable, .code-view .hljs-params, .code-view .hljs-subst { color: #e6e9ef; }
+.code-view .hljs-meta, .code-view .hljs-tag { color: #8fd3e8; }
+.code-view .hljs-punctuation, .code-view .hljs-operator { color: #aab2c3; }
+.code-view .hljs { color: #e6e9ef; background: transparent; }
+
+/* --- pit stop (Race.tsx PitScene) ---------------------------------------------------
+   Top view of the box: the gunners run to the wheels, work the guns, and step back out on a
+   2.6 s loop that matches the stop timer. The lollipop swings down across the car meanwhile. */
+@keyframes pit-in-a { 0% { translate: -26px -16px; opacity: 0; } 12% { opacity: 1; } 22%, 64% { translate: 0 0; } 72% { translate: 0 -3px; } 90%, 100% { translate: -26px -16px; opacity: 0; } }
+@keyframes pit-in-b { 0% { translate: 26px -16px; opacity: 0; } 12% { opacity: 1; } 22%, 64% { translate: 0 0; } 72% { translate: 0 -3px; } 90%, 100% { translate: 26px -16px; opacity: 0; } }
+@keyframes pit-in-c { 0% { translate: -26px 16px; opacity: 0; } 12% { opacity: 1; } 22%, 64% { translate: 0 0; } 72% { translate: 0 3px; } 90%, 100% { translate: -26px 16px; opacity: 0; } }
+@keyframes pit-in-d { 0% { translate: 26px 16px; opacity: 0; } 12% { opacity: 1; } 22%, 64% { translate: 0 0; } 72% { translate: 0 3px; } 90%, 100% { translate: 26px 16px; opacity: 0; } }
+@keyframes pit-in-jf { 0% { translate: 0 -22px; opacity: 0; } 14% { opacity: 1; } 24%, 64% { translate: 0 0; } 92%, 100% { translate: 0 -22px; opacity: 0; } }
+@keyframes pit-in-jr { 0% { translate: 0 22px; opacity: 0; } 14% { opacity: 1; } 24%, 64% { translate: 0 0; } 92%, 100% { translate: 0 22px; opacity: 0; } }
+@keyframes pit-in-w { 0% { translate: -20px -14px; opacity: 0; } 18% { opacity: 1; } 30%, 62% { translate: 0 0; } 90%, 100% { translate: -20px -14px; opacity: 0; } }
+@keyframes pit-lolli-swing { 0%, 16% { rotate: 0deg; } 32%, 64% { rotate: 84deg; } 82%, 100% { rotate: 0deg; } }
+.pit-mech { animation: 2.6s linear infinite; }
+.pit-a { animation-name: pit-in-a; }
+.pit-b { animation-name: pit-in-b; }
+.pit-c { animation-name: pit-in-c; }
+.pit-d { animation-name: pit-in-d; }
+.pit-jf { animation-name: pit-in-jf; }
+.pit-jr { animation-name: pit-in-jr; }
+.pit-w { animation-name: pit-in-w; }
+.pit-lolli { animation: pit-lolli-swing 2.6s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .pit-mech, .pit-lolli { animation: none; }
+}
+
+/* --- liquid glass (Apple-style) -----------------------------------------------------
+   Black glass: translucent black, a bright top rim, a soft inner bloom and a heavy
+   background blur. .lg panel · .lg-soft card · .lg-strong modal · .lg-chip HUD chip ·
+   .lg-btn button · .lg-veil backdrop · .lg-field input, with .lg-cta / .lg-sel /
+   .lg-chip-on / .lg-on-yellow for tinted states. */
+.lg, .lg-strong, .lg-soft {
+  position: relative;
+  border-radius: 18px;
+  background:
+    linear-gradient(158deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.035) 42%, rgb(255 255 255 / 0.02) 70%, rgb(255 255 255 / 0.09)),
+    rgb(7 8 11 / 0.42);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  backdrop-filter: blur(26px) saturate(190%);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.30),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06),
+    inset 0 0 46px rgb(255 255 255 / 0.035),
+    0 22px 54px rgb(0 0 0 / 0.45);
+  color: #f4f5f7;
+}
+.lg::after, .lg-strong::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(100% 42% at 8% -12%, rgb(255 255 255 / 0.22), rgb(255 255 255 / 0.03) 55%, transparent 75%);
+}
+.lg-strong {
+  border-radius: 20px;
+  background:
+    linear-gradient(158deg, rgb(255 255 255 / 0.18), rgb(255 255 255 / 0.04) 42%, rgb(255 255 255 / 0.02) 70%, rgb(255 255 255 / 0.1)),
+    rgb(7 8 11 / 0.55);
+  -webkit-backdrop-filter: blur(36px) saturate(200%);
+  backdrop-filter: blur(36px) saturate(200%);
+}
+.lg-soft {
+  border-radius: 12px;
+  background:
+    linear-gradient(158deg, rgb(255 255 255 / 0.13), rgb(255 255 255 / 0.03) 45%, rgb(255 255 255 / 0.07)),
+    rgb(7 8 11 / 0.34);
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
+  backdrop-filter: blur(14px) saturate(170%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.24),
+    inset 0 -1px 0 rgb(255 255 255 / 0.05),
+    0 10px 26px rgb(0 0 0 / 0.35);
+}
+.lg-chip {
+  border-radius: 10px;
+  background:
+    linear-gradient(158deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.02) 55%, rgb(255 255 255 / 0.06)),
+    rgb(6 7 10 / 0.5);
+  -webkit-backdrop-filter: blur(12px) saturate(165%);
+  backdrop-filter: blur(12px) saturate(165%);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 8px 20px rgb(0 0 0 / 0.32);
+}
+.lg-btn {
+  position: relative;
+  border-radius: 10px;
+  background:
+    linear-gradient(160deg, rgb(255 255 255 / 0.20), rgb(255 255 255 / 0.03) 44%, rgb(255 255 255 / 0.08)),
+    rgb(5 6 9 / 0.62);
+  -webkit-backdrop-filter: blur(16px) saturate(185%);
+  backdrop-filter: blur(16px) saturate(185%);
+  border: 1px solid rgb(255 255 255 / 0.2);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.34),
+    inset 0 -1px 1px rgb(0 0 0 / 0.5),
+    0 10px 24px rgb(0 0 0 / 0.42);
+  color: #f4f5f7;
+  transition: background-color 0.18s, border-color 0.18s, box-shadow 0.18s, transform 0.18s;
+}
+.lg-btn:hover {
+  border-color: rgb(255 255 255 / 0.34);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.42),
+    inset 0 -1px 1px rgb(0 0 0 / 0.5),
+    0 12px 28px rgb(0 0 0 / 0.48);
+}
+.lg-btn:active { transform: translateY(1px); }
+.lg-btn:disabled { opacity: 0.4; }
+/* the one red call to action keeps its colour inside the glass */
+.lg-cta {
+  background:
+    linear-gradient(160deg, rgb(255 255 255 / 0.26), rgb(255 255 255 / 0.04) 46%, rgb(255 255 255 / 0.1)),
+    radial-gradient(120% 130% at 50% 120%, rgb(225 6 0 / 0.62), transparent 72%),
+    rgb(8 9 12 / 0.6);
+  border-color: rgb(255 150 140 / 0.36);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.4),
+    inset 0 -1px 1px rgb(0 0 0 / 0.5),
+    0 12px 30px rgb(225 6 0 / 0.2),
+    0 10px 24px rgb(0 0 0 / 0.45);
+}
+.lg-sel {
+  border-color: rgb(225 6 0 / 0.65);
+  background:
+    linear-gradient(158deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.03) 45%, rgb(255 255 255 / 0.07)),
+    radial-gradient(140% 120% at 0% 0%, rgb(225 6 0 / 0.42), transparent 68%),
+    rgb(30 5 5 / 0.45);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
+    inset 0 0 26px rgb(225 6 0 / 0.22),
+    0 12px 28px rgb(0 0 0 / 0.4);
+}
+.lg-chip-on {
+  border-color: rgb(43 212 107 / 0.8);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.22),
+    inset 0 0 22px rgb(43 212 107 / 0.2),
+    0 8px 20px rgb(0 0 0 / 0.32);
+}
+.lg-on-yellow {
+  background:
+    linear-gradient(160deg, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.06) 45%, rgb(255 255 255 / 0.12)),
+    rgb(245 197 24 / 0.85);
+  border-color: rgb(255 235 160 / 0.6);
+  color: #0d0f14;
+}
+.lg-veil {
+  background: rgb(3 4 6 / 0.46);
+  -webkit-backdrop-filter: blur(9px) saturate(130%);
+  backdrop-filter: blur(9px) saturate(130%);
+}
+.lg-field,
+input.lg-field,
+textarea.lg-field {
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.07);
+  -webkit-backdrop-filter: blur(8px) saturate(160%);
+  backdrop-filter: blur(8px) saturate(160%);
+  border: 1px solid rgb(255 255 255 / 0.2);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
+  color: #f4f5f7;
+}
+.lg-field:hover { border-color: rgb(255 255 255 / 0.34); }
+.lg-field:focus-visible { border-color: rgb(255 255 255 / 0.55); outline: none; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 0 0 3px rgb(255 255 255 / 0.14); }
+
+/* --- iOS / iPadOS (WebKit) fallback ------------------------------------------------
+   아이패드·아이폰의 WebKit 은 큰 backdrop-filter 레이어가 겹치면 GPU 메모리를 넘겨
+   페이지를 흰 화면으로 그리거나 렌더 프로세스를 종료한다. 터치 기기(WebKit)에서는
+   유리 질감을 "반투명 단색 + 가장자리 하이라이트"로 대체해 분위기는 유지하고
+   합성 비용은 크게 낮춘다. 데스크톱은 위의 실제 유리 효과를 그대로 쓴다. */
+@supports (-webkit-touch-callout: none) {
+  .lg, .lg-strong, .lg-soft, .lg-chip, .lg-btn, .lg-veil, .lg-field,
+  input.lg-field, textarea.lg-field {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .lg, .lg-strong, .lg-soft {
+    background:
+      linear-gradient(158deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.03) 42%, rgb(255 255 255 / 0.08)),
+      rgb(9 10 14 / 0.88);
+  }
+  .lg-strong {
+    background:
+      linear-gradient(158deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.04) 42%, rgb(255 255 255 / 0.09)),
+      rgb(8 9 12 / 0.93);
+  }
+  .lg-soft {
+    background:
+      linear-gradient(158deg, rgb(255 255 255 / 0.11), rgb(255 255 255 / 0.03) 45%, rgb(255 255 255 / 0.06)),
+      rgb(11 12 16 / 0.86);
+  }
+  .lg-chip {
+    background:
+      linear-gradient(158deg, rgb(255 255 255 / 0.10), rgb(255 255 255 / 0.02) 55%, rgb(255 255 255 / 0.05)),
+      rgb(8 9 13 / 0.9);
+  }
+  .lg-btn {
+    background:
+      linear-gradient(160deg, rgb(255 255 255 / 0.17), rgb(255 255 255 / 0.03) 44%, rgb(255 255 255 / 0.07)),
+      rgb(7 8 12 / 0.92);
+  }
+  .lg-veil { background: rgb(3 4 6 / 0.72); }
+  .lg-field,
+  input.lg-field,
+  textarea.lg-field { background: rgb(255 255 255 / 0.1); }
+}
+
+/* --- 테마: 기기의 라이트/다크 설정을 따라요 -----------------------------------------
+   html[data-theme] 은 lib/theme.ts 가 기기 설정(prefers-color-scheme)에 맞춰 바꿔요.
+   어두울 때는 지금까지의 검정 화면 그대로이고, 밝을 때는 .surface-light 를 붙인 판
+   (첫 화면·출발 설정·출발 전 확인·결과표)이 종이 같은 밝은 판으로 바뀝니다.
+   3D 트랙 위의 레이스 HUD(순위표·타이어·미니맵)는 방송 화면처럼 두 테마 모두 검정으로 남아요. */
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="light"] body { background: #eef1f5; color: #15181d; }
+
+[data-theme="light"] .surface-light { color: #15181d; }
+[data-theme="light"] .surface-light .text-white { color: #15181d; }
+[data-theme="light"] .surface-light [class~="text-[#c8cfdc]"],
+[data-theme="light"] .surface-light [class~="text-[#aab2c3]"],
+[data-theme="light"] .surface-light [class~="text-[#d4d9e3]"] { color: #3d4656; }
+[data-theme="light"] .surface-light [class~="text-[#8a93a6]"],
+[data-theme="light"] .surface-light [class~="text-[#6f7789]"],
+[data-theme="light"] .surface-light [class~="text-[#9aa3b4]"],
+[data-theme="light"] .surface-light [class~="text-[#5c6474]"] { color: #5b6474; }
+[data-theme="light"] .surface-light [class~="text-[#c99bff]"] { color: #6b3bd6; }
+[data-theme="light"] .surface-light [class~="text-[#c9a227]"] { color: #8a6a00; }
+[data-theme="light"] .surface-light [class~="text-[#0d0f14]"] { color: #ffffff; }
+[data-theme="light"] .surface-light .bg-white { background-color: #15181d; }
+
+[data-theme="light"] .surface-light [class~="border-white/5"],
+[data-theme="light"] .surface-light [class~="border-white/10"],
+[data-theme="light"] .surface-light [class~="border-white/12"],
+[data-theme="light"] .surface-light [class~="border-white/15"],
+[data-theme="light"] .surface-light [class~="border-white/20"],
+[data-theme="light"] .surface-light [class~="border-white/25"],
+[data-theme="light"] .surface-light [class~="border-white/30"] { border-color: rgb(21 24 29 / 0.13); }
+
+[data-theme="light"] .surface-light [class~="bg-white/5"],
+[data-theme="light"] .surface-light [class~="bg-white/10"],
+[data-theme="light"] .surface-light [class~="bg-white/12"],
+[data-theme="light"] .surface-light [class~="bg-white/15"],
+[data-theme="light"] .surface-light [class~="bg-white/20"],
+[data-theme="light"] .surface-light [class~="bg-white/25"],
+[data-theme="light"] .surface-light [class~="bg-white/30"] { background-color: rgb(21 24 29 / 0.07); }
+[data-theme="light"] .surface-light [class~="bg-black/30"],
+[data-theme="light"] .surface-light [class~="bg-black/40"],
+[data-theme="light"] .surface-light [class~="bg-black/50"],
+[data-theme="light"] .surface-light [class~="bg-black/55"] { background-color: rgb(255 255 255 / 0.72); }
+
+/* 유리 대신 밝은 판: 위쪽 흰 테두리 빛과 옅은 회색 그림자 */
+[data-theme="light"] .surface-light :is(.lg, .lg-strong, .lg-soft) {
+  background: linear-gradient(158deg, rgb(255 255 255 / 0.96), rgb(250 251 253 / 0.9));
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgb(21 24 29 / 0.1);
+  box-shadow: inset 0 1px 0 #fff, 0 18px 44px rgb(21 24 29 / 0.14);
+  color: #15181d;
+}
+[data-theme="light"] .surface-light :is(.lg::after, .lg-strong::after) {
+  background: radial-gradient(100% 42% at 8% -12%, rgb(255 255 255 / 0.9), transparent 70%);
+}
+[data-theme="light"] .surface-light .lg-veil { background: rgb(238 241 245 / 0.7); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+[data-theme="light"] .surface-light :is(.lg-btn) {
+  background: linear-gradient(160deg, #ffffff, #f1f3f7);
+  border: 1px solid rgb(21 24 29 / 0.16);
+  box-shadow: inset 0 1px 0 #fff, 0 1px 3px rgb(21 24 29 / 0.1);
+  color: #15181d;
+}
+[data-theme="light"] .surface-light .lg-btn:hover { border-color: rgb(21 24 29 / 0.34); box-shadow: inset 0 1px 0 #fff, 0 6px 16px rgb(21 24 29 / 0.14); }
+[data-theme="light"] .surface-light .lg-cta {
+  background: linear-gradient(160deg, #ef1a0e, #c00500);
+  border-color: rgb(176 5 0 / 0.8);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 10px 26px rgb(225 6 0 / 0.24);
+  color: #fff;
+}
+[data-theme="light"] .surface-light .lg-sel {
+  border-color: rgb(225 6 0 / 0.55);
+  background: linear-gradient(158deg, #fff7f6, #ffeae7);
+  box-shadow: inset 0 1px 0 #fff, 0 6px 18px rgb(225 6 0 / 0.12);
+}
+[data-theme="light"] .surface-light .lg-field,
+[data-theme="light"] .surface-light input.lg-field,
+[data-theme="light"] .surface-light textarea.lg-field {
+  background: #fff;
+  border-color: rgb(21 24 29 / 0.16);
+  box-shadow: inset 0 1px 2px rgb(21 24 29 / 0.04);
+  color: #15181d;
+}
+[data-theme="light"] .surface-light .lg-field:focus-visible { border-color: rgb(21 24 29 / 0.45); box-shadow: 0 0 0 3px rgb(21 24 29 / 0.1); }
+/* 터치 기기(WebKit)는 밝은 판에서도 흐림을 쓰지 않아 GPU 부담을 그대로 낮게 둔다 */
+@supports (-webkit-touch-callout: none) {
+  [data-theme="light"] .surface-light :is(.lg, .lg-strong, .lg-soft, .lg-btn, .lg-veil) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  [data-theme="light"] .surface-light :is(.lg, .lg-strong, .lg-soft) { background: #fdfdfe; }
+}
+
+/* 첫 화면 배경: 밝을 때는 사진을 아주 옅게 깔고 밝은 안개를 덮어요 */
+[data-theme="light"] .surface-light .wallpaper-blur { opacity: 0.16; filter: blur(6px) saturate(0.7) brightness(1.15); }
+[data-theme="light"] .surface-light .wallpaper-shade { background: linear-gradient(180deg, rgb(238 241 245 / 0.5), rgb(238 241 245 / 0.84)) !important; }
+[data-theme="light"] .surface-light [class~="bg-[#0b0d10]"] { background-color: #e7ebf1; }
+/* 첫 화면 서킷 그림: 밝은 바탕에서도 선이 보이게 */
+[data-theme="light"] .surface-light .circuit-map path:nth-of-type(1) { stroke: #a9b2c0; }
+[data-theme="light"] .surface-light .circuit-map path:nth-of-type(2) { stroke: #d4d9e2; }
+[data-theme="light"] .surface-light .circuit-map path:nth-of-type(3) { stroke: #15181d; }
+
+/* 배경 사진 레이어: 큰 흐림은 기기 GPU 부담이 커서 터치 기기에서는 약하게 준다. */
+.wallpaper-blur {
+  filter: blur(9px) saturate(0.95) brightness(0.7);
+}
+@supports (-webkit-touch-callout: none) {
+  .wallpaper-blur { filter: blur(4px) saturate(0.95) brightness(0.7); }
+}

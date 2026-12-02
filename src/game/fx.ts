@@ -1,0 +1,538 @@
+import * as THREE from "three";
+import type { Track } from "./track";
+import { rippleTexture } from "./textures";
+
+// Pooled spark particles for car-to-car and wall contact.
+export class Sparks {
+  private n = 240;
+  private pos = new Float32Array(this.n * 3);
+  private vel = new Float32Array(this.n * 3);
+  private life = new Float32Array(this.n);
+  private col = new Float32Array(this.n * 3);
+  private next = 0;
+  private geo = new THREE.BufferGeometry();
+  private points: THREE.Points;
+  private live = 0;
+
+  constructor(scene: THREE.Scene) {
+    this.geo.setAttribute("position", new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute("color", new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage));
+    const mat = new THREE.PointsMaterial({ size: 0.16, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true });
+    this.points = new THREE.Points(this.geo, mat);
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+    scene.add(this.points);
+  }
+
+  emit(x: number, y: number, z: number, count: number, hx: number, hz: number, speed: number) {
+    for (let k = 0; k < count; k++) {
+      const i = this.next;
+      this.next = (this.next + 1) % this.n;
+      this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
+      // sparks trail behind the cars and fan out sideways
+      const f = speed * (0.4 + Math.random() * 0.5);
+      this.vel[i * 3] = hx * f + (Math.random() - 0.5) * 7;
+      this.vel[i * 3 + 1] = 1 + Math.random() * 4;
+      this.vel[i * 3 + 2] = hz * f + (Math.random() - 0.5) * 7;
+      this.life[i] = 0.35 + Math.random() * 0.35;
+    }
+    this.live = 1;
+    this.points.visible = true;
+  }
+
+  update(dt: number) {
+    if (!this.live) return;
+    let any = 0;
+    for (let i = 0; i < this.n; i++) {
+      if (this.life[i] <= 0) { this.pos[i * 3 + 1] = -999; continue; }
+      any = 1;
+      this.life[i] -= dt;
+      this.vel[i * 3 + 1] -= 14 * dt;
+      this.pos[i * 3] += this.vel[i * 3] * dt;
+      this.pos[i * 3 + 1] = Math.max(0.02, this.pos[i * 3 + 1] + this.vel[i * 3 + 1] * dt);
+      this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
+      const h = Math.max(0, this.life[i]) / 0.7;
+      this.col[i * 3] = 1.6 * h + 0.2; this.col[i * 3 + 1] = 0.8 * h * h + 0.05; this.col[i * 3 + 2] = 0.25 * h * h * h;
+    }
+    this.live = any;
+    this.points.visible = !!any;
+    this.geo.attributes.position.needsUpdate = true;
+    this.geo.attributes.color.needsUpdate = true;
+  }
+
+  dispose() { this.geo.dispose(); (this.points.material as THREE.Material).dispose(); }
+}
+
+// The player's pit crew: waits beside the box, runs to the wheels during a stop, crouches and
+// shakes the wheel guns, raises the two jacks and the lollipop, fits a new front wing when the
+// stop includes a repair, then throws its arms up and waves the car away.
+type Kind = "wheel" | "jack" | "lollipop";
+type Mech = {
+  m: THREE.Group;
+  arms: THREE.Group[];
+  gun: THREE.Mesh | null;
+  jack: THREE.Mesh | null;
+  lolli: THREE.Group | null;
+  tyre: THREE.Mesh | null;
+  rest: THREE.Vector3;
+  work: THREE.Vector3;
+  kind: Kind;
+};
+
+export class Crew {
+  group = new THREE.Group();
+  private people: Mech[] = [];
+  // two more mechanics carry a new front wing when the stop includes a repair
+  private wingCrew: { m: THREE.Group; arms: THREE.Group[]; rest: THREE.Vector3; work: THREE.Vector3 }[] = [];
+  private spare: THREE.Mesh;
+  private t = 0; // 0: waiting beside the box, 1: standing at the car
+  private w = 0; // 1: in the middle of the stop (guns on, jacks up)
+  private tw = 0;
+  private wave = 0;
+  private had = false;
+  private clock = 0;
+  private geos: THREE.BufferGeometry[] = [];
+  private mats: THREE.Material[] = [];
+
+  constructor(scene: THREE.Scene, track: Track, color: string, box = track.pit.boxes[0]) {
+    const P = track.pit, side = P.side;
+    const p = track.pos(box, side * P.dBox);
+    this.group.position.set(p.x, p.y, p.z);
+    this.group.rotation.y = Math.atan2(p.hx, p.hz);
+    const suit = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
+    const helmet = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.35, metalness: 0.2 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1a1b1f, roughness: 0.8 });
+    const rubber = new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.95 });
+    const sign = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.45, side: THREE.DoubleSide, emissive: 0x333333 });
+    this.mats.push(suit, helmet, dark, rubber, sign);
+    const body = new THREE.CapsuleGeometry(0.22, 0.75, 4, 8);
+    const head = new THREE.SphereGeometry(0.17, 12, 8);
+    const arm = new THREE.CapsuleGeometry(0.07, 0.46, 3, 6);
+    const gun = new THREE.BoxGeometry(0.14, 0.14, 0.34);
+    const jackBar = new THREE.BoxGeometry(0.7, 0.09, 0.12);
+    const pole = new THREE.CylinderGeometry(0.035, 0.035, 1.1, 6);
+    const disc = new THREE.CircleGeometry(0.26, 18);
+    const tyreGeo = new THREE.TorusGeometry(0.33, 0.12, 8, 16);
+    this.geos.push(body, head, arm, gun, jackBar, pole, disc, tyreGeo);
+    const wingGeo = new THREE.BoxGeometry(1.9, 0.05, 0.42);
+    this.geos.push(wingGeo);
+
+    // arms hang from a shoulder pivot, so they can reach forward and be thrown up
+    const makeArms = (m: THREE.Group) => [-1, 1].map((sg) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(sg * 0.24, 1.02, 0);
+      const a = new THREE.Mesh(arm, suit);
+      a.position.y = -0.26;
+      a.castShadow = true;
+      pivot.add(a);
+      m.add(pivot);
+      return pivot;
+    });
+    const person = (kind: Kind, rest: THREE.Vector3, work: THREE.Vector3, carry: boolean) => {
+      const m = new THREE.Group();
+      const b = new THREE.Mesh(body, suit); b.position.y = 0.6; b.castShadow = true;
+      const h = new THREE.Mesh(head, helmet); h.position.y = 1.25;
+      m.add(b, h);
+      const arms = makeArms(m);
+      let g: THREE.Mesh | null = null, j: THREE.Mesh | null = null, lolli: THREE.Group | null = null, tyre: THREE.Mesh | null = null;
+      if (kind === "wheel") {
+        g = new THREE.Mesh(gun, dark);
+        g.position.set(0, -0.56, 0.04);
+        g.rotation.x = Math.PI / 2;
+        arms[1].add(g);
+        if (carry) {
+          tyre = new THREE.Mesh(tyreGeo, rubber);
+          tyre.rotation.y = Math.PI / 2;
+          tyre.position.set(0, 0.78, 0.34);
+          tyre.castShadow = true;
+          m.add(tyre);
+        }
+      } else if (kind === "jack") {
+        j = new THREE.Mesh(jackBar, dark);
+        j.position.set(0, 0.05, 0.16);
+        m.add(j);
+      } else {
+        // the lollipop man: raised while waiting, lowered across the car during the stop
+        lolli = new THREE.Group();
+        lolli.position.set(0, 0.72, 0.32);
+        const poleM = new THREE.Mesh(pole, dark); poleM.position.y = 0.55;
+        const discM = new THREE.Mesh(disc, sign); discM.position.y = 1.16;
+        lolli.add(poleM, discM);
+        lolli.rotation.x = -0.12;
+        m.add(lolli);
+      }
+      m.position.copy(rest);
+      this.group.add(m);
+      this.people.push({ m, arms, gun: g, jack: j, lolli, tyre, rest, work, kind });
+    };
+
+    // car's local frame: x = left/right, z = forward; the crew waits on the garage side
+    const out = side; // +x of the group points to the track's left normal
+    const wheels = [[0.95, 1.8], [-0.95, 1.8], [0.95, -1.8], [-0.95, -1.8]];
+    wheels.forEach(([x, z], k) => {
+      person("wheel", new THREE.Vector3(out * 2.6, 0, z * 0.9), new THREE.Vector3(x * 1.55, 0, z), k > 1);
+    });
+    person("jack", new THREE.Vector3(out * 2.6, 0, 3.2), new THREE.Vector3(0, 0, 3.4), false);
+    person("jack", new THREE.Vector3(out * 2.6, 0, -3.2), new THREE.Vector3(0, 0, -3.3), false);
+    person("lollipop", new THREE.Vector3(out * 3.7, 0, 4.2), new THREE.Vector3(-0.9, 0, 3.7), false);
+
+    this.spare = new THREE.Mesh(wingGeo, dark);
+    this.spare.castShadow = true;
+    this.group.add(this.spare);
+    for (const x of [1.05, -1.05]) {
+      const g = new THREE.Group();
+      const b = new THREE.Mesh(body, suit); b.position.y = 0.6; b.castShadow = true;
+      const h = new THREE.Mesh(head, helmet); h.position.y = 1.25;
+      g.add(b, h);
+      const arms = makeArms(g);
+      const rest = new THREE.Vector3(out * 3.4 + x * 0.4, 0, 2.2);
+      const work = new THREE.Vector3(x, 0, 3.0);
+      g.position.copy(rest);
+      g.visible = false;
+      this.group.add(g);
+      this.wingCrew.push({ m: g, arms, rest, work });
+    }
+    this.spare.visible = false;
+    scene.add(this.group);
+  }
+
+  // working: car is in the box; repair: the stop also changes the front wing
+  update(dt: number, working: boolean, repair = false) {
+    this.clock += dt;
+    const prev = this.t;
+    // in a little slower than out, so the guns are on the wheels before the car has settled
+    this.t += ((working ? 1 : 0) - this.t) * Math.min(1, dt * (working ? 3.2 : 4.4));
+    this.t = Math.max(0, Math.min(1, this.t));
+    const running = Math.abs(this.t - prev) > 0.001;
+    const e = this.t * this.t * (3 - 2 * this.t);
+    const deepGoal = working && e > 0.8 ? 1 : 0;
+    this.w += (deepGoal - this.w) * Math.min(1, dt * 4.5);
+    if (working) { this.had = true; this.wave = 0; }
+    else if (this.had) {
+      if (e > 0.15) this.wave = Math.min(1, this.wave + dt * 3);
+      else { this.wave = Math.max(0, this.wave - dt * 2.6); if (this.wave === 0) this.had = false; }
+    }
+
+    for (const [k, p] of this.people.entries()) {
+      p.m.position.lerpVectors(p.rest, p.work, e);
+      // face the car while working
+      p.m.rotation.y = Math.atan2(-p.m.position.x, -p.m.position.z);
+      // running across the box: a short bob and a forward lean
+      const bob = running ? Math.abs(Math.sin(this.clock * 15 + k)) * 0.09 * (e < 0.97 ? 1 : 0) : 0;
+      p.m.position.y = bob;
+      p.m.rotation.x = running ? 0.2 * Math.min(1, e * 2) : 0;
+      // deep in the stop: the wheel men kneel, the jack men bend over, the lollipop stands tall
+      const crouch = p.kind === "wheel" ? 0.34 : p.kind === "jack" ? 0.22 : 0.04;
+      p.m.scale.y = 1 - crouch * this.w;
+      const idle = -0.12 + Math.sin(this.clock * 1.6 + k) * 0.04;
+      const reach = p.kind === "wheel" ? -1.3 : p.kind === "jack" ? -0.95 : -1.35;
+      const jig = Math.sin(this.clock * (p.kind === "wheel" ? 13 : 6.5) + k * 1.7) * (p.kind === "wheel" ? 0.15 : 0.1);
+      p.arms.forEach((a, j) => {
+        const base = idle + (reach + jig - idle) * this.w;
+        // a stop is over: hands in the air, waving the car out
+        const cheer = -2.5 + Math.sin(this.clock * 8 + k + j) * 0.32;
+        a.rotation.x = p.kind === "lollipop" ? -1.3 : base + (cheer - base) * this.wave;
+        a.rotation.z = (j ? 1 : -1) * 0.09;
+      });
+      // the wheel gun chatters against the nut while the gunner works it
+      if (p.gun) p.gun.rotation.x = Math.PI / 2 + this.w * Math.sin(this.clock * 34 + k) * 0.16;
+      if (p.jack) {
+        p.jack.position.y = 0.05 + this.w * 0.33;
+        p.jack.rotation.z = this.w * 0.14;
+      }
+      if (p.lolli) p.lolli.rotation.x = -0.12 - this.w * 1.2;
+      if (p.tyre) {
+        // the new tyre is carried in from the garage and handed over at the wheel
+        p.tyre.visible = e > 0.05 && e < 0.92;
+        if (p.tyre.visible) p.tyre.position.y = 0.78 + Math.abs(Math.sin(this.clock * 15 + k)) * 0.06;
+      }
+    }
+
+    this.tw += (working && repair ? 1 : -1) * dt * 1.6;
+    this.tw = Math.max(0, Math.min(1, this.tw));
+    const ew = this.tw * this.tw * (3 - 2 * this.tw);
+    for (const p of this.wingCrew) {
+      p.m.visible = ew > 0.001;
+      p.m.position.lerpVectors(p.rest, p.work, ew);
+      p.m.rotation.y = Math.atan2(-p.m.position.x, 3.4 - p.m.position.z);
+      p.arms.forEach((a, j) => { a.rotation.x = -0.12 - ew * 1.2 + Math.sin(this.clock * 9 + j) * 0.06 * ew; });
+    }
+    this.spare.visible = ew > 0.001;
+    if (this.spare.visible) {
+      const a = this.wingCrew[0].m.position, b = this.wingCrew[1].m.position;
+      this.spare.position.set((a.x + b.x) / 2, 0.75 - ew * 0.55, (a.z + b.z) / 2 + 0.25);
+      this.spare.rotation.y = Math.atan2(a.z - b.z, b.x - a.x);
+    }
+  }
+
+  dispose() { this.geos.forEach((g) => g.dispose()); this.mats.forEach((m) => m.dispose()); }
+}
+
+// Wings and bits knocked off a car: fly, bounce, slide to rest, then vanish.
+export class Debris {
+  private items: { o: THREE.Object3D; v: THREE.Vector3; w: THREE.Vector3; ground: number; life: number }[] = [];
+  constructor(private scene: THREE.Scene) {}
+
+  add(o: THREE.Object3D, v: THREE.Vector3, ground: number) {
+    if (this.items.length > 24) this.scene.remove(this.items.shift()!.o);
+    const w = new THREE.Vector3((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8);
+    this.scene.add(o);
+    this.items.push({ o, v, w, ground, life: 14 });
+  }
+
+  update(dt: number) {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const d = this.items[i];
+      d.life -= dt;
+      if (d.life <= 0) { this.scene.remove(d.o); this.items.splice(i, 1); continue; }
+      const resting = d.v.lengthSq() < 0.01 && d.o.position.y <= d.ground + 0.06;
+      if (resting) continue;
+      d.v.y -= 9.8 * dt;
+      d.o.position.addScaledVector(d.v, dt);
+      d.o.rotation.x += d.w.x * dt; d.o.rotation.y += d.w.y * dt; d.o.rotation.z += d.w.z * dt;
+      if (d.o.position.y < d.ground + 0.05) {
+        d.o.position.y = d.ground + 0.05;
+        d.v.y = Math.abs(d.v.y) > 1.5 ? -d.v.y * 0.3 : 0;
+        // carbon on asphalt slides and stops quickly
+        const f = Math.exp(-dt * 6);
+        d.v.x *= f; d.v.z *= f;
+        d.w.multiplyScalar(Math.exp(-dt * 8));
+        d.o.rotation.x += (0 - d.o.rotation.x) * Math.min(1, dt * 6);
+        d.o.rotation.z += (0 - d.o.rotation.z) * Math.min(1, dt * 6);
+      }
+    }
+  }
+
+  dispose() { for (const d of this.items) this.scene.remove(d.o); this.items = []; }
+}
+
+// Rain streaks in a box that travels with the camera. Each drop is fixed in the world and falls,
+// wrapping round the box, so the drops stream past at the car's speed; the falling runs on the GPU.
+export class Rain {
+  private geo = new THREE.BufferGeometry();
+  private mat: THREE.ShaderMaterial;
+  private lines: THREE.LineSegments;
+  private fall = 0;
+  private box = new THREE.Vector3(44, 26, 44);
+  private speed = 24; // m/s straight down, a little slanted by the wind
+  private wind = new THREE.Vector2(2.2, 1.1);
+  private drift = new THREE.Vector2();
+  level = 0;
+
+  constructor(scene: THREE.Scene, count = 3600) {
+    const pos = new Float32Array(count * 6), end = new Float32Array(count * 2);
+    for (let i = 0; i < count; i++) {
+      const x = Math.random(), y = Math.random(), z = Math.random();
+      pos.set([x, y, z, x, y, z], i * 6);
+      end[i * 2 + 1] = 1;
+    }
+    this.geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    this.geo.setAttribute("aEnd", new THREE.BufferAttribute(end, 1));
+    this.mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, fog: false,
+      uniforms: {
+        uOrigin: { value: new THREE.Vector3() }, uBox: { value: this.box }, uFall: { value: new THREE.Vector3() },
+        uStreak: { value: new THREE.Vector3() }, uCam: { value: new THREE.Vector3() }, uColor: { value: new THREE.Color(0xb8c0cc) }, uAlpha: { value: 0.4 },
+      },
+      vertexShader: `attribute float aEnd; uniform vec3 uOrigin; uniform vec3 uBox; uniform vec3 uFall; uniform vec3 uStreak; uniform vec3 uCam; varying float vA;
+        void main(){
+          vec3 rel = mod(position * uBox - uFall - uOrigin, uBox) - uBox * 0.5;
+          vec3 w = uOrigin + rel + vec3(0.0, uBox.y * 0.5 - 2.0, 0.0) + uStreak * aEnd;
+          float dc = distance(w, uCam);
+          vA = (1.0 - aEnd * 0.8) * smoothstep(1.0, 3.5, dc) * (1.0 - smoothstep(uBox.x * 0.28, uBox.x * 0.5, length(rel.xz)));
+          gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+        }`,
+      fragmentShader: "uniform vec3 uColor; uniform float uAlpha; varying float vA; void main(){ gl_FragColor = vec4(uColor, uAlpha * vA); }",
+    });
+    this.lines = new THREE.LineSegments(this.geo, this.mat);
+    this.lines.frustumCulled = false;
+    this.lines.visible = false;
+    this.lines.renderOrder = 2;
+    scene.add(this.lines);
+  }
+
+  // colour follows the light: pale grey by day, dim at night, a little brighter under the floodlights
+  setLook(level: number, fog: THREE.Color, lamps: number, dark: number) {
+    this.level = level;
+    this.lines.visible = level > 0;
+    const c = this.mat.uniforms.uColor.value as THREE.Color;
+    c.copy(fog).lerp(TMP_C.setRGB(0.86, 0.89, 0.95), 0.45).multiplyScalar(0.75 + 0.25 * (1 - dark));
+    c.lerp(TMP_C.setRGB(0.62, 0.65, 0.72), lamps * dark * 0.6);
+    this.mat.uniforms.uAlpha.value = 0.38 * level;
+  }
+
+  // vx, vz: the camera's own speed, which turns the streaks toward it at racing speed
+  update(dt: number, focus: THREE.Vector3, cam: THREE.Vector3, vx: number, vz: number) {
+    if (!this.level) return;
+    const u = this.mat.uniforms;
+    this.fall = (this.fall + this.speed * dt) % this.box.y;
+    this.drift.x = (this.drift.x + this.wind.x * dt) % this.box.x;
+    this.drift.y = (this.drift.y + this.wind.y * dt) % this.box.z;
+    (u.uFall.value as THREE.Vector3).set(-this.drift.x, this.fall, -this.drift.y);
+    (u.uOrigin.value as THREE.Vector3).copy(focus);
+    (u.uCam.value as THREE.Vector3).copy(cam);
+    // a streak is how far the drop moves against the camera in a short exposure
+    const ex = 0.022;
+    (u.uStreak.value as THREE.Vector3).set(-(this.wind.x - vx) * ex, this.speed * ex, -(this.wind.y - vz) * ex);
+  }
+
+  dispose() { this.geo.dispose(); this.mat.dispose(); }
+}
+const TMP_C = new THREE.Color();
+
+// Spray thrown up by the rear tyres on a wet road: soft grey puffs that grow and fade.
+export class Spray {
+  private n = 480;
+  private pos = new Float32Array(this.n * 3);
+  private vel = new Float32Array(this.n * 3);
+  private life = new Float32Array(this.n);
+  private max = new Float32Array(this.n);
+  private size = new Float32Array(this.n);
+  private alpha = new Float32Array(this.n);
+  private next = 0;
+  private live = 0;
+  private geo = new THREE.BufferGeometry();
+  private mat: THREE.ShaderMaterial;
+  private points: THREE.Points;
+
+  constructor(scene: THREE.Scene) {
+    this.geo.setAttribute("position", new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute("aSize", new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute("aAlpha", new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage));
+    this.mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, fog: true,
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uColor: { value: new THREE.Color(0xc8ccd2) }, uScale: { value: 500 } }]),
+      vertexShader: `attribute float aSize; attribute float aAlpha; uniform float uScale; varying float vA;
+        #include <fog_pars_vertex>
+        void main(){ vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); vA = aAlpha;
+          gl_PointSize = min(180.0, aSize * uScale / max(0.5, -mvPosition.z)); gl_Position = projectionMatrix * mvPosition;
+          vA *= smoothstep(3.0, 9.0, -mvPosition.z); // thin out right in front of the lens
+          #include <fog_vertex>
+        }`,
+      fragmentShader: `uniform vec3 uColor; varying float vA;
+        #include <fog_pars_fragment>
+        void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.05, d) * vA; if (a < 0.004) discard;
+          gl_FragColor = vec4(uColor, a);
+          #include <fog_fragment>
+        }`,
+    });
+    this.points = new THREE.Points(this.geo, this.mat);
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+    scene.add(this.points);
+  }
+
+  setColor(c: THREE.Color) { (this.mat.uniforms.uColor.value as THREE.Color).copy(c); }
+
+  // one puff from a rear tyre: it starts with part of the car's speed and is left behind
+  emit(x: number, y: number, z: number, vx: number, vz: number) {
+    const i = this.next;
+    this.next = (this.next + 1) % this.n;
+    this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
+    this.vel[i * 3] = vx * (0.45 + Math.random() * 0.2) + (Math.random() - 0.5) * 3;
+    this.vel[i * 3 + 1] = 1.2 + Math.random() * 2.2;
+    this.vel[i * 3 + 2] = vz * (0.45 + Math.random() * 0.2) + (Math.random() - 0.5) * 3;
+    this.max[i] = this.life[i] = 0.55 + Math.random() * 0.5;
+    this.live = 1;
+    this.points.visible = true;
+  }
+
+  // scale: pixels per metre at one metre away (the canvas height over the field of view)
+  update(dt: number, scale: number) {
+    if (!this.live) return;
+    this.mat.uniforms.uScale.value = scale;
+    let any = 0;
+    const drag = Math.exp(-dt * 2.6);
+    for (let i = 0; i < this.n; i++) {
+      if (this.life[i] <= 0) { this.alpha[i] = 0; continue; }
+      any = 1;
+      this.life[i] -= dt;
+      const age = 1 - Math.max(0, this.life[i]) / this.max[i];
+      this.vel[i * 3] *= drag; this.vel[i * 3 + 2] *= drag;
+      this.vel[i * 3 + 1] = this.vel[i * 3 + 1] * drag - 1.5 * dt;
+      this.pos[i * 3] += this.vel[i * 3] * dt;
+      this.pos[i * 3 + 1] = Math.max(0.1, this.pos[i * 3 + 1] + this.vel[i * 3 + 1] * dt);
+      this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
+      this.size[i] = 0.7 + age * 3.2;
+      this.alpha[i] = 0.34 * Math.min(1, age * 6) * (1 - age);
+    }
+    this.live = any;
+    this.points.visible = !!any;
+    this.geo.attributes.position.needsUpdate = true;
+    this.geo.attributes.aSize.needsUpdate = true;
+    this.geo.attributes.aAlpha.needsUpdate = true;
+  }
+
+  dispose() { this.geo.dispose(); this.mat.dispose(); }
+}
+
+// Rain landing on the road: rings that spread out and fade on the tarmac around the car, so the
+// surface reads as wet even when no light is reflected in it.
+export class Splash {
+  private n = 72;
+  private mesh: THREE.InstancedMesh;
+  private life = new Float32Array(this.n);
+  private max = new Float32Array(this.n);
+  private at = new Float32Array(this.n * 3);
+  private next = 0;
+  private dummy = new THREE.Object3D();
+  private col = new THREE.Color();
+
+  constructor(scene: THREE.Scene) {
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const mat = new THREE.MeshBasicMaterial({
+      map: rippleTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      toneMapped: false, side: THREE.DoubleSide,
+    });
+    this.mesh = new THREE.InstancedMesh(geo, mat, this.n);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+    const c = new THREE.Color(0, 0, 0);
+    this.dummy.position.set(0, -50, 0);
+    this.dummy.rotation.set(-Math.PI / 2, 0, 0);
+    this.dummy.updateMatrix();
+    for (let i = 0; i < this.n; i++) { this.mesh.setMatrixAt(i, this.dummy.matrix); this.mesh.setColorAt(i, c); }
+    scene.add(this.mesh);
+  }
+
+  // level: 0 dry .. 1 heavy rain. Rings are dropped on the road height under the car, which is
+  // flat enough over the few metres they cover.
+  update(dt: number, x: number, y: number, z: number, level: number) {
+    this.mesh.visible = level > 0.02;
+    if (!this.mesh.visible) return;
+    let add = level * dt * 90 + (Math.random() < 0.3 ? 1 : 0);
+    while (add > 0) {
+      add -= 1;
+      if (Math.random() > 0.5) continue;
+      const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 23;
+      const i = this.next;
+      this.next = (this.next + 1) % this.n;
+      this.at[i * 3] = x + Math.cos(a) * r;
+      this.at[i * 3 + 1] = y + 0.05;
+      this.at[i * 3 + 2] = z + Math.sin(a) * r;
+      this.max[i] = this.life[i] = 0.5 + Math.random() * 0.6;
+    }
+    const d = this.dummy;
+    for (let i = 0; i < this.n; i++) {
+      if (this.life[i] <= 0) continue;
+      this.life[i] -= dt;
+      const age = 1 - Math.max(0, this.life[i]) / this.max[i];
+      const s = 0.35 + age * 1.5;
+      d.position.set(this.at[i * 3], this.life[i] > 0 ? this.at[i * 3 + 1] : -50, this.at[i * 3 + 2]);
+      d.rotation.set(-Math.PI / 2, 0, 0);
+      d.scale.set(s, s, s);
+      d.updateMatrix();
+      this.mesh.setMatrixAt(i, d.matrix);
+      const f = Math.pow(1 - age, 1.4) * (0.12 + 0.26 * level);
+      this.mesh.setColorAt(i, this.col.setRGB(0.55 * f, 0.6 * f, 0.68 * f));
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  dispose() {
+    this.mesh.geometry.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+    this.mesh.dispose();
+  }
+}

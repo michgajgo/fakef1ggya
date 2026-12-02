@@ -1,0 +1,1532 @@
+import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { DRIVERS, TEAMS, findCircuit, findDriver, seatOf, teamIndex, type CircuitMeta } from "./circuits";
+import { PHYS, RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, type RawTrack } from "./track";
+import { CLOCK_SPEED, WEATHER, applyWeather, fmtClock, makeSky, skyAt, type Weather } from "./sky";
+import { buildCar, drawDisplay, type CarRig } from "./carModel";
+import { buildWorld, type World } from "./world";
+import { EngineAudio } from "./audio";
+import { TIRES, tireGrip, wetBalance, type Compound } from "./tires";
+import { LEVELS, type Level } from "./settings";
+import { Crew, Debris, Rain, Spray, Sparks, Splash } from "./fx";
+import { Ghosts, type RemoteCar } from "./ghosts";
+
+export type RaceOptions = {
+  circuit: CircuitMeta["id"];
+  laps: number;
+  gridSlot: number; // 0 = pole
+  difficulty: Level;
+  assist: boolean;
+  tire: Compound;
+  driver: string; // the player's seat: a driver code from DRIVERS
+  startHour: number; // local time at the lights, 0..24
+  weather?: Weather; // fixed for the session; rain makes the road slippery for every car alike
+  practice?: boolean; // alone on track, no lap limit, every lap time kept
+  solo?: boolean; // a guest room: only the real players are on track, no computer cars
+};
+
+// one lap in practice: "out" is the first lap from the grid, "off" a lap with all four wheels off
+// the track somewhere, "pit" a lap through the pit lane; only clean laps count as a best
+export type LapEntry = { n: number; t: number; note: "" | "out" | "off" | "pit"; sectors: number[] };
+
+export type SectorColor = "none" | "yellow" | "green" | "purple";
+export type CamMode = "chase" | "near" | "cockpit" | "tcam";
+export const CAM_NAMES: Record<CamMode, string> = { chase: "추격 시점", near: "근접 추격", cockpit: "운전석 시점", tcam: "T캠 시점" };
+const CAM_ORDER: CamMode[] = ["chase", "near", "cockpit", "tcam"];
+export type Part = "fl" | "fr" | "rw";
+export const PART_NAMES: Record<Part, string> = { fl: "프론트 윙 왼쪽", fr: "프론트 윙 오른쪽", rw: "리어 윙" };
+export type Damage = Record<Part, number>;
+// seconds added to the stop for each part changed
+type Car = {
+  idx: number;
+  code: string;
+  name: string;
+  team: number;
+  player: boolean;
+  s: number;
+  d: number;
+  v: number;
+  psi: number;
+  steer: number;
+  throttle: number;
+  brake: number;
+  drs: boolean; // the rear wing is open; a rival works its own out from the zone it is in
+  skill: number;
+  seat: number; // 1 = the team's second driver (accent livery)
+  laneOff: number;
+  react: number;
+  lapStart: number;
+  lastLap: number;
+  bestLap: number;
+  laps: number;
+  sectorStart: number;
+  sector: number;
+  sectors: SectorColor[];
+  bestSectors: number[];
+  finished: number; // race time at the flag, 0 = still running
+  rig: CarRig;
+  wheelRot: number;
+  dPrev: number;
+  bump: number;
+  started: boolean;
+  compound: Compound;
+  wear: number;
+  pit: "none" | "in" | "box" | "out";
+  pitT: number;
+  pitBox: number;
+  pitNext: Compound;
+  pitWant: boolean;
+  stops: number;
+  vd: number; // sideways shove from contact, m/s
+  kYaw: number; // filtered path curvature: what the car is actually doing, not what was asked
+  yawKick: number; // extra heading from contact, rad (visual for rivals)
+  pitch: number; pitchV: number; roll: number; rollV: number;
+  vPrev: number;
+  aLong: number;
+  dmg: Damage; // 0 intact .. 1 broken off
+  broken: Record<Part, boolean>;
+  repair: Part[]; // parts changed at this stop
+  stopTime: number;
+  dmgSaid: Record<Part, number>; // how bad it was when the engineer last spoke
+  knockT: Record<Part, number>; // one impact spans many physics steps: count it once
+  knockA: Record<Part, number>;
+};
+
+export type PitHud = { state: Car["pit"]; requested: boolean; next: Compound; timer: number; stop: number; repair: Part[]; limiter: boolean };
+
+// color2: the team's accent, set for the second driver so teammates read apart in the lists too
+export type TowerRow = { code: string; color: string; color2: string; gap: string; player: boolean; finished: boolean };
+export type ResultRow = { pos: number; code: string; name: string; team: string; color: string; color2: string; time: string; best: string; player: boolean };
+
+export type Hud = {
+  phase: "grid" | "lights" | "racing" | "finished";
+  practice: boolean;
+  lapLog: LapEntry[];
+  lapClean: boolean; // the lap under way has stayed on the track
+  lights: number;
+  position: number;
+  lap: number;
+  laps: number;
+  lapTime: number;
+  lastLap: number;
+  bestLap: number;
+  speed: number;
+  gear: number; // -1 = reverse
+  rpm: number;
+  throttle: number;
+  brake: number;
+  steer: number;
+  // what the player's hands or keys ask for, before the assists add theirs
+  hands: number;
+  offTrack: boolean;
+  sectors: SectorColor[];
+  tower: TowerRow[];
+  results: ResultRow[] | null;
+  camera: CamMode;
+  fps: number;
+  res: number; // height of the drawing buffer in lines
+  damage: Damage;
+  // DRS: available in the zone with a car within a second at the detection point, opened by the
+  // driver's hand signal (or nothing on a keyboard: D), closed by the brakes or leaving the zone
+  drs: { on: boolean; available: boolean; inZone: boolean; gap: number; reason: string };
+  tire: Compound;
+  wear: number;
+  pit: PitHud;
+  quality: number;
+  message: string;
+  clock: string; // local time, HH:MM
+  dark: number; // 0 day .. 1 night
+};
+
+const GEAR_TOP = [0, 23, 34, 45, 56, 67, 78, 88, 99];
+
+export function fmtTime(t: number) {
+  if (!isFinite(t) || t <= 0) return "--:--.---";
+  const m = Math.floor(t / 60);
+  const s = t - m * 60;
+  return `${m}:${s.toFixed(3).padStart(6, "0")}`;
+}
+
+// heading hold: how fast a car let go of settles along the road (seconds, at full strength)
+const HOLD_TAU = 0.35;
+// How much lateral grip the wheel may ask for, as a multiple of what the tyres have. Above 1 the
+// car washes wide when the wheel is wound on; at 1.6 the front bites and the car follows the
+// wheel to the limit instead of ploughing on.
+const STEER_BITE = 1.6;
+const SPRAY_C = new THREE.Color(), SPRAY_W = new THREE.Color(0.9, 0.92, 0.95);
+// Apex GP (F1 The Movie) puts a little more straight-line speed on the car than the rest of the grid
+const teamBoost = (team: number) => (TEAMS[team]?.id === "apex" ? 1.035 : 1);
+// the ceiling a car's speed may reach: Apex 330 km/h, 365 with the wing open, rivals a touch lower
+const speedCap = (team: number, drs: boolean) =>
+  TEAMS[team]?.id === "apex" ? (drs ? TOP_SPEED_DRS : TOP_SPEED) : drs ? RIVAL_TOP_DRS : RIVAL_TOP;
+export class Race {
+  track: Track;
+  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: true, steerAssist: true, drs: false };
+  phase: Hud["phase"] = "grid";
+  onHud?: (h: Hud) => void;
+  onLap?: (lap: LapEntry) => void;
+  readonly practice: boolean;
+  // a guest room has no computer cars: the friends in the room are the whole field
+  readonly solo: boolean;
+  private lapLog: LapEntry[] = [];
+  private lapNote: LapEntry["note"] = "out";
+  private lapSectors: number[] = [];
+  // what the race engineer says over the radio (spoken when team radio is on)
+  onRadio?: (text: string) => void;
+  // the game opens on the chase view: behind and above the car, where the road ahead reads best.
+  // C cycles to the near chase, the cockpit and the broadcast T-cam from there.
+  cameraMode: CamMode = "chase";
+  audio: EngineAudio | null = null;
+
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera: THREE.PerspectiveCamera;
+  // the rear-view mirror: the same scene drawn again through a narrow lens at the top centre
+  private mirrorCam = new THREE.PerspectiveCamera(20, 3.6, 0.4, 240);
+  private world: World;
+  private cars: Car[] = [];
+  private player: Car;
+  private raceTime = 0;
+  private lightsT = 0;
+  private lightsOutAt = 0;
+  private lightsOn = 0;
+  private bestSector = [Infinity, Infinity, Infinity];
+  private raf = 0;
+  private last = 0;
+  private hudT = 0;
+  private fpsN = 0;
+  private fpsT = 0;
+  private fps = 0;
+  private gear = 1;
+  private rpm = 4000;
+  private shake = 0;
+  private slip = 0;
+  private tow = 0;
+  private message = "";
+  private messageT = 0;
+  private camPos = new THREE.Vector3();
+  private camLook = new THREE.Vector3();
+  private camInit = false;
+  private mini: { ctx: CanvasRenderingContext2D; path: Path2D; scale: number; ox: number; oz: number; w: number; h: number } | null = null;
+  private resizeObs: ResizeObserver;
+  private tmp = { x: 0, y: 0, z: 0, hx: 0, hz: 0 };
+  private disposed = false;
+  private results: ResultRow[] | null = null;
+  // test hooks: ?fastsim lets the simulation catch up on slow machines, ?orbit circles the player's car
+  private maxDt = /fastsim/.test(location.search) ? 1 : 0.1;
+  private timeScale = Number(/simx=(\d+)/.exec(location.search)?.[1] ?? 1);
+  private orbit = /orbit/.test(location.search);
+  private orbitA = 0;
+  // ?autopilot steers the player along the racing line so scripted checks can judge the race itself
+  private autopilot = /autopilot/.test(location.search);
+  private apLog = /aplog/.test(location.search);
+  private apStat = { walls: [] as number[], offT: 0 };
+  // ?human drives like a camera player: aims at a point down the road, sees the car 0.3 s late
+  // and steers in 12 Hz steps, so the assists can be judged against a laggy, eager driver
+  private human = /human/.test(location.search);
+  private humanBuf: { t: number; u: number }[] = [];
+  private humanT = 0;
+  private humanOut = 0;
+  private noHold = /hold=0/.test(location.search);
+  // ?hgain: how hard the pretend driver turns for a heading error, ?hlag: how late it sees the car
+  private humanCfg = (() => { const q = new URLSearchParams(location.search); return { gain: Number(q.get("hgain") ?? 0.3), lag: Number(q.get("hlag") ?? 0.3) }; })();
+  private level = LEVELS[2];
+  private pitRequest = false;
+  private pitNext: Compound = "medium";
+  private sparks: Sparks;
+  private contactT = -9;
+  private camYaw = 0;
+  private tSec = 0;
+  // picture quality: the scene is drawn at a fixed line count whatever the window size, so the
+  // image stays sharp instead of being scaled down when frames run long
+  private qLevel = 0;
+  // the mini map does not need every frame
+  private miniT = 0;
+  // height of the drawing buffer in lines; it gives up a notch if the machine cannot keep up
+  private lines = 1080;
+  private linesSet = false;
+  // the sharpest the picture may go: the screen's own pixels, capped so a huge monitor does not
+  // ask for a buffer no graphics chip can draw at a playable frame rate
+  private lineCap = 1400;
+  // smoothed milliseconds of work per frame (physics + render), which is what the picture quality
+  // is chosen from: it does not care whether the screen runs at 30 or 144 Hz
+  private workMs = 8;
+
+  private crew: Crew;
+  private ghosts: Ghosts;
+  private debris: Debris;
+  private rain: Rain;
+  private spray: Spray;
+  private splash: Splash;
+  private weather: Weather = "clear";
+  private rainSaid = false;
+  private displayT = 0;
+  private radioT = -99;
+  private wearSaid = false;
+  private reversing = false;
+  private latBuf: number[] = [];
+  private lastRender = 0;
+  private renderAcc = 0;
+  // camera maths reuses these instead of allocating a few vectors every frame: at 144 fps the
+  // garbage a frame makes is one more small pause in the middle of the picture
+  private tmpFwd = new THREE.Vector3();
+  private tmpLeft = new THREE.Vector3();
+  private tmpWant = new THREE.Vector3();
+  private tmpLook = new THREE.Vector3();
+  private tmpUp = new THREE.Vector3();
+  private tmpJitter = new THREE.Vector3();
+  private tmpEye = new THREE.Vector3();
+  // 1 at the lights, 0 once the car is away: the starting view looks a little further up
+  private tilt = 1;
+  // DRS state for the player
+  private drsOn = false;
+  private drsOk = false;
+  private drsInZone = false;
+  private drsArmed = -1; // start distance of the zone that was armed at its detection point
+  private drsGap = 99; // seconds to the car ahead
+  private drsReason = "DRS 존에서만 사용";
+
+  private hour = 12;
+  private sky = makeSky();
+  private skyT = -1;
+  private skyHeading = 0;
+
+  constructor(private canvas: HTMLCanvasElement, private opts: RaceOptions, raw: RawTrack, miniCanvas?: HTMLCanvasElement) {
+    const meta = findCircuit(opts.circuit);
+    this.practice = !!opts.practice;
+    this.solo = !!opts.solo;
+    this.track = new Track(meta, raw);
+    this.hour = opts.startHour;
+    // MSAA up to a 2x screen: a tablet used to get neither the extra pixels nor the smoothing,
+    // which is what made the picture look soft and stepped at the same time
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: (window.devicePixelRatio || 1) < 2.5, powerPreference: "high-performance" }));
+    this.level = LEVELS[opts.difficulty] ?? LEVELS[2];
+    this.pitNext = opts.tire === "medium" ? "hard" : "medium";
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    // No shadows at all: the shadow pass was the single most expensive thing in the frame, and
+    // without it the picture can be drawn at a higher resolution and still hold a high frame rate.
+    r.shadowMap.enabled = false;
+    const pmrem = new THREE.PMREMGenerator(r);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
+    this.world = buildWorld(this.scene, this.track, r);
+    this.weather = opts.weather ?? "clear";
+    this.rain = new Rain(this.scene);
+    this.spray = new Spray(this.scene);
+    this.splash = new Splash(this.scene);
+    let hsh = 0; for (const ch of meta.id) hsh = (hsh * 31 + ch.charCodeAt(0)) | 0;
+    this.skyHeading = (hsh % 628) / 100;
+    this.updateSky();
+    this.player = this.spawnCars();
+    if (this.autopilot || this.apLog) (window as unknown as { __race: Race }).__race = this;
+    this.sparks = new Sparks(this.scene);
+    // the crew stands at the player's own box, not the first one on the lane
+    this.crew = new Crew(this.scene, this.track, TEAMS[this.player.team].primary, this.player.pitBox);
+    // other players in a guest room, drawn as ghost cars: scenery, never physics
+    this.ghosts = new Ghosts(this.scene, this.track);
+    this.debris = new Debris(this.scene);
+    if (miniCanvas) this.setupMini(miniCanvas);
+    this.resizeObs = new ResizeObserver(() => this.resize());
+    this.resizeObs.observe(canvas);
+    this.resize();
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  private spawnCars() {
+    const diff = this.level.ai;
+    const me = findDriver(this.opts.driver);
+    // rivals line up roughly by last year's team order, with a little shuffle
+    // Apex GP is the player's own car from the film: no rival ever drives one
+    const solo = this.practice || this.solo;
+    const rivals = solo ? [] : DRIVERS.filter((d) => d !== me && d.team !== "apex").map((d, k) => ({ d, r: k + Math.random() * 3 })).sort((a, b) => a.r - b.r).map((x) => x.d);
+    // the field spreads about 6% from the fastest rival to the slowest, closer than before so
+    // there is always someone to race
+    const skills = rivals.map((_, k) => diff - k * 0.002 - Math.random() * 0.006);
+    let ai = 0;
+    let player!: Car;
+    const slots = rivals.length + 1;
+    const gridSlot = solo ? 0 : Math.max(0, Math.min(slots - 1, this.opts.gridSlot));
+    for (let slot = 0; slot < slots; slot++) {
+      const isPlayer = slot === gridSlot;
+      const drv = isPlayer ? me : rivals[ai];
+      const team = teamIndex(drv.team);
+      const rig = buildCar(TEAMS[team], drv.num, isPlayer, seatOf(drv));
+      this.scene.add(rig.root);
+      // the car keeps its grid slot as its lane offset: at the lights it pulls away straight
+      // ahead and only then drifts onto the racing line, instead of swerving across the road
+      const s0 = -12 - slot * 8, d0 = slot % 2 ? -2.6 : 2.6;
+      const c: Car = {
+        idx: slot, code: drv.code, name: drv.name, team, seat: seatOf(drv), player: isPlayer,
+        s: s0, d: d0, v: 0, psi: 0, steer: 0, throttle: 0, brake: 0, drs: false,
+        skill: isPlayer ? 1 : skills[ai], laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), react: 0.15 + Math.random() * 0.35,
+        lapStart: 0, lastLap: 0, bestLap: Infinity, laps: 0, sectorStart: 0, sector: 0, sectors: ["none", "none", "none"], bestSectors: [Infinity, Infinity, Infinity],
+        finished: 0, rig, wheelRot: 0, dPrev: 0, bump: 0, started: false,
+        compound: isPlayer ? this.opts.tire : this.aiStartTire(), wear: 0, pit: "none", pitT: 0, pitBox: this.track.pit.boxes[team % this.track.pit.boxes.length], pitNext: "medium", pitWant: false, stops: 0,
+        vd: 0, kYaw: 0, yawKick: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0, vPrev: 0, aLong: 0,
+        dmg: { fl: 0, fr: 0, rw: 0 }, broken: { fl: false, fr: false, rw: false }, repair: [], stopTime: 0, dmgSaid: { fl: 0, fr: 0, rw: 0 },
+        knockT: { fl: -9, fr: -9, rw: -9 }, knockA: { fl: 0, fr: 0, rw: 0 },
+      };
+      c.dPrev = c.d;
+      rig.band.color.set(TIRES[c.compound].color);
+      if (!isPlayer) ai++;
+      if (isPlayer) player = c;
+      this.cars.push(c);
+    }
+    return player;
+  }
+
+  private aiStartTire(): Compound {
+    const r = Math.random();
+    if (this.wetness > 0.55) return r < 0.6 ? "wet" : "intermediate";
+    const dist = this.opts.laps * this.track.length * this.level.wear;
+    if (dist < TIRES.soft.life * 0.9) return r < 0.7 ? "soft" : "medium";
+    if (dist < TIRES.medium.life * 0.95) return r < 0.25 ? "soft" : r < 0.8 ? "medium" : "hard";
+    return r < 0.35 ? "soft" : r < 0.7 ? "medium" : "hard";
+  }
+
+  private tireFor(remain: number): Compound {
+    if (this.wetness > 0.55) return "wet";
+    const d = remain * this.level.wear;
+    return d < TIRES.soft.life * 0.9 ? "soft" : d < TIRES.medium.life * 0.9 ? "medium" : "hard";
+  }
+
+  // grid setup: change the starting tyre before the lights
+  setTire(c: Compound) {
+    if (this.phase !== "grid") return;
+    this.player.compound = c;
+    this.player.rig.band.color.set(TIRES[c].color);
+    if (this.pitNext === c) this.pitNext = c === "medium" ? "hard" : "medium";
+  }
+
+  // Returns what the engineer answers, or "" when nothing changed.
+  requestPit(on?: boolean) {
+    const p = this.player;
+    if (p.pit !== "none" || p.finished || this.phase !== "racing") return "";
+    const want = on ?? !this.pitRequest;
+    if (want === this.pitRequest) return want ? "확인했어요. 이번 랩에 들어와요." : "";
+    this.pitRequest = want;
+    let reply: string;
+    if (want) {
+      const fix = this.needsRepair(p);
+      reply = `박스 박스, 확인. 이번 랩에 들어와요. ${TIRES[this.pitNext].name} 준비했어요${fix.length ? `. ${fix.map((k) => PART_NAMES[k]).join(", ")}도 바꿔요` : ""}.`;
+      this.say(`피트 인 요청 · 다음 피트 입구에서 ${TIRES[this.pitNext].name}${fix.length ? " + 수리" : ""}`);
+    } else {
+      reply = "스테이 아웃, 확인했어요.";
+      this.say("피트 인 취소");
+    }
+    return reply;
+  }
+
+  get playerSpeed() { return this.player.v; }
+
+  // guest rooms: where this car is on the road, for the other browsers in the room
+  netState() {
+    const p = this.player;
+    return { s: p.s, d: p.d, lap: p.laps };
+  }
+
+  setRemoteCars(list: RemoteCar[]) {
+    this.ghosts.set(list);
+  }
+
+  private needsRepair(c: Car): Part[] {
+    return (["fl", "fr", "rw"] as Part[]).filter((k) => c.dmg[k] > 0.15);
+  }
+
+  private radio(text: string, minGap = 4) {
+    if (this.raceTime - this.radioT < minGap) return;
+    this.radioT = this.raceTime;
+    this.onRadio?.(text);
+  }
+
+  setPitTire(c: Compound) { this.pitNext = c; }
+
+  private setupMini(cv: HTMLCanvasElement) {
+    const ctx = cv.getContext("2d")!;
+    const w = cv.width, h = cv.height, tr = this.track;
+    const pad = 12;
+    const scale = Math.min((w - pad * 2) / (tr.maxX - tr.minX), (h - pad * 2) / (tr.maxZ - tr.minZ));
+    const ox = (w - (tr.maxX - tr.minX) * scale) / 2, oz = (h - (tr.maxZ - tr.minZ) * scale) / 2;
+    const path = new Path2D();
+    for (let i = 0; i <= tr.n; i++) {
+      const k = i % tr.n;
+      const x = ox + (tr.px[k] - tr.minX) * scale, y = oz + (tr.pz[k] - tr.minZ) * scale;
+      if (i === 0) path.moveTo(x, y); else path.lineTo(x, y);
+    }
+    this.mini = { ctx, path, scale, ox, oz, w, h };
+  }
+
+  enableAudio() {
+    if (!this.audio) { this.audio = new EngineAudio(); this.audio.setRain(WEATHER[this.weather].rain); }
+    this.audio.resume();
+  }
+
+  startLights() {
+    if (this.phase !== "grid") return;
+    this.phase = "lights";
+    this.lightsT = 0;
+    this.lightsOutAt = 5 + 0.4 + Math.random() * 1.4;
+  }
+
+  // practice needs no start: the car is free to go at once
+  startPractice() {
+    if (this.phase !== "grid") return;
+    this.phase = "racing"; this.raceTime = 0; this.audio?.beep(true);
+  }
+
+  // end a practice run: the car rolls on by itself and the lap list stays on screen
+  endPractice() {
+    if (!this.practice || this.phase !== "racing") return;
+    this.player.finished = this.raceTime || 0.01;
+    this.phase = "finished";
+  }
+
+  toggleCamera() {
+    this.cameraMode = CAM_ORDER[(CAM_ORDER.indexOf(this.cameraMode) + 1) % CAM_ORDER.length];
+  }
+
+  resetCar() {
+    const p = this.player;
+    p.psi = 0;
+    p.v = Math.max(0, Math.min(p.v, 8));
+    p.d = Math.max(-this.track.hw + 1.5, Math.min(this.track.hw - 1.5, p.d));
+  }
+
+  private resize() {
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    if (!w || !h) return;
+    // The scene is drawn at `lines` scanlines and the browser stretches it to the window. The
+    // ceiling is the screen's own resolution, so a high-density panel is drawn at close to one
+    // device pixel per pixel instead of being blown up from 900 lines (which looked soft).
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.lineCap = Math.max(1080, Math.min(2200, Math.round(h * dpr)));
+    // first size: start near the screen's own resolution (85% of it) so a high-density panel is
+    // sharp from the first frame; the frame-rate guard below still takes lines back if needed
+    if (!this.linesSet) {
+      this.linesSet = true;
+      this.lines = Math.min(this.lineCap, Math.max(1200, Math.round(h * dpr * 0.92)));
+    }
+    this.renderer.setPixelRatio(Math.max(0.5, Math.min(dpr, this.lines / h)));
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private frame = (now: number) => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.frame);
+    // The loop never runs above 120 fps: faster panels would only spend heat and battery on frames
+    // nobody can see. The 2 ms of slack lets 120-165 Hz screens keep their own pace instead of
+    // dropping to half of it, and slower screens are untouched.
+    if (now - this.last < 1000 / 120 - 2) return;
+    let dt = (now - this.last) / 1000;
+    this.last = now;
+    if (dt > this.maxDt) dt = this.maxDt;
+    dt *= this.timeScale;
+    this.fpsN++;
+    if (now - this.fpsT > 1000) {
+      this.fps = Math.round((this.fpsN * 1000) / (now - this.fpsT));
+      this.fpsN = 0;
+      this.fpsT = now;
+      // A steady frame rate comes before sharpness. The decision is made on how long the frame's
+      // own work takes, not on the screen's refresh rate: over 12 ms a frame the picture gives up
+      // 120 lines (never below 640), and with plenty of headroom under 4 ms it takes 60 lines back
+      // (up to the screen's own resolution). The gap between the two thresholds is wide, so the
+      // image cannot pump back and forth on a machine that sits right on the edge.
+      if (this.phase !== "grid") {
+        // two signals: the main thread's own work, and the frames that actually arrived (a GPU
+        // that cannot keep up shows up there, not in the main thread's timing)
+        if ((this.workMs > 12 || (this.fps > 0 && this.fps < 50)) && this.lines > 640) { this.lines = Math.max(640, this.lines - 150); this.resize(); }
+        else if (this.workMs < 6 && this.fps >= 55 && this.lines < this.lineCap) { this.lines = Math.min(this.lineCap, this.lines + 90); this.resize(); }
+      }
+    }
+    this.tSec += dt;
+    // local time keeps moving once the lights come on
+    if (this.phase !== "grid") this.hour = (this.hour + (dt * CLOCK_SPEED) / 3600) % 24;
+    if (Math.abs(this.hour - this.skyT) > 0.004) this.updateSky();
+    const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
+    for (let k = 0; k < steps; k++) this.step(dt / steps);
+    // The page is redrawn ten times a second: every React pass is a few milliseconds of main
+    // thread, and at 144 fps that alone is a visible hiccup ten times a second.
+    if (now - this.hudT > 125) { this.hudT = now; this.emitHud(); }
+    this.renderAcc += dt;
+    if (this.phase === "grid" && now - this.lastRender < 66) return;
+    this.lastRender = now;
+    const work0 = performance.now();
+    this.render(this.renderAcc);
+    this.workMs += (performance.now() - work0 - this.workMs) * 0.08;
+    this.renderAcc = 0;
+  };
+
+  private updateSky() {
+    this.skyT = this.hour;
+    skyAt(this.hour, this.skyHeading, this.sky);
+    applyWeather(this.sky, this.weather);
+    this.world.setSky(this.sky);
+    const k = this.sky;
+    this.rain.setLook(k.rain, k.fog, k.lamps, k.dark);
+    this.spray.setColor(SPRAY_C.copy(k.fog).lerp(SPRAY_W, 0.35).multiplyScalar(0.8 + 0.2 * (1 - k.dark)));
+  }
+
+  // grid setup: different weather before the lights
+  setWeather(w: Weather) {
+    if (this.phase !== "grid") return;
+    this.weather = w;
+    this.updateSky();
+    this.audio?.setRain(WEATHER[w].rain);
+  }
+
+  private get wetGrip() { return WEATHER[this.weather].grip; }
+  // 0 on a dry road .. 1 in the rain, from how much grip the weather takes away
+  private get wetness() { return Math.max(0, Math.min(1, (1 - this.wetGrip) / 0.16)); }
+
+  // grid setup: a different start time before the lights
+  setStartHour(h: number) {
+    if (this.phase !== "grid") return;
+    this.hour = h;
+    this.updateSky();
+  }
+
+  private step(dt: number) {
+    const tr = this.track, L = tr.length;
+    if (this.phase === "lights") {
+      this.lightsT += dt;
+      const on = Math.min(5, Math.floor(this.lightsT));
+      if (on !== this.lightsOn && this.lightsT < this.lightsOutAt) { this.lightsOn = on; this.audio?.beep(false); }
+      if (this.lightsT >= this.lightsOutAt) {
+        this.lightsOn = 0; this.phase = "racing"; this.raceTime = 0; this.audio?.beep(true);
+      }
+    }
+    const racing = this.phase === "racing" || this.phase === "finished";
+    if (racing) this.raceTime += dt;
+    if (!this.rainSaid && this.phase === "racing" && this.raceTime > 3.5 && WEATHER[this.weather].rain) {
+      this.rainSaid = true;
+      this.radio("비 때문에 노면이 미끄러워요. 평소보다 일찍 브레이크 밟아요.", 0);
+    }
+
+    for (const c of this.cars) {
+      if (!racing) { c.v = 0; continue; }
+      const vBefore = c.v;
+      this.pitTriggers(c);
+      if (c.pit !== "none") this.stepPit(c, dt);
+      else if (c.player && !c.finished) this.stepPlayer(c, dt);
+      else this.stepAI(c, dt);
+      c.aLong += ((c.v - vBefore) / dt - c.aLong) * Math.min(1, dt * 10);
+      if (c.pit === "none") c.wear += (Math.abs(c.v) * dt * this.level.wear * (c.player ? 1 + this.slip * 2.5 : 1)) / TIRES[c.compound].life;
+      // laps & sectors
+      if (c.s < 0) continue;
+      const laps = Math.floor(c.s / L);
+      const sec = Math.min(2, Math.floor(((c.s - laps * L) / L) * 3));
+      if (!c.started) {
+        c.started = true; c.sectorStart = this.raceTime; c.lapStart = this.raceTime; c.sector = sec; c.laps = laps;
+        continue;
+      }
+      // backing up over a line counts nothing; driving forward past it again resumes the lap
+      if (laps < c.laps || (laps === c.laps && sec <= c.sector)) continue;
+      const t = this.raceTime - c.sectorStart;
+      const done = c.sector;
+      let col: SectorColor = "yellow";
+      if (t < this.bestSector[done]) { this.bestSector[done] = t; col = "purple"; }
+      else if (t < c.bestSectors[done]) col = "green";
+      c.bestSectors[done] = Math.min(c.bestSectors[done], t);
+      c.sectors[done] = col;
+      if (c.player) this.lapSectors[done] = t;
+      c.sectorStart = this.raceTime;
+      c.sector = sec;
+      if (laps > c.laps) {
+        c.lastLap = this.raceTime - c.lapStart;
+        // laps the car rolls on by itself after the flag or the end of practice are not the player's
+        if (c.player && !c.finished && this.phase === "racing") {
+          const e: LapEntry = { n: this.lapLog.length + 1, t: c.lastLap, note: this.lapNote, sectors: this.lapSectors.slice(0, 3) };
+          this.lapLog.push(e);
+          this.lapNote = c.pit !== "none" ? "pit" : "";
+          this.lapSectors = [];
+          this.onLap?.(e);
+        }
+        c.bestLap = Math.min(c.bestLap, c.lastLap);
+        c.lapStart = this.raceTime;
+        c.laps = laps;
+        if (laps >= this.opts.laps && !c.finished) {
+          c.finished = this.raceTime;
+          if (c.player) this.finish();
+        }
+      }
+    }
+    if (racing) this.resolveContacts(dt);
+  }
+
+  private pitTriggers(c: Car) {
+    if (c.pit !== "none" || c.finished || this.phase !== "racing" || c.s < 50) return;
+    const tr = this.track, P = tr.pit, rel = tr.rel(c.s);
+    const remain = this.opts.laps * tr.length - c.s;
+    if (!c.player && !c.pitWant && c.wear > 0.9 && remain > tr.length * 0.7) c.pitWant = true;
+    // rivals with a broken or badly bent wing come in for a new one
+    if (!c.player && !c.pitWant && remain > tr.length * 0.35 && (c.broken.fl || c.broken.fr || c.broken.rw || c.dmg.fl + c.dmg.fr > 0.9)) c.pitWant = true;
+    const want = c.player ? this.pitRequest : c.pitWant;
+    // the merge starts a little before the pit opening, so the car can ease over instead of
+    // cutting across the wall when the driver asks at the last moment
+    const inZone = rel >= P.sIn - 45 && rel < P.sIn + 12;
+    const droveIn = c.player && rel >= P.sIn && rel < P.wallA && c.d * P.side > P.dWall + 0.5;
+    if (!((want && inZone) || droveIn)) return;
+    c.pit = "in"; c.pitT = 0;
+    if (c.player) this.lapNote = "pit";
+    c.pitNext = c.player ? this.pitNext : this.tireFor(remain);
+    c.repair = this.needsRepair(c);
+    // The stop is short: the whole thing is over in under 3 s, and the more damage there is the
+    // closer it gets to 2.5 s. A plain tyre change lands around 1.5 s (0.75 s floor, 2.5 s cap).
+    const hurt = Math.max(0, ...(["fl", "fr", "rw"] as Part[]).map((k) => (c.broken[k] ? 1 : Math.min(1, c.dmg[k]))));
+    c.stopTime = Math.min(2.5, 0.75 + 1.75 * (c.repair.length ? hurt : 0.45));
+    if (c.player) { this.pitRequest = false; this.say("피트 레인 진입 · 80km/h 제한"); }
+  }
+
+  // Pit lane on rails: in, limiter, stop in the box, new tyres, out.
+  private stepPit(c: Car, dt: number) {
+    const tr = this.track, P = tr.pit, rel = tr.rel(c.s), hw = tr.hw;
+    const LIM = 80 / 3.6;
+    const sm = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
+    let dGoal = P.dFast;
+    if (rel < P.wallA) dGoal = hw - 2 + (P.dFast - (hw - 2)) * sm((rel - P.sIn) / (P.wallA - P.sIn));
+    else if (rel > P.wallB) dGoal = P.dFast + (hw - 2.5 - P.dFast) * sm((rel - P.wallB) / (P.sOut - P.wallB));
+    const toBox = c.pitBox - rel;
+    if ((c.pit === "in" || c.pit === "box") && toBox < 25 && toBox > -2) dGoal = P.dFast + (P.dBox - P.dFast) * sm((25 - toBox) / 18);
+    if (c.pit === "out" && -toBox < 22 && -toBox > -1) dGoal = P.dBox + (P.dFast - P.dBox) * sm(-toBox / 20);
+    if (c.pit === "box") {
+      c.v = 0;
+      c.pitT += dt;
+      if (c.pitT >= c.stopTime) {
+        c.compound = c.pitNext; c.wear = 0; c.stops++; c.pitWant = false;
+        c.rig.band.color.set(TIRES[c.compound].color);
+        for (const k of c.repair) { c.dmg[k] = 0; c.broken[k] = false; c.dmgSaid[k] = 0; }
+        if (c.player) {
+          this.say(`${TIRES[c.compound].name}${c.repair.length ? " · 수리" : ""} 완료 · 출발!`);
+          this.radio(c.repair.length ? "새 윙 달았어요. 가, 가, 가!" : "타이어 끝, 가, 가!", 0);
+          this.wearSaid = false;
+        }
+        c.repair = [];
+        c.pit = "out"; c.pitT = 0;
+      }
+    } else {
+      // brake down to the limiter by the start of the pit wall, then hold it — but once the stop
+      // is done and the car leaves the box there is no 80 limit: full throttle onto the straight
+      let vT = c.pit === "out" ? PHYS.top : rel < P.wallA ? Math.sqrt(LIM * LIM + 2 * 16 * Math.max(0, P.wallA - rel)) : LIM;
+      if (c.pit === "in") vT = Math.min(vT, Math.sqrt(2 * 8 * Math.max(0, toBox)) + 0.3);
+      if (c.v < vT) c.v = Math.min(vT, c.v + accelLimit(c.v) * dt);
+      else c.v = Math.max(vT, c.v - brakeLimit(c.v) * 0.8 * dt);
+      if (c.pit === "in" && toBox < 0.4 && c.v < 1.5) { c.pit = "box"; c.v = 0; c.pitT = 0; if (c.player) this.say(c.repair.length ? "타이어 교체 · 윙 교체 중" : "타이어 교체 중"); }
+      if (c.pit === "out" && rel >= P.sOut) { c.pit = "none"; c.laneOff = c.d - tr.sample(tr.raceD, c.s); }
+      c.throttle = c.v < vT - 0.3 ? 1 : 0;
+      c.brake = c.v > vT + 0.3 ? 1 : 0;
+    }
+    c.dPrev = c.d;
+    // Sideways speed is whatever it takes to be fully in the pit lane by the time the pit wall
+    // starts: a late "box box" still merges in front of the wall instead of through it.
+    const mergeLeft = Math.max(0.5, P.wallA - rel - 6);
+    const need = Math.abs(P.side * dGoal - c.d) / Math.max(0.3, mergeLeft / Math.max(c.v, 6));
+    const rate = Math.max(1.5 + c.v * 0.12, Math.min(14, need));
+    c.d += Math.max(-rate * dt, Math.min(rate * dt, P.side * dGoal - c.d));
+    c.s += c.v * dt;
+    c.psi += (Math.atan2((c.d - c.dPrev) / dt, Math.max(c.v, 2)) - c.psi) * Math.min(1, dt * 8);
+    c.steer = Math.max(-1, Math.min(1, -tr.sample(tr.raceK, c.s) * 12 - c.psi * 2));
+    c.vd = 0;
+    c.bump = 0;
+  }
+
+  // DRS (drag reduction system): the rear wing flap opens on a straight and the car pushes about
+  // 12% less air, which lifts the ceiling from 330 to 365 km/h on the Apex car. F1's rules are
+  // applied as they are in a race: only after the first lap, only in the marked zones, only when a car ahead was within a
+  // second at the detection point before the zone, never in the wet, and it closes on the brakes.
+  private updateDrs(c: Car) {
+    const tr = this.track, L = tr.length;
+    const relPos = ((c.s % L) + L) % L;
+    const lap = Math.floor(Math.max(0, c.s) / L) + 1;
+    const wet = WEATHER[this.weather].rain > 0.05;
+    let gap = 99;
+    for (const o of this.cars) {
+      if (o === c) continue;
+      const ds = tr.rel(o.s - c.s);
+      if (ds <= 0) continue;
+      gap = Math.min(gap, ds / Math.max(20, c.v));
+    }
+    this.drsGap = gap;
+    let zone = -1;
+    for (let k = 0; k < tr.drsZones.length; k++) {
+      const z = tr.drsZones[k];
+      const d = ((relPos - z.a) % L + L) % L;
+      if (d < z.len) zone = k;
+      // the detection point sits about 150 m before the zone, as on a real circuit
+      const det = ((relPos - (z.a - 150)) % L + L) % L;
+      if (det < 110 && gap < 1) this.drsArmed = z.a;
+    }
+    this.drsInZone = zone >= 0;
+    if (zone < 0 && this.drsArmed >= 0) {
+      // the arm lasts for one zone only
+      const z = tr.drsZones.find((q) => Math.abs(q.a - this.drsArmed) < 1);
+      if (z) {
+        const d = ((relPos - z.a) % L + L) % L;
+        if (d > z.len + 40 && d < z.len + 500) this.drsArmed = -1;
+      }
+    }
+    const armed = zone >= 0 && Math.abs(tr.drsZones[zone].a - this.drsArmed) < 1;
+    const lapOk = lap >= 2;
+    // in practice and qualifying F1 lets drivers open it anywhere in the zone, no car needed
+    const free = this.practice;
+    this.drsOk = this.phase === "racing" && !wet && zone >= 0 && (free || (lapOk && armed));
+    this.drsReason = wet ? "비 오는 날은 사용 금지" : zone < 0 ? "DRS 존에서만 사용" : !free && !lapOk ? "첫 랩은 사용 금지" : !free && !armed ? "앞차와 1초 안쪽이어야" : "";
+    const braking = Math.max(this.input.brake, c.brake) > 0.05;
+    this.drsOn = this.drsOk && this.input.drs && !braking && c.pit === "none";
+  }
+
+  private stepPlayer(c: Car, dt: number) {
+    const tr = this.track;
+    this.updateDrs(c);
+    // the flap answers the switch: its trailing edge lifts while the wing is open and drops back
+    // over a couple of tenths when it closes (brakes, leaving the zone, hand down)
+    const flap = c.rig.drsFlap;
+    if (flap) {
+      flap.rotation.x += ((this.drsOn ? 0.62 : 0) - flap.rotation.x) * Math.min(1, dt * 10);
+      flap.visible = !c.broken.rw;
+    }
+    // slipstream: right behind a car on a straight there is less air to push
+    this.tow = 0;
+    if (c.v > 30 && c.pit === "none") {
+      for (const o of this.cars) {
+        if (o === c || o.pit !== "none") continue;
+        const ds = tr.rel(o.s - c.s);
+        if (ds > 4 && ds < 40 && Math.abs(o.d - c.d) < 1.8) this.tow = Math.max(this.tow, 1 - ds / 40);
+      }
+    }
+    if (!this.wearSaid && c.wear > 0.8 && !this.pitRequest) {
+      this.wearSaid = true;
+      this.radio("타이어가 거의 다 닳았어요. 박스 박스라고 하면 들어와요.", 0);
+    }
+    const kT = tr.sample(tr.kappa, c.s);
+    const { i } = tr.idx(c.s);
+    let wallL = tr.wallL[i] - 1.0, wallR = tr.wallR[i] - 1.0;
+    const P = tr.pit, rel = tr.rel(c.s);
+    if (rel > P.wallA && rel < P.wallB) { if (P.side > 0) wallL = Math.min(wallL, P.dWall - 1); else wallR = Math.min(wallR, P.dWall - 1); }
+    const off = Math.abs(c.d) > tr.hw + 1.4;
+    // grass, gravel or dirt beside the road: no grip, no drive, and the car drags down hard
+    const offRoad = off && !tr.meta.street;
+    if (off && this.phase === "racing" && c.started && this.lapNote === "") this.lapNote = "off";
+    // off the tarmac the car is slower, but only a little: running wide should cost time,
+    // not stop the car
+    const offDrag = offRoad ? 1.7 + 0.05 * Math.max(0, c.v) : 0;
+    const tg = tireGrip(c.compound, c.wear);
+    // wet tyres keep their grip as the road gets wet while a slick gives it away
+    const tb = wetBalance(c.compound, this.wetness);
+    const dg = this.dmgGrip(c);
+    const wg = this.wetGrip;
+    const gripMul = (offRoad ? 0.74 : 1) * tg * tb * dg * wg;
+    if (this.autopilot || this.apLog) { this.apStat.offT += off ? dt : 0; (window as any).__ap = { ...this.apStat, s: c.s, v: c.v, t: this.raceTime }; }
+    let { steer, throttle, brake } = this.input;
+    if (this.autopilot) {
+      const look = 6 + c.v * 0.35;
+      const dGoal = tr.sample(tr.raceD, c.s + look);
+      const kWant = tr.sample(tr.raceK, c.s + look * 0.5) + ((dGoal - c.d) * 2) / (look * look) - (c.psi * 2) / look;
+      const v2a = Math.max(c.v * c.v, 1);
+      const kMaxA = Math.min(0.155, (STEER_BITE * latLimit(c.v)) / v2a);
+      steer = Math.max(-1, Math.min(1, -kWant / kMaxA));
+    } else if (this.human && this.phase === "racing") steer = this.humanSteer(c, dt);
+    if (this.input.auto) {
+      // with the wing open the assist aims a little higher too, so DRS is worth a real gain even
+      // when the driver lets the car do the throttle
+      const target = tr.sample(tr.vProfile, c.s + 4 + c.v * 0.1) * 0.985 * (this.drsOn ? 1.03 : 1) * Math.sqrt(tg * tb * dg * wg) * teamBoost(c.team) * (offRoad ? 0.8 : 1);
+      const over = c.v - target;
+      if (brake < 0.5) {
+        throttle = over < -0.5 ? 1 : over < 0.5 ? 0.3 : 0;
+        brake = Math.max(brake, Math.min(1, over / 4));
+      }
+    }
+    if (this.phase === "finished") { throttle = 0; brake = 0.3; }
+    // reverse gear engages only from a standstill, up to about 20 km/h
+    const reversing = this.input.reverse && !this.autopilot && this.phase === "racing" && c.v < 0.6;
+    if (reversing) { throttle = 0; brake = 0; }
+    c.throttle = throttle; c.brake = brake;
+    if (reversing) c.v = Math.max(-5.5, Math.min(0, c.v) - 3.5 * dt);
+    else if (c.v < 0) c.v = Math.min(0, c.v + (6 + brake * 6) * dt);
+    else {
+      // off the track the tyres cannot put the power down, and rolling drag pulls the car back
+      // DRS: with the flap open the same power pushes the car through less air
+      let a = throttle * accelLimit(c.v, this.drsOn ? 0.9 : 1) * teamBoost(c.team) * (offRoad ? 0.74 : 1) * (1 + this.tow * 0.06) + this.tow * 0.5 - brake * brakeLimit(c.v) * WEATHER[this.weather].brake - offDrag;
+      if (throttle < 0.05 && brake < 0.05) a -= 0.0012 * c.v * c.v + 0.6;
+      c.v = Math.max(0, c.v + a * dt);
+    }
+    c.v = Math.min(c.v, speedCap(c.team, this.drsOn));
+    this.reversing = c.v < -0.05 || reversing;
+    // steering -> path curvature, limited by grip
+    const v2 = Math.max(c.v * c.v, 1);
+    // Full lock asks for a tighter arc and the tyres below allow more of it, so turning the
+    // hands in a corner actually turns the car instead of running wide.
+    const kMax = Math.min(0.155, (STEER_BITE * latLimit(c.v)) / v2);
+    // assist: half of the corner is steered for you, hands only correct (camera input lags a little)
+    if (this.input.steerAssist && !this.autopilot && c.v > 0) {
+      const ff = -tr.sample(tr.raceK, c.s + 4 + c.v * 0.15) / kMax;
+      // A deliberate hand turn fades this help out, so the assist never fights the wheel: it is
+      // there to settle a let-go car, not to straighten a corner the driver is asking for.
+      const handFade = 1 - Math.min(1, Math.abs(this.input.steer) * 1.6);
+      // half of the corner is steered for you only while the hands are near the middle: a player
+      // who turns in gets their own steering back, which is what makes a corner feel driven
+      let add = ff * this.level.assist * (0.45 + 0.55 * handFade);
+      // heading hold: with the hands near the middle the car lines up with the road instead of
+      // drifting on, so a late or too-big correction from the camera settles in about half a
+      // second rather than swinging the car from verge to verge. Near the edge it aims a touch
+      // back inside. The hands still win: a held turn simply points the car further across.
+      if (!this.noHold && handFade > 0.02 && c.v > 3 && !this.reversing && Math.abs(c.psi) < 1.2) {
+        const edge = Math.abs(c.d) - (tr.hw - 2.2);
+        const psiRef = edge > 0 ? -Math.sign(c.d) * Math.min(0.12, edge * 0.05) : 0;
+        // PD, not just P: the correction for a heading error is on its own an undamped spring
+        // around an integrator, and the car wove left-right down the straights. The rate term
+        // (how fast the car is sliding sideways for its speed) brakes that swing, so the nose
+        // settles straight instead of hunting across the road.
+        const drift = (c.v * Math.sin(c.psi) + c.vd) / Math.max(c.v, 8);
+        add += Math.max(-0.75, Math.min(0.75, (((c.psi - psiRef) + drift * HOLD_TAU * 1.4) / (HOLD_TAU * Math.max(c.v, 6) * kMax)) * this.level.hold * handFade));
+      }
+      steer = Math.max(-1, Math.min(1, steer + add));
+    }
+    // The wheel turns to the asked angle over about 60 ms instead of snapping there: a hand turn
+    // on the camera arrives in steps, and sending those straight into the tyres twitched the car
+    // mid-corner and made the front end feel nervous.
+    c.steer += (steer - c.steer) * Math.min(1, dt * 15);
+    const kCmd = -c.steer * kMax;
+    // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a little
+    const longUse = Math.min(1, (brake * brakeLimit(c.v)) / Math.max(1, brakeLimit(c.v) * 1.25));
+    const kGrip = (latLimit(c.v) * gripMul * Math.max(0.72, Math.sqrt(1 - longUse * longUse))) / v2;
+    let kAct = kCmd;
+    this.slip = 0;
+    if (Math.abs(kCmd) > kGrip && c.v > 0) {
+      kAct = Math.sign(kCmd) * kGrip;
+      this.slip = Math.min(1, (Math.abs(kCmd) - kGrip) / kGrip);
+      // asking for more than the tyres have slides the car a little instead of scrubbing it to
+      // a halt: the old 6 m/s² penalty made a slightly wide corner feel like hitting the brakes
+      c.v -= this.slip * 4 * dt;
+    }
+    // the car's rotation follows the wheel through the tyres rather than instantly: turn-in and
+    // the moment the wheel is released both build over about a tenth of a second, which is what
+    // makes a corner feel like a car being driven instead of a shape pivoting on the spot
+    c.kYaw += (kAct - c.kYaw) * Math.min(1, dt * 10);
+    const sDot = (c.v * Math.cos(c.psi)) / Math.max(0.2, 1 - kT * c.d);
+    c.psi += (c.kYaw * c.v - kT * sDot) * dt;
+    if (c.psi > Math.PI) c.psi -= Math.PI * 2;
+    if (c.psi < -Math.PI) c.psi += Math.PI * 2;
+    // stability: a stopped car slowly straightens out so it can rejoin
+    if (c.v >= 0 && c.v < 10 && Math.abs(steer) < 0.35) {
+      const psiGoal = Math.max(-0.3, Math.min(0.3, -c.d * 0.06));
+      c.psi += (psiGoal - c.psi) * Math.min(1, dt * 1.6);
+    }
+    c.s += sDot * dt;
+    c.d += (c.v * Math.sin(c.psi) + c.vd) * dt;
+    c.vd *= Math.exp(-dt * 3);
+    if (c.d > wallL || c.d < -wallR) {
+      const side = c.d > wallL ? 1 : -1;
+      const into = Math.sin(c.psi) * side * (c.v < 0 ? -1 : 1) > 0;
+      const hit = into ? Math.abs(Math.sin(c.psi)) : 0;
+      c.d = Math.max(-wallR, Math.min(wallL, c.d));
+      if (into && c.v < 0) {
+        // backing into the barrier: the rear wing takes it
+        const vn = Math.abs(c.v * Math.sin(c.psi));
+        this.knock(c, "rw", (vn - 2.5) * 0.12);
+        c.v *= 0.3;
+        c.vd = -side * 0.8;
+        this.shake = Math.max(this.shake, 0.3);
+        if (vn > 1) this.audio?.thud(0.3);
+      } else if (into) {
+        // lose the speed going into the wall, then glance off it pointing slightly away
+        const v0 = c.v;
+        c.v *= Math.max(0.45, 1 - hit * 1.3 * this.level.wall);
+        c.psi = -side * Math.min(0.08, Math.abs(c.psi) * 0.3 + 0.02);
+        c.vd = -side * Math.min(2, hit * 6);
+        c.rollV += side * Math.min(1.2, hit * 5);
+        // the corner of the front wing touches first; a big hit bends the rear too
+        const vn = v0 * hit;
+        this.knock(c, side > 0 ? "fl" : "fr", (vn - 4) * 0.05);
+        if (vn > 16) this.knock(c, "rw", (vn - 16) * 0.035);
+        if (hit > 0.03) {
+          const q = tr.pos(c.s + 1, c.d + side * 0.9);
+          this.sparks.emit(q.x, q.y + 0.25, q.z, Math.min(40, 8 + Math.round(hit * 90)), q.hx, q.hz, v0 * 0.6);
+        }
+      } else if (c.v > 15 && Math.random() < dt * 20) {
+        const q = tr.pos(c.s, c.d + side * 0.9);
+        this.sparks.emit(q.x, q.y + 0.2, q.z, 2, q.hx, q.hz, c.v * 0.6);
+      }
+      this.shake = into ? Math.min(1, 0.3 + hit * 3) : Math.max(this.shake, 0.1);
+      if (hit > 0.05 && c.v >= 0) { this.audio?.thud(0.2 + hit * 2); if (performance.now() - this.messageT > 2200 || this.message === "벽에 닿았어요") this.say("벽에 닿았어요"); if (this.autopilot || this.apLog) this.apStat.walls.push(Math.round(c.s % tr.length)); }
+    }
+    c.bump = Math.abs(c.d) > tr.hw - 0.2 && Math.abs(c.d) < tr.hw + 1.4 && tr.sample(tr.kappa, c.s) !== 0 ? 1 : 0;
+  }
+
+  private humanSteer(c: Car, dt: number) {
+    const tr = this.track;
+    const look = 12 + c.v * 0.55;
+    const e = Math.atan2(tr.sample(tr.raceD, c.s + look) - c.d, look) - c.psi;
+    const now = this.raceTime;
+    const { gain, lag } = this.humanCfg;
+    this.humanBuf.push({ t: now, u: Math.max(-1, Math.min(1, -e / gain)) });
+    while (this.humanBuf.length > 2 && this.humanBuf[1].t < now - lag) this.humanBuf.shift();
+    this.humanT += dt;
+    if (this.humanT > 1 / 12) { this.humanT = 0; this.humanOut = this.humanBuf[0].u + (Math.random() - 0.5) * 0.08; }
+    return this.humanOut;
+  }
+
+  private dSoon(c: Car, dt: number) {
+    const lat = c.player && c.pit === "none" ? c.v * Math.sin(c.psi) + c.vd : (c.d - c.dPrev) / Math.max(dt, 1e-3);
+    return c.d + lat * 0.4;
+  }
+
+  private stepAI(c: Car, dt: number) {
+    const tr = this.track;
+    if (this.raceTime < c.react) return;
+    const pace = c.skill * (1 + (Math.sqrt(tireGrip(c.compound, c.wear) * this.dmgGrip(c) * this.wetGrip) - 1) * 0.7);
+    // the car looks further ahead the faster it goes, so it turns in and brakes like a driver
+    // reading the road instead of following a fixed point six metres in front of the nose
+    // rivals use DRS as well: inside a zone, in the dry and out of the pits, the wing opens for
+    // them exactly as it does for the player, so the whole field gains on the straights
+    const relS = tr.rel(c.s);
+    c.drs = this.phase === "racing" && WEATHER[this.weather].rain <= 0.05 && c.pit === "none" &&
+      tr.drsZones.some((z) => ((relS - z.a) % tr.length + tr.length) % tr.length < z.len);
+    let target = tr.sample(tr.paceProfile(pace), c.s + 5 + c.v * 0.05) * 1.008 * (c.drs ? 1.03 : 1);
+    // off the racing line the corner is tighter: a car going round another lifts a little
+    target *= 1 - Math.min(0.045, Math.abs(c.laneOff) * Math.abs(tr.sample(tr.raceK, c.s + 10)) * 0.55);
+    if (c.finished) target *= 0.6;
+    // the car in front's tow adds a little top speed
+    if (c.v > 30) for (const o of this.cars) {
+      if (o === c || o.pit !== "none") continue;
+      const ds = tr.rel(o.s - c.s);
+      if (ds > 4 && ds < 35 && Math.abs(o.d - c.d) < 1.8) { target *= 1 + 0.012 * (1 - ds / 35); break; }
+    }
+    // look for the car ahead in our lane
+    let ahead: Car | null = null, gap = Infinity;
+    for (const o of this.cars) {
+      if (o === c || o.pit === "box") continue;
+      const ds = tr.rel(o.s - c.s);
+      if (ds <= 0 || ds > 40) continue;
+      // also a car that is about to be in our lane, judged 0.4 s ahead
+      if ((Math.abs(o.d - c.d) < 2.3 || (ds < 15 && Math.abs(this.dSoon(o, dt) - this.dSoon(c, dt)) < 2.1)) && ds < gap) { gap = ds; ahead = o; }
+    }
+    const raceD = tr.sample(tr.raceD, c.s);
+    if (ahead) {
+      const closing = c.v - ahead.v;
+      if (gap < 34 && closing > -1.2) {
+        // pick the side with more room and try to go round
+        const room = (side: number) => (side > 0 ? tr.hw - 1.3 - ahead!.d : ahead!.d + tr.hw - 1.3);
+        const side = room(1) > room(-1) ? 1 : -1;
+        if (room(side) > 2.6) c.laneOff += ((ahead.d + side * 2.9 - raceD) - c.laneOff) * Math.min(1, dt * 2.4);
+        else target = Math.min(target, ahead.v - 0.5);
+      }
+      if (gap < 9) target = Math.min(target, ahead.v - (9 - gap) * 0.6);
+      // never closer than it could still stop behind it, should the car ahead brake as hard as it can
+      const room = gap - 7;
+      const safe = Math.sqrt(Math.max(0, ahead.v * ahead.v + 2 * 0.75 * brakeLimit(Math.max(ahead.v, 10)) * room)) + Math.min(0, room) * 0.8;
+      target = Math.min(target, Math.max(0, safe));
+    } else {
+      c.laneOff *= 1 - Math.min(1, dt * 0.5);
+    }
+    c.laneOff = Math.max(-tr.hw, Math.min(tr.hw, c.laneOff));
+    // a car alongside is respected: no moving across into it, and the player gets a bit more room
+    let dLo = -tr.hw + 1.1, dHi = tr.hw - 1.1;
+    for (const o of this.cars) {
+      if (o === c || (o.pit !== "none") !== (c.pit !== "none")) continue;
+      const ds = tr.rel(o.s - c.s);
+      if (ds < -5.5 || ds > 6.5) continue;
+      const dd = o.d - c.d, need = o.player ? 2.5 : 2.15;
+      if (Math.abs(dd) < 1.7) continue; // already nose to tail: the gap logic above handles it
+      if (dd > 0) dHi = Math.min(dHi, o.d - need); else dLo = Math.max(dLo, o.d + need);
+    }
+    if (c.v < target) c.v += Math.min(accelLimit(c.v, c.drs ? 0.9 : 1), (target - c.v) / dt) * dt;
+    else c.v -= Math.min(brakeLimit(c.v), (c.v - target) / dt) * dt;
+    c.v = Math.max(0, c.v);
+    c.v = Math.min(c.v, speedCap(c.team, c.drs));
+    let goal = Math.max(-tr.hw + 1.1, Math.min(tr.hw - 1.1, raceD + c.laneOff));
+    if (dLo < dHi) goal = Math.max(dLo, Math.min(dHi, goal));
+    else goal = c.d;
+    const rate = 2.5 + c.v * 0.05;
+    c.dPrev = c.d;
+    c.d += Math.max(-rate * dt, Math.min(rate * dt, goal - c.d)) + c.vd * dt;
+    c.vd *= Math.exp(-dt * 3);
+    // heading follows the sideways drift, but a slow car sliding into its lane is not spun
+    // sideways: dividing by a floor keeps the grid start pointing straight down the road
+    const latV = Math.max(-5, Math.min(5, (c.d - c.dPrev) / dt));
+    c.psi += (Math.atan2(latV, Math.max(c.v, 10)) * 0.9 - c.psi) * Math.min(1, dt * 12);
+    c.s += c.v * dt;
+    c.steer = Math.max(-1, Math.min(1, -tr.sample(tr.raceK, c.s) * 12 - c.psi * 2));
+    c.throttle = c.v < target ? 1 : 0;
+    c.brake = c.v > target + 1 ? 1 : 0;
+  }
+
+  private resolveContacts(dt: number) {
+    const cars = this.cars, tr = this.track;
+    // sideways speed each car moved by itself this step, before any shove below
+    const lat = this.latBuf;
+    for (const c of cars) lat[c.idx] = c.player && c.pit === "none" ? c.v * Math.sin(c.psi) + c.vd : (c.d - c.dPrev) / dt;
+    for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) {
+      const A = cars[a], B = cars[b];
+      // cars in the pit lane only meet each other
+      if ((A.pit !== "none") !== (B.pit !== "none")) continue;
+      const ds = tr.rel(B.s - A.s);
+      if (Math.abs(ds) > 5.4) continue;
+      const dd = B.d - A.d;
+      if (Math.abs(dd) > 1.95) continue;
+      const penS = 5.4 - Math.abs(ds), penD = 1.95 - Math.abs(dd);
+      const withPlayer = A.player || B.player;
+      // rivals bump each other more than real drivers would; let those touches cost less
+      const hurtK = withPlayer ? 1 : 0.3;
+      const fresh = this.raceTime - this.contactT > 0.35;
+      let hard = 0;
+      if (penD < penS * 0.5) {
+        // side by side: shove apart sideways, twitch the heading, rock the bodies
+        const dir = Math.sign(dd || 1);
+        A.d -= dir * penD * 0.35; B.d += dir * penD * 0.35;
+        const closing = (A.vd - B.vd) * dir;
+        const J = Math.max(0, 1.6 + closing * 0.5);
+        // wheel against wheel: the car further back clips its wing on the other's tyre
+        const back = ds > 0 ? A : B, other = back === A ? B : A;
+        const squeeze = (lat[A.idx] - lat[B.idx]) * dir;
+        if (Math.abs(ds) > 2.2) this.knock(back, other.d > back.d ? "fl" : "fr", Math.max(0, squeeze - 3.5) * 0.045 * hurtK);
+        A.vd -= dir * J * 0.5; B.vd += dir * J * 0.5;
+        for (const [c, sg] of [[A, -dir], [B, dir]] as [Car, number][]) {
+          if (c.player) c.psi += sg * 0.025; else c.yawKick += sg * 0.05;
+          c.rollV += -sg * 0.9;
+          c.v *= 1 - 0.6 * dt;
+        }
+        hard = J;
+      } else {
+        const [back, front] = ds > 0 ? [A, B] : [B, A];
+        back.s -= penS * 0.6; front.s += penS * 0.4;
+        const hit = Math.max(0, back.v - front.v);
+        // nose into a gearbox: the front wing of the car behind, the rear wing of the car ahead
+        if (hit > 3) {
+          const amt = (hit - 3) * 0.055 * hurtK, off = front.d - back.d;
+          if (off > 0.5) this.knock(back, "fl", amt);
+          else if (off < -0.5) this.knock(back, "fr", amt);
+          else { this.knock(back, "fl", amt * 0.7); this.knock(back, "fr", amt * 0.7); }
+          this.knock(front, "rw", (hit - 3.5) * 0.045 * hurtK);
+        }
+        const vAvg = (back.v + front.v) / 2;
+        back.v = Math.min(back.v, vAvg - 0.5);
+        front.v = Math.max(front.v, vAvg);
+        const twist = (Math.random() - 0.5) * Math.min(0.12, 0.02 + hit * 0.02);
+        if (front.player) front.psi += twist * 0.5; else front.yawKick += twist;
+        front.pitchV -= Math.min(1, 0.2 + hit * 0.1);
+        back.pitchV += Math.min(1.2, 0.3 + hit * 0.12);
+        hard = 1 + hit * 0.5;
+      }
+      if (fresh || !withPlayer) {
+        const q = tr.pos((A.s + tr.rel(B.s - A.s) / 2), (A.d + B.d) / 2);
+        if (fresh) this.sparks.emit(q.x, q.y + 0.3, q.z, Math.min(36, Math.round(6 + hard * 10)), -q.hx, -q.hz, 4);
+      }
+      if (withPlayer && fresh) {
+        this.contactT = this.raceTime;
+        this.shake = Math.max(this.shake, Math.min(1, 0.3 + hard * 0.25));
+        this.audio?.thud(Math.min(1, 0.3 + hard * 0.2));
+        this.say("접촉!");
+      }
+    }
+  }
+
+  // grip lost to bent or missing wings
+  private dmgGrip(c: Car) {
+    return 1 - 0.22 * Math.min(1, ((c.dmg.fl + c.dmg.fr) / 2) * 1.2) - 0.14 * c.dmg.rw;
+  }
+
+  // an impact: while the cars or the wall stay in contact only the hardest moment counts
+  private knock(c: Car, part: Part, amount: number) {
+    if (amount <= 0.004) return;
+    if (this.raceTime - c.knockT[part] < 0.5) {
+      const more = amount - c.knockA[part];
+      if (more <= 0.004) return;
+      c.knockA[part] = amount;
+      this.hurt(c, part, more);
+      return;
+    }
+    c.knockT[part] = this.raceTime;
+    c.knockA[part] = amount;
+    this.hurt(c, part, amount);
+  }
+
+  private hurt(c: Car, part: Part, amount: number) {
+    if (amount <= 0.004 || c.pit === "box" || c.broken[part] || this.phase !== "racing") return;
+    // carbon flexes before it breaks: a single knock tops out at 60% unless it is a real crash.
+    // The cars are also tougher than they were: an impact does about 40% less damage.
+    const a = amount * this.level.wall * 0.6;
+    c.dmg[part] = Math.min(1, c.dmg[part] + (a < 0.9 ? Math.min(0.6, a) : a));
+    if (c.dmg[part] >= 1) { c.broken[part] = true; this.detach(c, part); }
+    if (!c.player) return;
+    const d = c.dmg[part];
+    if (c.broken[part] && c.dmgSaid[part] < 1) {
+      c.dmgSaid[part] = 1;
+      this.say(`${PART_NAMES[part]} 파손!`);
+    } else if (d > 0.35 && c.dmgSaid[part] < 0.35) {
+      c.dmgSaid[part] = 0.35;
+      this.say(`${PART_NAMES[part]} 손상 ${Math.round(d * 100)}%`);
+    }
+  }
+
+  // the part flies off as debris and stays hidden on the car until it is changed
+  private detach(c: Car, part: Part) {
+    const g = part === "fl" ? c.rig.wingL : part === "fr" ? c.rig.wingR : c.rig.rearWing;
+    c.rig.root.updateMatrixWorld(true);
+    const piece = g.clone();
+    piece.visible = true;
+    g.getWorldPosition(piece.position);
+    g.getWorldQuaternion(piece.quaternion);
+    g.visible = false;
+    const yaw = c.rig.root.rotation.y;
+    const hx = Math.sin(yaw), hz = Math.cos(yaw);
+    const lx = Math.cos(yaw), lz = -Math.sin(yaw);
+    const sx = part === "fl" ? 1 : part === "fr" ? -1 : (Math.random() - 0.5) * 2;
+    const fv = Math.max(0, c.v) * (part === "rw" ? 0.45 : 0.7), sv = sx * (2 + Math.random() * 3);
+    const v = new THREE.Vector3(hx * fv + lx * sv, 2 + Math.random() * 3, hz * fv + lz * sv);
+    this.debris.add(piece, v, c.rig.root.position.y);
+    this.sparks.emit(piece.position.x, piece.position.y, piece.position.z, 28, hx, hz, Math.max(4, c.v * 0.5));
+  }
+
+  private finish() {
+    this.phase = "finished";
+    this.say("체커기!");
+  }
+
+  private standings() {
+    return this.cars.slice().sort((a, b) => {
+      if (a.finished && b.finished) return a.finished - b.finished;
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      return b.s - a.s;
+    });
+  }
+
+  private say(m: string) { this.message = m; this.messageT = performance.now(); }
+
+  private placeCars(dt: number) {
+    const tr = this.track, p = this.tmp;
+    const sub = Math.max(1, Math.ceil(dt / 0.008)), h = dt / sub;
+    const decay = Math.exp(-dt * 2.5);
+    const wet = this.sky.rain > 0;
+    for (const c of this.cars) {
+      tr.pos(c.s, c.d, p);
+      const r = c.rig.root;
+      r.position.set(p.x, p.y + (c.pit === "box" && c.pitT > 0.25 ? Math.min(0.07, (c.pitT - 0.25) * 0.5) : 0), p.z);
+      c.yawKick *= decay;
+      const yaw = Math.atan2(p.hx, p.hz) + c.psi + c.yawKick;
+      r.rotation.order = "YXZ";
+      r.rotation.y = yaw;
+      r.rotation.x = -Math.atan(tr.sample(tr.slope, c.s)) * Math.cos(c.psi);
+      r.rotation.z = 0;
+      // body on springs: dives under braking, squats on power, leans in corners, rocks after a hit
+      const tRoll = c.steer * Math.min(1, c.v / 50) * 0.022;
+      const tPitch = Math.max(-0.012, Math.min(0.016, -c.aLong * 0.00045));
+      for (let k = 0; k < sub; k++) {
+        c.rollV += (170 * (tRoll - c.roll) - 24 * c.rollV) * h; c.roll += c.rollV * h;
+        c.pitchV += (200 * (tPitch - c.pitch) - 18 * c.pitchV) * h; c.pitch += c.pitchV * h;
+      }
+      c.roll = Math.max(-0.08, Math.min(0.08, c.roll));
+      c.pitch = Math.max(-0.06, Math.min(0.06, c.pitch));
+      const b = c.rig.body;
+      b.rotation.x = c.pitch;
+      b.rotation.z = c.roll;
+      // kerb rumble: only while actually moving, and as a slow soft rock instead of the old
+      // 52 rad/s buzz that made every car twitch even when it was standing still
+      const rumble = c.bump ? Math.min(1, c.v / 45) : 0;
+      b.position.y = rumble ? Math.sin(this.tSec * 19 + c.idx * 1.7) * 0.005 * rumble : 0;
+      c.wheelRot += (c.v * dt) / 0.36;
+      for (const w of c.rig.wheels) w.rotation.x = c.wheelRot;
+      for (const s of c.rig.steer) s.rotation.y = -c.steer * 0.3;
+      // bent wings droop toward the road; a broken one is gone
+      const R = c.rig;
+      R.wingL.visible = !c.broken.fl; R.wingR.visible = !c.broken.fr; R.rearWing.visible = !c.broken.rw;
+      R.wingL.rotation.set(c.dmg.fl * 0.09, 0, -c.dmg.fl * 0.075);
+      R.wingR.rotation.set(c.dmg.fr * 0.09, 0, c.dmg.fr * 0.075);
+      R.rearWing.rotation.set(-c.dmg.rw * 0.22, 0, c.dmg.rw * 0.06);
+      R.wheel.rotation.z = c.steer * 1.5;
+      if (c.v > 18 && Math.random() < dt * 14) {
+        // a drooping wing scrapes the tarmac
+        for (const k of ["fl", "fr"] as const) {
+          if (c.broken[k] || c.dmg[k] < 0.55) continue;
+          const q = tr.pos(c.s + 3, c.d + (k === "fl" ? 0.9 : -0.9));
+          this.sparks.emit(q.x, q.y + 0.05, q.z, 3, q.hx, q.hz, c.v * 0.6);
+        }
+      }
+      // wet road: spray off the rear tyres (only near the camera), and the rain light blinks
+      if (wet && c.v > 16 && Math.abs(tr.rel(c.s - this.player.s)) < 160) {
+        // the player's own spray is lighter, or the chase view would see nothing but its own cloud
+        const rate = Math.min(1, c.v / 75) * (c.player ? 9 : 30) * dt * this.sky.rain;
+        for (const side of [0.72, -0.72]) {
+          if (Math.random() > rate) continue;
+          const q = tr.pos(c.s - 1.9, c.d + side);
+          this.spray.emit(q.x, q.y + 0.35, q.z, q.hx * c.v, q.hz * c.v);
+        }
+      }
+      const lm = c.rig.light.material as THREE.MeshStandardMaterial;
+      lm.emissiveIntensity = c.brake > 0.3 ? 4 : wet ? (Math.floor(this.tSec * 4 + c.idx * 0.37) % 2 ? 4.5 : 0.5) : 0.4 + this.sky.dark * 0.8;
+    }
+  }
+
+  // The mirror is not a picture of the car: it is the road behind, drawn through a narrow lens
+  // into the top centre of the canvas. Scissoring keeps it to that one rectangle and costs no
+  // extra texture or read-back — the scene is simply drawn a second time, clipped.
+  private renderMirror(root: THREE.Object3D, fwd: THREE.Vector3) {
+    const r = this.renderer, cv = r.domElement;
+    // A renderer viewport is given in CSS pixels and multiplied by the pixel ratio by three
+    // itself. Handing it the drawing buffer's size scaled the picture a second time, which is
+    // what drew the scene larger than the screen and pushed the mirror off the top-right corner.
+    const W = cv.clientWidth, H = cv.clientHeight;
+    if (!W || !H) return;
+    const mw = Math.round(W * 0.3), mh = Math.round(mw / 3.4);
+    const x = Math.round((W - mw) / 2), y = H - mh - Math.round(H * 0.012);
+    const m = this.mirrorCam;
+    m.position.set(root.position.x - fwd.x * 0.34, root.position.y + 1.2, root.position.z - fwd.z * 0.34);
+    m.lookAt(root.position.x - fwd.x * 60, root.position.y + 1.0, root.position.z - fwd.z * 60);
+    m.aspect = mw / mh;
+    m.updateProjectionMatrix();
+    const scissor = r.getScissorTest();
+    r.setScissorTest(true);
+    r.setScissor(x, y, mw, mh);
+    r.setViewport(x, y, mw, mh);
+    r.render(this.scene, m);
+    r.setScissorTest(scissor);
+    r.setViewport(0, 0, W, H);
+  }
+
+  private render(dt: number) {
+    const tr = this.track, p = this.player;
+    this.placeCars(dt);
+    this.ghosts.update(dt);
+    for (let k = 0; k < 5; k++) this.world.startLights[k].emissiveIntensity = this.phase === "lights" && k < this.lightsOn ? 6 : 0;
+    const root = p.rig.root;
+    // the chase camera follows a smoothed heading so contact twitches do not whip the view
+    let dy = root.rotation.y - this.camYaw;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    this.camYaw += dy * (this.camInit ? 1 - Math.exp(-dt * 7) : 1);
+    const yaw = this.camYaw;
+    const fwd = this.tmpFwd.set(Math.sin(yaw), 0, Math.cos(yaw));
+    const cam = this.camera;
+    this.shake *= Math.exp(-dt * 4);
+    // the old constant speed term kept the whole view buzzing; it is now a fraction of that
+    const sh = this.shake + (p.bump ? 0.02 : 0) + Math.min(0.014, p.v / 6000);
+    // smooth shake (layered sines) instead of per-frame random jumps
+    const t = this.tSec;
+    const jitter = this.tmpJitter.set(
+      (Math.sin(t * 37) + Math.sin(t * 61 + 1.7) * 0.6) * sh * 0.045,
+      (Math.sin(t * 43 + 0.4) + Math.sin(t * 71 + 2.1) * 0.5) * sh * 0.045, 0);
+    // on the grid the view aims a little higher over the road ahead, then eases down as the car
+    // pulls away so the first metres are not a sudden tilt
+    const tiltWant = this.phase === "grid" || this.phase === "lights" ? 1 : 0;
+    this.tilt += (tiltWant - this.tilt) * (1 - Math.exp(-dt * 2.2));
+    this.sparks.update(dt);
+    this.debris.update(dt);
+    this.crew.update(dt, this.player.pit === "box", this.player.repair.length > 0);
+    for (const o of p.rig.driver) o.visible = this.cameraMode !== "cockpit" || this.orbit;
+    if (this.orbit) {
+      const qa = new URLSearchParams(location.search).get("ang");
+      this.orbitA = qa ? Number(qa) : this.orbitA + dt * 0.25;
+      const r0 = /orbit=near/.test(location.search) ? 5.5 : 8;
+      cam.position.set(root.position.x + Math.cos(this.orbitA) * r0, root.position.y + 1.6, root.position.z + Math.sin(this.orbitA) * r0);
+      cam.lookAt(root.position.x, root.position.y + 0.4, root.position.z);
+      cam.fov = 40;
+    } else if (this.cameraMode === "chase" || this.cameraMode === "near") {
+      const near = this.cameraMode === "near";
+      const vf = Math.max(0, p.v);
+      const back = near ? 5.2 + vf * 0.008 : 7.9 + vf * 0.012;
+      const left = this.tmpLeft.set(Math.cos(yaw), 0, -Math.sin(yaw));
+      // seated higher than a roof camera: the road ahead and the next cars are in view from the grid
+      const want = this.tmpWant.copy(root.position).addScaledVector(fwd, -back).add(this.tmpUp.set(0, (near ? 1.9 : 3.25) + this.tilt * 0.35, 0));
+      // look a little into the corner the car is turning into
+      const look = this.tmpLook.copy(root.position).addScaledVector(fwd, near ? 7 : 8.6).addScaledVector(left, -p.steer * (near ? 0.9 : 1.4)).add(this.tmpUp.set(0, (near ? 1.0 : 1.5) + this.tilt * (near ? 0.6 : 0.95), 0));
+      if (!this.camInit) { this.camPos.copy(want); this.camLook.copy(look); this.camInit = true; }
+      this.camPos.lerp(want, 1 - Math.exp(-dt * (near ? 11 : 9)));
+      this.camLook.lerp(look, 1 - Math.exp(-dt * 14));
+      cam.position.copy(this.camPos).add(jitter);
+      cam.lookAt(this.camLook);
+      cam.near = 0.3;
+      cam.fov += ((near ? 64 : 60) + vf * (near ? 0.1 : 0.13) - cam.fov) * (1 - Math.exp(-dt * 4));
+    } else if (this.cameraMode === "tcam") {
+      // The T-cam is bolted to the airbox: it follows the car's position and heading, not the
+      // suspension. The old view was parented to the bouncing body, so every kerb, every brake
+      // dive and the body's rock went straight into the picture and the whole world shook.
+      // It sits on top of the airbox a little behind the pod, so the shot shows the nose and
+      // both front tyres like the broadcast onboard instead of the steering wheel filling it.
+      const eye = this.tmpEye.set(root.position.x - fwd.x * 0.58, root.position.y + 1.62, root.position.z - fwd.z * 0.58);
+      const look = this.tmpLook.set(root.position.x + fwd.x * 26, root.position.y + 0.9, root.position.z + fwd.z * 26);
+      cam.position.copy(eye).add(jitter.multiplyScalar(0.05));
+      cam.lookAt(look);
+      cam.near = 0.15;
+      cam.fov += (56 + Math.min(7, Math.max(0, p.v) * 0.03) - cam.fov) * (1 - Math.exp(-dt * 4));
+      this.camInit = false;
+      if (p.rig.display && performance.now() - this.displayT > 66) {
+        this.displayT = performance.now();
+        const gear = this.reversing ? "R" : this.phase === "racing" || this.phase === "finished" ? String(this.gear) : "N";
+        drawDisplay(p.rig.display, gear, Math.round(Math.abs(p.v) * 3.6), Math.max(0, Math.min(1, (this.rpm - 6000) / 6000)), p.dmg.fl + p.dmg.fr + p.dmg.rw > 0.3);
+      }
+    } else {
+      // cockpit: inside the body, so braking dives and kerbs are felt a little (the driver's view)
+      const body = p.rig.body;
+      root.updateMatrixWorld(true);
+      const eye = body.localToWorld(this.tmpEye.set(0, 0.93, 0.17));
+      const look = body.localToWorld(this.tmpLook.set(0, 0.78, 20));
+      cam.position.copy(eye).add(jitter.multiplyScalar(0.15));
+      cam.lookAt(look);
+      cam.near = 0.1;
+      cam.fov += (74 + Math.max(0, p.v) * 0.06 - cam.fov) * (1 - Math.exp(-dt * 4));
+      this.camInit = false;
+      if (p.rig.display && performance.now() - this.displayT > 66) {
+        this.displayT = performance.now();
+        const gear = this.reversing ? "R" : this.phase === "racing" || this.phase === "finished" ? String(this.gear) : "N";
+        drawDisplay(p.rig.display, gear, Math.round(Math.abs(p.v) * 3.6), Math.max(0, Math.min(1, (this.rpm - 6000) / 6000)), p.dmg.fl + p.dmg.fr + p.dmg.rw > 0.3);
+      }
+    }
+    cam.updateProjectionMatrix();
+    this.rain.update(dt, root.position, cam.position, fwd.x * p.v, fwd.z * p.v);
+    this.spray.update(dt, this.canvas.height / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2)));
+    // rain landing on the tarmac around the car
+    this.splash.update(dt, root.position.x, root.position.y, root.position.z, this.sky.rain);
+    this.world.update(root.position);
+    this.renderer.render(this.scene, cam);
+    // rear-view mirror, drawn as a second small viewport at the top of the same canvas
+    if (this.cameraMode === "tcam" || this.cameraMode === "cockpit") this.renderMirror(root, fwd);
+    // the mini map does not change fast enough to need every frame
+    if ((this.miniT = (this.miniT + 1) % 3) === 0) this.drawMini();
+    // engine
+    const v = Math.abs(p.v);
+    let g = 1;
+    while (g < 8 && v > GEAR_TOP[g] * 0.97) g++;
+    if (g !== this.gear) { if (g > this.gear) this.audio?.shift(); this.gear = g; }
+    const lo = GEAR_TOP[g - 1] * 0.72, hi = GEAR_TOP[g];
+    const target = 4200 + Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * 7800;
+    this.rpm += (target - this.rpm) * Math.min(1, dt * 12);
+    if (this.phase !== "racing" && this.phase !== "finished") this.rpm = 4200 + this.input.throttle * 6000;
+    if (this.reversing) this.rpm = 4200 + (v / 5.5) * 4000;
+    const crowd = Math.max(0, 1 - Math.abs(((p.s % tr.length) + tr.length) % tr.length - tr.length) / 400);
+    this.audio?.update(this.rpm, this.phase === "racing" ? p.throttle : this.input.throttle * 0.6, v, this.slip + (p.bump ? 0.15 : 0), crowd);
+  }
+
+  private drawMini() {
+    const m = this.mini;
+    if (!m) return;
+    const { ctx, w, h } = m;
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(0,0,0,0.55)";
+    ctx.lineWidth = 7;
+    ctx.stroke(m.path);
+    ctx.strokeStyle = "rgba(255,255,255,0.9)";
+    ctx.lineWidth = 3;
+    ctx.stroke(m.path);
+    const tr = this.track, p = this.tmp;
+    // start line
+    tr.pos(0, 0, p);
+    ctx.fillStyle = "#e10600";
+    ctx.fillRect(m.ox + (p.x - tr.minX) * m.scale - 3, m.oz + (p.z - tr.minZ) * m.scale - 3, 6, 6);
+    for (const c of this.cars) {
+      if (c.player) continue;
+      tr.pos(c.s, c.d, p);
+      ctx.fillStyle = TEAMS[c.team].primary;
+      ctx.beginPath();
+      ctx.arc(m.ox + (p.x - tr.minX) * m.scale, m.oz + (p.z - tr.minZ) * m.scale, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      // the teammate's dot carries the accent colour as a ring
+      if (c.seat) { ctx.strokeStyle = TEAMS[c.team].accent; ctx.lineWidth = 1.6; ctx.stroke(); }
+    }
+    tr.pos(this.player.s, this.player.d, p);
+    ctx.fillStyle = "#fff";
+    ctx.strokeStyle = "#e10600";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(m.ox + (p.x - tr.minX) * m.scale, m.oz + (p.z - tr.minZ) * m.scale, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  private emitHud() {
+    if (!this.onHud) return;
+    const p = this.player, L = this.track.length;
+    const st = this.standings();
+    const leader = st[0];
+    const tower: TowerRow[] = st.map((c, k) => {
+      let gap = "";
+      if (k === 0) gap = this.phase === "racing" || this.phase === "finished" ? "선두" : "";
+      else if (c.finished && leader.finished) gap = `+${(c.finished - leader.finished).toFixed(3)}`;
+      else {
+        const ds = leader.s - c.s;
+        if (ds > L) gap = `+${Math.floor(ds / L)}랩`;
+        else gap = this.phase === "racing" || this.phase === "finished" ? `+${(ds / Math.max(25, (c.v + leader.v) / 2)).toFixed(1)}` : "";
+      }
+      return { code: c.code, color: TEAMS[c.team].primary, color2: c.seat ? TEAMS[c.team].accent : TEAMS[c.team].primary, gap, player: c.player, finished: !!c.finished };
+    });
+    if (this.phase === "finished" && !this.results) {
+      this.results = [];
+    }
+    if (this.results) {
+      this.results = st.map((c, k) => {
+        let time = "";
+        if (c.finished) time = k === 0 ? fmtTime(c.finished) : `+${(c.finished - leader.finished).toFixed(3)}초`;
+        else {
+          const remain = this.opts.laps * L - c.s;
+          time = remain > L ? `+${Math.ceil(remain / L - 0.001)}랩` : "주행 중";
+        }
+        return { pos: k + 1, code: c.code, name: c.name, team: TEAMS[c.team].name, color: TEAMS[c.team].primary, color2: c.seat ? TEAMS[c.team].accent : TEAMS[c.team].primary, time, best: fmtTime(c.bestLap), player: c.player };
+      });
+    }
+    const lapTime = this.phase === "racing" && p.s >= 0 ? this.raceTime - p.lapStart : 0;
+    this.onHud({
+      phase: this.phase,
+      practice: this.practice,
+      lapLog: this.lapLog,
+      lapClean: this.lapNote !== "off",
+      lights: this.lightsOn,
+      position: st.indexOf(p) + 1,
+      lap: Math.min(this.opts.laps, Math.max(1, p.laps + 1)),
+      laps: this.opts.laps,
+      lapTime,
+      lastLap: p.lastLap,
+      bestLap: p.bestLap,
+      speed: Math.round(Math.abs(p.v) * 3.6),
+      gear: this.reversing ? -1 : this.phase === "racing" || this.phase === "finished" ? this.gear : 0,
+      rpm: this.rpm,
+      throttle: p.throttle,
+      brake: p.brake,
+      steer: p.steer,
+      hands: this.input.steer,
+      offTrack: Math.abs(p.d) > this.track.hw + 1.4,
+      sectors: p.sectors.slice(),
+      tower,
+      results: this.results,
+      camera: this.cameraMode,
+      fps: this.fps,
+      res: this.lines,
+      damage: { ...p.dmg },
+      drs: { on: this.drsOn, available: this.drsOk, inZone: this.drsInZone, gap: this.drsGap, reason: this.drsReason },
+      message: performance.now() - this.messageT < 2200 ? this.message : "",
+      tire: p.compound,
+      wear: p.wear,
+      pit: { state: p.pit, requested: this.pitRequest, next: this.pitNext, timer: p.pit === "box" ? p.pitT : 0, stop: p.stopTime, repair: p.pit !== "none" ? p.repair.slice() : this.needsRepair(p), limiter: p.pit === "in" || p.pit === "box" },
+      quality: this.qLevel,
+      clock: fmtClock(this.hour),
+      dark: this.sky.dark,
+    });
+  }
+
+  dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    this.resizeObs.disconnect();
+    this.world.dispose();
+    this.sparks.dispose();
+    this.crew.dispose();
+    this.ghosts.dispose();
+    this.debris.dispose();
+    this.rain.dispose();
+    this.spray.dispose();
+    this.splash.dispose();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        mats.forEach((x) => x.dispose());
+      }
+    });
+    this.scene.environment?.dispose();
+    this.renderer.dispose();
+    this.audio?.close();
+  }
+}

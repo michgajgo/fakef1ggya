@@ -1,0 +1,374 @@
+import { TEAMS, type CircuitMeta } from "./circuits";
+
+export const BOXES = TEAMS.length; // one garage per team
+
+// The road is drawn wider than the real circuit's quoted width: the camera wheel needs room to
+// work with, and a wider ribbon reads better from the chase camera.
+export const ROAD_SCALE = 1.22;
+
+export type RawTrack = { official: number; pts: number[][]; elev?: number[] };
+
+// each circuit's centre line is its own file, fetched only when that race starts
+const files = import.meta.glob<RawTrack>("./tracks/*.json", { import: "default" });
+export function loadTrack(id: string) {
+  const f = files[`./tracks/${id}.json`] ?? files["./tracks/singapore.json"];
+  return f();
+}
+
+// Grip and power model shared by the AI speed profile and the player car.
+export const PHYS = {
+  top: 101, // m/s ≈ 364 km/h
+  latBase: 31, // a little more corner grip than before: the camera steering needs to bite
+  latAero: 0.0052,
+  brakeBase: 14,
+  brakeAero: 0.0038,
+  power: 900, // W/kg-ish
+  tractionMax: 11,
+  drag: 0.0009,
+};
+export const latLimit = (v: number) => PHYS.latBase + PHYS.latAero * v * v;
+export const brakeLimit = (v: number) => PHYS.brakeBase + PHYS.brakeAero * v * v;
+// dragMul < 1 is the DRS flap: the same car pushes a little less air on a straight
+export const accelLimit = (v: number, dragMul = 1) => Math.min(PHYS.tractionMax, PHYS.power / Math.max(v, 1)) - PHYS.drag * v * v * dragMul - 0.12;
+
+// Hard speed ceilings, in m/s. The Apex car tops out at 330 km/h on its own and 365 km/h with the
+// DRS flap open; the rest of the grid sits a little lower, and their wing is worth less.
+export const TOP_SPEED = 330 / 3.6;
+export const TOP_SPEED_DRS = 365 / 3.6;
+export const RIVAL_TOP = 324 / 3.6;
+export const RIVAL_TOP_DRS = 338 / 3.6;
+
+export class Track {
+  n: number;
+  step: number;
+  length: number;
+  hw: number;
+  px: Float32Array;
+  pz: Float32Array;
+  py: Float32Array;
+  tx: Float32Array;
+  tz: Float32Array;
+  nx: Float32Array; // left normal
+  nz: Float32Array;
+  kappa: Float32Array;
+  wallL!: Float32Array;
+  wallR!: Float32Array;
+  raceD: Float32Array;
+  raceK: Float32Array;
+  vProfile: Float32Array;
+  slope: Float32Array;
+  minX = Infinity; maxX = -Infinity; minZ = Infinity; maxZ = -Infinity;
+  corners: { i: number; v: number; dir: number }[] = [];
+  // DRS zones: start distance on the lap and length, found from the speed profile
+  drsZones: { a: number; len: number }[] = [];
+  // pit lane beside the main straight, in lap distance (negative = before the line) and lateral offset on `side`
+  pit!: { side: 1 | -1; sIn: number; sOut: number; wallA: number; wallB: number; dWall: number; dFast: number; dBox: number; dOuter: number; boxes: number[] };
+
+  constructor(public meta: CircuitMeta, r: RawTrack) {
+    const pts = r.pts;
+    const n = (this.n = pts.length);
+    this.length = r.official;
+    this.step = r.official / n;
+    this.hw = (meta.width / 2) * ROAD_SCALE;
+    this.px = new Float32Array(n); this.pz = new Float32Array(n); this.py = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      this.px[i] = pts[i][0];
+      this.pz[i] = -pts[i][1];
+      this.py[i] = r.elev ? r.elev[i] : 0;
+      this.minX = Math.min(this.minX, this.px[i]); this.maxX = Math.max(this.maxX, this.px[i]);
+      this.minZ = Math.min(this.minZ, this.pz[i]); this.maxZ = Math.max(this.maxZ, this.pz[i]);
+    }
+    this.tx = new Float32Array(n); this.tz = new Float32Array(n);
+    this.nx = new Float32Array(n); this.nz = new Float32Array(n);
+    this.slope = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = (i - 1 + n) % n, b = (i + 1) % n;
+      let dx = this.px[b] - this.px[a], dz = this.pz[b] - this.pz[a];
+      const l = Math.hypot(dx, dz) || 1;
+      dx /= l; dz /= l;
+      this.tx[i] = dx; this.tz[i] = dz;
+      this.nx[i] = dz; this.nz[i] = -dx;
+      this.slope[i] = (this.py[b] - this.py[a]) / (2 * this.step);
+    }
+    this.kappa = this.curvature(this.px, this.pz, 3);
+    this.computeWalls();
+    this.raceD = this.racingLine();
+    const rx = new Float32Array(n), rz = new Float32Array(n);
+    for (let i = 0; i < n; i++) { rx[i] = this.px[i] + this.nx[i] * this.raceD[i]; rz[i] = this.pz[i] + this.nz[i] * this.raceD[i]; }
+    this.raceK = this.curvature(rx, rz, 7);
+    this.vProfile = this.speedProfile(this.raceK);
+    this.findCorners();
+    this.computePit();
+    this.computeDrsZones();
+  }
+
+  // DRS zones: the fastest parts of the lap, where a real race would put them. They are found
+  // from the speed profile rather than stored per circuit, so every track (and any new one) gets
+  // a zone on its longest straight instead of a hand-written guess.
+  private computeDrsZones() {
+    // most circuits have a straight where the cars are near top speed; a tight one may not, so
+    // the bar is lowered until the longest straight of the lap qualifies
+    let zones: { a: number; len: number }[] = [];
+    for (const f of [0.82, 0.72, 0.62]) {
+      zones = this.drsRuns(PHYS.top * f);
+      if (zones.length) break;
+    }
+    this.drsZones = zones.slice(0, 3);
+  }
+
+  private drsRuns(thr: number) {
+    const n = this.n, step = this.step;
+    const on = new Uint8Array(n);
+    for (let i = 0; i < n; i++) on[i] = this.vProfile[i] >= thr ? 1 : 0;
+    // a fast kink in the middle of a straight does not split it in two
+    const gap = Math.max(1, Math.round(90 / step));
+    for (let i = 0; i < n; i++) {
+      if (on[i]) continue;
+      let j = 1;
+      while (j <= gap && !on[(i + j) % n]) j++;
+      if (j <= gap) for (let k = 0; k <= j; k++) on[(i + k) % n] = 1;
+    }
+    // walk from a point that is not a straight, so a run across the start line stays in one piece
+    let off = 0;
+    while (off < n && on[off]) off++;
+    const zones: { a: number; len: number }[] = [];
+    let start = -1, run = 0;
+    for (let c = 0; c <= n; c++) {
+      const i = (off + c) % n;
+      if (c < n && on[i]) { if (start < 0) start = c; run++; continue; }
+      if (start >= 0) {
+        const s = ((off + start) % n) * step;
+        const len = run * step;
+        if (len >= 220) zones.push({ a: (s + 40) % this.length, len: len - 80 });
+        start = -1; run = 0;
+      }
+    }
+    zones.sort((x, y) => y.len - x.len);
+    return zones;
+  }
+
+  // lap distance folded around the start line: -L/2 .. L/2
+  rel(s: number) {
+    const L = this.length;
+    let m = ((s % L) + L) % L;
+    if (m > L / 2) m -= L;
+    return m;
+  }
+
+  private computePit() {
+    const k = (s: number) => { let x = 0; for (let q = -20; q <= 20; q += 5) x += this.sample(this.kappa, s + q); return Math.abs(x / 9); };
+    let a = 0; while (a > -460 && k(a - 5) < 1 / 120) a -= 5;
+    let b = 0; while (b < 360 && k(b + 5) < 1 / 120) b += 5;
+    // a short or kinked start straight (Monaco): let the lane follow gentle bends until it fits the boxes
+    while (b - a < 420 && (k(a - 5) < 1 / 45 || k(b + 5) < 1 / 45)) {
+      if (k(a - 5) < 1 / 45 && (b - a) % 10 === 0) a -= 5; else if (k(b + 5) < 1 / 45) b += 5; else a -= 5;
+    }
+    const sIn = a + 10, sOut = b - 10;
+    const hw = this.hw;
+    // free room on each side: half the distance to any other part of the track
+    const room = (side: number) => {
+      let m = Infinity;
+      for (let s = sIn - 20; s <= sOut + 20; s += this.step) {
+        const { i } = this.idx(s);
+        for (let j = 0; j < this.n; j++) {
+          const dj = Math.abs(i - j);
+          if (Math.min(dj, this.n - dj) < Math.ceil(80 / this.step)) continue;
+          const dx = this.px[j] - this.px[i], dz = this.pz[j] - this.pz[i];
+          const lat = (dx * this.nx[i] + dz * this.nz[i]) * side;
+          const lon = dx * this.tx[i] + dz * this.tz[i];
+          if (lat > 0 && Math.abs(lon) < 40) m = Math.min(m, lat - hw);
+        }
+      }
+      return m;
+    };
+    const side: 1 | -1 = room(1) >= room(-1) ? 1 : -1;
+    const dOuter = hw + 11;
+    // A longer pit entry (70 m of open lane before the wall starts) gives the car room to merge
+    // off the racing line smoothly instead of reaching the wall while it is still moving over.
+    const pit = { side, sIn, sOut, wallA: sIn + 70, wallB: sOut - 50, dWall: hw + 2.5, dFast: hw + 5.5, dBox: hw + 8.8, dOuter, boxes: [] as number[] };
+    const boxA = sIn + 75, boxB = sOut - 75;
+    for (let t = 0; t < BOXES; t++) pit.boxes.push(boxA + ((t + 0.5) * (boxB - boxA)) / BOXES);
+    // open the run-off out to the back of the pit lane
+    const w = side > 0 ? this.wallL : this.wallR;
+    for (let s = sIn - this.step; s <= sOut + this.step; s += this.step / 2) {
+      const { i } = this.idx(s);
+      w[i] = Math.max(w[i], dOuter);
+    }
+    this.pit = pit;
+  }
+
+  idx(s: number) {
+    const L = this.length;
+    const m = ((s % L) + L) % L;
+    const f = m / this.step;
+    const i = Math.floor(f) % this.n;
+    return { i, j: (i + 1) % this.n, t: f - Math.floor(f) };
+  }
+  sample(arr: Float32Array, s: number) {
+    const { i, j, t } = this.idx(s);
+    return arr[i] + (arr[j] - arr[i]) * t;
+  }
+
+  private curvature(x: Float32Array, z: Float32Array, k: number) {
+    const n = this.n;
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = (i - k + n) % n, b = (i + k) % n;
+      const h1 = Math.atan2(z[i] - z[a], x[i] - x[a]);
+      const h2 = Math.atan2(z[b] - z[i], x[b] - x[i]);
+      let d = h2 - h1;
+      while (d > Math.PI) d -= 2 * Math.PI;
+      while (d < -Math.PI) d += 2 * Math.PI;
+      // atan2(z, x) grows clockwise seen from above (+z is south): left turns are negative
+      out[i] = -d / (k * this.step);
+    }
+    // light smoothing
+    const sm = new Float32Array(n);
+    for (let it = 0; it < 2; it++) {
+      for (let i = 0; i < n; i++) sm[i] = (out[(i - 1 + n) % n] + 2 * out[i] + out[(i + 1) % n]) / 4;
+      out.set(sm);
+    }
+    return out;
+  }
+
+  // Distance to the nearest other part of the track on each side, so walls stop between
+  // parallel sections and around the Suzuka crossover.
+  private computeWalls() {
+    const n = this.n, hw = this.hw;
+    const desired = this.meta.street ? hw + 1.4 : hw + 13;
+    this.wallL = new Float32Array(n).fill(desired);
+    this.wallR = new Float32Array(n).fill(desired);
+    const cell = 40;
+    const grid = new Map<string, number[]>();
+    for (let i = 0; i < n; i++) {
+      const key = `${Math.floor(this.px[i] / cell)},${Math.floor(this.pz[i] / cell)}`;
+      (grid.get(key) ?? grid.set(key, []).get(key)!).push(i);
+    }
+    const near = Math.ceil(60 / this.step);
+    for (let i = 0; i < n; i++) {
+      const cx = Math.floor(this.px[i] / cell), cz = Math.floor(this.pz[i] / cell);
+      for (let gx = -1; gx <= 1; gx++) for (let gz = -1; gz <= 1; gz++) {
+        const list = grid.get(`${cx + gx},${cz + gz}`);
+        if (!list) continue;
+        for (const j of list) {
+          const di = Math.abs(i - j);
+          if (Math.min(di, n - di) < near) continue;
+          if (Math.abs(this.py[i] - this.py[j]) > 4) continue;
+          const dx = this.px[j] - this.px[i], dz = this.pz[j] - this.pz[i];
+          const lat = dx * this.nx[i] + dz * this.nz[i];
+          const lon = dx * this.tx[i] + dz * this.tz[i];
+          if (Math.abs(lon) > 30) continue;
+          const half = Math.abs(lat) / 2;
+          const lim = Math.max(hw + 1.2, Math.min(desired, half));
+          if (lat > 0) this.wallL[i] = Math.min(this.wallL[i], lim);
+          else this.wallR[i] = Math.min(this.wallR[i], lim);
+        }
+      }
+    }
+    for (const w of [this.wallL, this.wallR]) {
+      const c = new Float32Array(w);
+      for (let i = 0; i < n; i++) {
+        let m = Infinity;
+        for (let k = -8; k <= 8; k++) m = Math.min(m, c[(i + k + n) % n]);
+        w[i] = m;
+      }
+    }
+  }
+
+  private racingLine() {
+    const n = this.n, lim = this.hw - 1.6;
+    const qx = new Float32Array(this.px), qz = new Float32Array(this.pz);
+    const d = new Float32Array(n);
+    const k = Math.max(2, Math.round(10 / this.step));
+    for (let it = 0; it < 500; it++) {
+      for (let i = 0; i < n; i++) {
+        const a = (i - k + n) % n, b = (i + k) % n;
+        const mx = (qx[a] + qx[b]) / 2, mz = (qz[a] + qz[b]) / 2;
+        const ex = qx[i] + (mx - qx[i]) * 0.6, ez = qz[i] + (mz - qz[i]) * 0.6;
+        let off = (ex - this.px[i]) * this.nx[i] + (ez - this.pz[i]) * this.nz[i];
+        off = Math.max(-lim, Math.min(lim, off));
+        d[i] = off;
+        qx[i] = this.px[i] + this.nx[i] * off;
+        qz[i] = this.pz[i] + this.nz[i] * off;
+      }
+    }
+    return d;
+  }
+
+  speedProfile(k: Float32Array, gripScale = 1, brakeScale = 0.92) {
+    const n = this.n, ds = this.step;
+    const v = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const kk = Math.abs(k[i]);
+      const den = kk - PHYS.latAero * gripScale;
+      v[i] = den <= 0 ? PHYS.top : Math.min(PHYS.top, Math.sqrt((PHYS.latBase * gripScale) / den));
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      for (let c = 0; c < n; c++) {
+        const i = (n - 1 - c + n) % n, j = (i + 1) % n;
+        v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * brakeLimit(v[j]) * brakeScale * ds));
+      }
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        v[j] = Math.min(v[j], Math.sqrt(v[i] * v[i] + 2 * Math.max(0.5, accelLimit(v[i])) * ds));
+      }
+    }
+    return v;
+  }
+
+  private findCorners() {
+    const n = this.n, v = this.vProfile;
+    const win = Math.round(60 / this.step);
+    for (let i = 0; i < n; i++) {
+      if (v[i] > 80) continue;
+      let isMin = true;
+      for (let k = -win; k <= win && isMin; k++) if (v[(i + k + n) % n] < v[i]) isMin = false;
+      if (isMin) this.corners.push({ i, v: v[i], dir: Math.sign(this.raceK[i]) });
+    }
+  }
+
+  // world position of a (s, d) point
+  pos(s: number, d: number, out = { x: 0, y: 0, z: 0, hx: 0, hz: 0 }) {
+    const { i, j, t } = this.idx(s);
+    const x = this.px[i] + (this.px[j] - this.px[i]) * t;
+    const z = this.pz[i] + (this.pz[j] - this.pz[i]) * t;
+    const nx = this.nx[i] + (this.nx[j] - this.nx[i]) * t;
+    const nz = this.nz[i] + (this.nz[j] - this.nz[i]) * t;
+    out.x = x + nx * d;
+    out.z = z + nz * d;
+    out.y = this.py[i] + (this.py[j] - this.py[i]) * t;
+    out.hx = this.tx[i] + (this.tx[j] - this.tx[i]) * t;
+    out.hz = this.tz[i] + (this.tz[j] - this.tz[i]) * t;
+    return out;
+  }
+
+  lapTimeEstimate(v = this.vProfile) {
+    let t = 0;
+    for (let i = 0; i < this.n; i++) t += this.step / v[i];
+    return t;
+  }
+
+  // A rival's speeds for a given pace (1 = the ideal lap, 0.95 = a lap 5% longer). The car is
+  // the same, so the top speed is too: the time is lost in the corners and under braking,
+  // the way a slower driver loses it, not on the straights.
+  private paceCache = new Map<number, Float32Array>();
+  paceProfile(pace: number) {
+    const key = Math.round(Math.min(1, pace) * 400) / 400;
+    let v = this.paceCache.get(key);
+    if (v) return v;
+    if (key >= 1) v = this.vProfile;
+    else {
+      const want = this.lapTimeEstimate() / key;
+      let lo = 0.3, hi = 1;
+      for (let it = 0; it < 16; it++) {
+        const g = (lo + hi) / 2;
+        const t = this.lapTimeEstimate(this.speedProfile(this.raceK, g, 0.92 * (0.55 + 0.45 * g)));
+        if (t > want) lo = g; else hi = g;
+      }
+      v = this.speedProfile(this.raceK, hi, 0.92 * (0.55 + 0.45 * hi));
+    }
+    if (this.paceCache.size > 80) this.paceCache.clear();
+    this.paceCache.set(key, v);
+    return v;
+  }
+}

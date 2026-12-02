@@ -1,0 +1,178 @@
+import * as THREE from "three";
+
+// Local time of day for a race: a random start between morning and night that keeps moving during the race.
+
+export const CLOCK_SPEED = 20; // game seconds per real second (a 5-minute race spans about 1h40)
+export const START_MIN = 7, START_MAX = 22;
+
+export function randomStartHour() {
+  return START_MIN + Math.round(Math.random() * (START_MAX - START_MIN) * 6) / 6;
+}
+
+export function parseHour(v: string | null): number | null {
+  if (!v) return null;
+  const m = /^(\d{1,2})(?::?(\d{2}))?$/.exec(v);
+  if (!m) return null;
+  const h = Number(m[1]) + Number(m[2] ?? 0) / 60;
+  return h >= 0 && h < 24 ? h : null;
+}
+
+export function fmtClock(h: number) {
+  const t = ((h % 24) + 24) % 24;
+  const hh = Math.floor(t), mm = Math.floor((t - hh) * 60);
+  return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+}
+
+export function partOfDay(h: number) {
+  const t = ((h % 24) + 24) % 24;
+  if (t < 5) return "한밤";
+  if (t < 7.5) return "새벽";
+  if (t < 11) return "아침";
+  if (t < 16) return "한낮";
+  if (t < 18) return "오후";
+  if (t < 20) return "해 질 녘";
+  return "밤";
+}
+
+// Weather for a race, drawn at random like the start time and fixed for the session.
+// cover: share of the sky under cloud; rain: 0 dry .. 1 heavy; grip/brake: what the wet road leaves.
+export type Weather = "clear" | "cloudy" | "overcast" | "rain";
+export const WEATHER: Record<Weather, { name: string; icon: string; cover: number; rain: number; grip: number; brake: number; note: string }> = {
+  clear: { name: "맑음", icon: "☀", cover: 0.18, rain: 0, grip: 1, brake: 1, note: "마른 노면" },
+  cloudy: { name: "구름 많음", icon: "⛅", cover: 0.6, rain: 0, grip: 1, brake: 1, note: "마른 노면" },
+  overcast: { name: "흐림", icon: "☁", cover: 1, rain: 0, grip: 1, brake: 1, note: "마른 노면 · 조금 어두워요" },
+  rain: { name: "비", icon: "☂", cover: 1, rain: 1, grip: 0.84, brake: 0.86, note: "젖은 노면 · 미끄러워요" },
+};
+export const WEATHERS: Weather[] = ["clear", "cloudy", "overcast", "rain"];
+
+// desert circuits rarely see rain; `not` rerolls into something different from what is showing
+export function randomWeather(desert = false, not?: Weather): Weather {
+  const odds: [Weather, number][] = desert
+    ? [["clear", 0.62], ["cloudy", 0.24], ["overcast", 0.08], ["rain", 0.06]]
+    : [["clear", 0.36], ["cloudy", 0.28], ["overcast", 0.16], ["rain", 0.2]];
+  const pool = odds.filter(([w]) => w !== not);
+  let r = Math.random() * pool.reduce((s, [, p]) => s + p, 0);
+  for (const [w, p] of pool) if ((r -= p) <= 0) return w;
+  return pool[0][0];
+}
+
+export function parseWeather(v: string | null): Weather | null {
+  return v && (WEATHERS as string[]).includes(v) ? (v as Weather) : null;
+}
+
+// sun height in degrees: rises around 6:10, sets around 18:50, 64° at noon
+export function sunElevation(h: number) {
+  return 64 * Math.sin((Math.PI * (h - 6.2)) / 12.6);
+}
+
+type Key = {
+  e: number;
+  top: string; hor: string; fog: string;
+  sun: string; sunI: number;
+  hemiSky: string; hemiGround: string; hemiI: number;
+  env: number; exposure: number; stars: number; lamps: number;
+  fogNear: number; fogFar: number; cloud: string; cloudA: number; glow: string;
+};
+
+// colours keyed by sun elevation; everything in between is blended
+const KEYS: Key[] = [
+  { e: -30, top: "#02040b", hor: "#1b1a36", fog: "#100f24", sun: "#dfe6ff", sunI: 1.35, hemiSky: "#6c7cbc", hemiGround: "#13141d", hemiI: 0.62, env: 0.42, exposure: 1.15, stars: 1, lamps: 1, fogNear: 240, fogFar: 1700, cloud: "#2a2c3c", cloudA: 0.35, glow: "#000000" },
+  { e: -9, top: "#061030", hor: "#3b2e5a", fog: "#1d1a36", sun: "#d7ddff", sunI: 1.3, hemiSky: "#7a86c4", hemiGround: "#181820", hemiI: 0.66, env: 0.48, exposure: 1.14, stars: 0.85, lamps: 1, fogNear: 260, fogFar: 1800, cloud: "#40384e", cloudA: 0.45, glow: "#3a1c30" },
+  { e: -3, top: "#1a2c66", hor: "#e9805a", fog: "#7a5a70", sun: "#ffb08a", sunI: 1.4, hemiSky: "#9a92c8", hemiGround: "#2a2628", hemiI: 0.72, env: 0.58, exposure: 1.1, stars: 0.25, lamps: 1, fogNear: 300, fogFar: 2100, cloud: "#e9a08a", cloudA: 0.8, glow: "#ff7040" },
+  { e: 4, top: "#34539c", hor: "#ffa05e", fog: "#d99a78", sun: "#ffad6a", sunI: 2.5, hemiSky: "#ffc49a", hemiGround: "#3e3a2c", hemiI: 0.8, env: 0.82, exposure: 1.05, stars: 0, lamps: 0.55, fogNear: 340, fogFar: 2400, cloud: "#ffcaa2", cloudA: 0.9, glow: "#ff8a40" },
+  { e: 14, top: "#2f66c6", hor: "#ead8c2", fog: "#d8d4cc", sun: "#ffe2bd", sunI: 2.9, hemiSky: "#c8d8f6", hemiGround: "#4a5732", hemiI: 0.88, env: 0.95, exposure: 1.02, stars: 0, lamps: 0, fogNear: 380, fogFar: 2550, cloud: "#fff1e2", cloudA: 0.9, glow: "#ffb070" },
+  { e: 40, top: "#2c69d0", hor: "#d6e6f3", fog: "#c9dbea", sun: "#fff4e4", sunI: 3.1, hemiSky: "#bcd8ff", hemiGround: "#4a5a32", hemiI: 0.92, env: 1, exposure: 1, stars: 0, lamps: 0, fogNear: 400, fogFar: 2600, cloud: "#ffffff", cloudA: 0.9, glow: "#ffd2a0" },
+  { e: 70, top: "#2a64cc", hor: "#d3e4f3", fog: "#c6d9ea", sun: "#fff8ee", sunI: 3.2, hemiSky: "#bcd8ff", hemiGround: "#4a5a32", hemiI: 0.95, env: 1, exposure: 1, stars: 0, lamps: 0, fogNear: 400, fogFar: 2600, cloud: "#ffffff", cloudA: 0.9, glow: "#ffe0b0" },
+];
+
+export type SkyState = {
+  hour: number;
+  elevation: number;
+  dark: number; // 0 full daylight .. 1 night
+  top: THREE.Color; hor: THREE.Color; fog: THREE.Color; sun: THREE.Color; hemiSky: THREE.Color; hemiGround: THREE.Color;
+  cloud: THREE.Color; glow: THREE.Color;
+  sunI: number; hemiI: number; env: number; exposure: number; stars: number; lamps: number; fogNear: number; fogFar: number; cloudA: number;
+  sunDir: THREE.Vector3; // where the sun really is (may be under the horizon)
+  lightDir: THREE.Vector3; // where the key light comes from: the sun by day, the floodlights at night
+  cover: number; // 0 clear .. 1 a closed cloud deck
+  rain: number; // 0 dry .. 1 raining, the road wet
+};
+
+const ca = new THREE.Color(), cb = new THREE.Color();
+const FLOOD = new THREE.Vector3(0.22, 1, 0.12).normalize();
+
+export function makeSky(): SkyState {
+  return {
+    hour: 12, elevation: 60, dark: 0,
+    top: new THREE.Color(), hor: new THREE.Color(), fog: new THREE.Color(), sun: new THREE.Color(), hemiSky: new THREE.Color(), hemiGround: new THREE.Color(),
+    cloud: new THREE.Color(), glow: new THREE.Color(),
+    sunI: 3, hemiI: 0.9, env: 1, exposure: 1, stars: 0, lamps: 0, fogNear: 400, fogFar: 2600, cloudA: 0.9,
+    sunDir: new THREE.Vector3(0, 1, 0), lightDir: new THREE.Vector3(0, 1, 0),
+    cover: 0.18, rain: 0,
+  };
+}
+
+// toward a flat grey of the same brightness (times `dim`), the way a cloud deck washes out colour
+function greyOut(c: THREE.Color, amount: number, dim: number) {
+  const l = (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) * dim;
+  c.lerp(ca.setRGB(l * 0.97, l, l * 1.05), amount);
+}
+
+// clouds and rain on top of the time of day: greyer sky, softer sun, closer haze
+export function applyWeather(out: SkyState, w: Weather) {
+  const W = WEATHER[w];
+  out.cover = W.cover; out.rain = W.rain;
+  const heavy = Math.max(0, (W.cover - 0.6) / 0.4) * (W.rain ? 1 : 0.75); // 0 cloudy .. 1 rain
+  if (W.cover > 0.3) {
+    const s = (W.cover - 0.3) / 0.7;
+    out.sunI *= 1 - 0.3 * s - 0.55 * heavy;
+    out.glow.multiplyScalar(1 - 0.45 * s - 0.5 * heavy);
+    out.stars *= 1 - 0.4 * s - 0.6 * heavy;
+  }
+  if (heavy > 0) {
+    const dim = W.rain ? 0.78 : 0.92;
+    greyOut(out.top, 0.85 * heavy, dim);
+    greyOut(out.hor, 0.8 * heavy, dim);
+    greyOut(out.fog, 0.85 * heavy, dim);
+    greyOut(out.cloud, 0.9 * heavy, W.rain ? 0.72 : 0.86);
+    greyOut(out.hemiSky, 0.6 * heavy, 1);
+    out.sun.lerp(ca.set("#dfe4ea"), 0.6 * heavy);
+    out.hemiI *= 1 + 0.22 * heavy;
+    out.env *= 1 - 0.15 * heavy;
+    out.cloudA = Math.min(1, out.cloudA + 0.1 * heavy);
+    out.exposure *= 1 + 0.06 * heavy;
+    out.fogNear *= 1 - (W.rain ? 0.8 : 0.35) * heavy;
+    out.fogFar *= 1 - (W.rain ? 0.6 : 0.3) * heavy;
+    // the circuit lights come on early under a dark sky
+    out.lamps = Math.max(out.lamps, (W.rain ? 0.65 : 0.3) * heavy);
+    out.dark = Math.max(out.dark, (W.rain ? 0.3 : 0.12) * heavy);
+  }
+  return out;
+}
+
+// `heading` turns the sun's path for each circuit so shadows fall differently on each one
+export function skyAt(hour: number, heading: number, out: SkyState) {
+  const e = sunElevation(hour);
+  let k = 0;
+  while (k < KEYS.length - 2 && e > KEYS[k + 1].e) k++;
+  const A = KEYS[k], B = KEYS[k + 1];
+  const t = Math.max(0, Math.min(1, (e - A.e) / (B.e - A.e)));
+  const mixC = (o: THREE.Color, a: string, b: string) => o.copy(ca.set(a)).lerp(cb.set(b), t);
+  const mixN = (a: number, b: number) => a + (b - a) * t;
+  out.hour = hour; out.elevation = e;
+  mixC(out.top, A.top, B.top); mixC(out.hor, A.hor, B.hor); mixC(out.fog, A.fog, B.fog); mixC(out.sun, A.sun, B.sun);
+  mixC(out.hemiSky, A.hemiSky, B.hemiSky); mixC(out.hemiGround, A.hemiGround, B.hemiGround); mixC(out.cloud, A.cloud, B.cloud); mixC(out.glow, A.glow, B.glow);
+  out.sunI = mixN(A.sunI, B.sunI); out.hemiI = mixN(A.hemiI, B.hemiI); out.env = mixN(A.env, B.env); out.exposure = mixN(A.exposure, B.exposure);
+  out.stars = mixN(A.stars, B.stars); out.lamps = mixN(A.lamps, B.lamps); out.fogNear = mixN(A.fogNear, B.fogNear); out.fogFar = mixN(A.fogFar, B.fogFar);
+  out.cloudA = mixN(A.cloudA, B.cloudA);
+  out.dark = Math.max(0, Math.min(1, (6 - e) / 14));
+  // east at sunrise, south-ish at noon, west at sunset
+  const az = (Math.PI * (hour - 6)) / 12 + heading;
+  const el = THREE.MathUtils.degToRad(e);
+  out.sunDir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az) * 0.8 + 0.2 * Math.cos(el)).normalize();
+  // key light: never lower than 9°, swings over to the floodlights as it gets dark
+  const elL = THREE.MathUtils.degToRad(Math.max(9, e));
+  out.lightDir.set(Math.cos(elL) * Math.cos(az), Math.sin(elL), Math.cos(elL) * Math.sin(az) * 0.8 + 0.2 * Math.cos(elL)).normalize();
+  out.lightDir.lerp(FLOOD, Math.min(1, out.dark * 1.15)).normalize();
+  return out;
+}

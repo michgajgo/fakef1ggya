@@ -1,0 +1,421 @@
+import * as THREE from "three";
+
+function canvas(w: number, h: number) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  return [c, c.getContext("2d")!] as const;
+}
+
+function rng(seed: number) {
+  let s = seed >>> 0;
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+}
+
+function tex(c: HTMLCanvasElement, repeat = true, srgb = true) {
+  const t = new THREE.CanvasTexture(c);
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 16; // three clamps to what the GPU supports
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export function asphaltTexture() {
+  const S = 1024;
+  const [c, g] = canvas(S, S);
+  const r = rng(7);
+  g.fillStyle = "#3f4249";
+  g.fillRect(0, 0, S, S);
+  // large tonal patches first: older, darker tarmac and paler, polished areas
+  for (let k = 0; k < 90; k++) {
+    g.fillStyle = r() < 0.5 ? `rgba(20,20,24,${0.03 + r() * 0.07})` : `rgba(126,128,134,${0.02 + r() * 0.04})`;
+    g.beginPath();
+    g.ellipse(r() * S, r() * S, 40 + r() * 160, 20 + r() * 80, r() * 3, 0, Math.PI * 2);
+    g.fill();
+  }
+  // repair patches: a few rectangles of newer, smoother tarmac
+  for (let k = 0; k < 5; k++) {
+    g.fillStyle = `rgba(26,27,32,${0.1 + r() * 0.12})`;
+    g.fillRect(r() * S * 0.8, r() * S * 0.8, 90 + r() * 190, 50 + r() * 130);
+  }
+  const img = g.getImageData(0, 0, S, S);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const q = r();
+    const n = (r() - 0.5) * 14 + (q < 0.02 ? 26 : q < 0.05 ? -14 : 0);
+    img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n + 2;
+  }
+  g.putImageData(img, 0, 0);
+  // aggregate: thousands of little stones catching and losing the light
+  for (let k = 0; k < 26000; k++) {
+    const x = r() * S, y = r() * S, s = 0.7 + r() * 1.8;
+    g.fillStyle = r() < 0.48 ? `rgba(152,154,160,${0.03 + r() * 0.09})` : `rgba(16,16,20,${0.04 + r() * 0.12})`;
+    g.fillRect(x, y, s, s);
+  }
+  // hairline cracks and tar seams: the snaking repair lines a real circuit has everywhere
+  for (let k = 0; k < 16; k++) {
+    g.strokeStyle = `rgba(16,16,20,${0.28 + r() * 0.25})`;
+    g.lineWidth = 1.1 + r() * 1.6;
+    let x = r() * S, y = r() * S;
+    g.beginPath(); g.moveTo(x, y);
+    for (let q = 0; q < 9; q++) { x += (r() - 0.5) * 70; y += (r() - 0.5) * 70; g.lineTo(x, y); }
+    g.stroke();
+  }
+  // fine surface grain on top of everything, so no area reads as flat paint
+  const img2 = g.getImageData(0, 0, S, S);
+  for (let i = 0; i < img2.data.length; i += 4) {
+    const n = (r() - 0.5) * 12;
+    img2.data[i] += n; img2.data[i + 1] += n; img2.data[i + 2] += n;
+  }
+  g.putImageData(img2, 0, 0);
+  return tex(c);
+}
+
+// Surface relief for the road: small stones and pot-hole dimples as a normal map. Cheaper than
+// bump mapping in the shader and it makes the tarmac catch the light as a real surface.
+export function asphaltNormalTexture() {
+  const S = 512;
+  const [c, g] = canvas(S, S);
+  const r = rng(23);
+  // fine grain, blurred twice into little lumps
+  let h = new Float32Array(S * S);
+  for (let i = 0; i < h.length; i++) h[i] = r();
+  for (let pass = 0; pass < 2; pass++) {
+    const o = new Float32Array(h.length);
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        let sum = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sum += h[((y + dy + S) % S) * S + ((x + dx + S) % S)];
+        o[y * S + x] = sum / 9;
+      }
+    }
+    h = o;
+  }
+  // broad undulation: coarse grid, bilinear
+  const G = 24, grid = new Float32Array(G * G);
+  for (let i = 0; i < grid.length; i++) grid[i] = r();
+  const sample = (x: number, y: number) => {
+    const fx = (x / S) * G, fy = (y / S) * G;
+    const x0 = Math.floor(fx) % G, y0 = Math.floor(fy) % G, x1 = (x0 + 1) % G, y1 = (y0 + 1) % G;
+    const tx = fx - Math.floor(fx), ty = fy - Math.floor(fy);
+    const a = grid[y0 * G + x0] * (1 - tx) + grid[y0 * G + x1] * tx;
+    const b = grid[y1 * G + x0] * (1 - tx) + grid[y1 * G + x1] * tx;
+    return a * (1 - ty) + b * ty;
+  };
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) h[y * S + x] = h[y * S + x] * 0.5 + sample(x, y) * 0.5;
+  const out = g.createImageData(S, S);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const dx = h[y * S + ((x + 1) % S)] - h[y * S + ((x - 1 + S) % S)];
+      const dy = h[((y + 1) % S) * S + x] - h[((y - 1 + S) % S) * S + x];
+      let nx = -dx * 26, ny = -dy * 26, nz = 1;
+      const len = Math.hypot(nx, ny, nz);
+      nx /= len; ny /= len; nz /= len;
+      const i = (y * S + x) * 4;
+      out.data[i] = (nx * 0.5 + 0.5) * 255;
+      out.data[i + 1] = (ny * 0.5 + 0.5) * 255;
+      out.data[i + 2] = (nz * 0.5 + 0.5) * 255;
+      out.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(out, 0, 0);
+  return tex(c, true, false);
+}
+
+// soft cumulus puff for sky billboards
+export function cloudTexture(seed: number) {
+  const [c, g] = canvas(512, 256);
+  const r = rng(seed);
+  for (let k = 0; k < 26; k++) {
+    const x = 90 + r() * 330, y = 120 + (r() - 0.5) * 70, rad = 30 + r() * 70;
+    const gr = g.createRadialGradient(x, y - rad * 0.2, 0, x, y, rad);
+    gr.addColorStop(0, "rgba(255,255,255,0.55)");
+    gr.addColorStop(0.6, "rgba(245,246,250,0.25)");
+    gr.addColorStop(1, "rgba(240,242,248,0)");
+    g.fillStyle = gr;
+    g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+  }
+  // flatter, greyer underside
+  const sh = g.createLinearGradient(0, 120, 0, 220);
+  sh.addColorStop(0, "rgba(0,0,0,0)");
+  sh.addColorStop(1, "rgba(150,160,180,0.22)");
+  g.globalCompositeOperation = "source-atop";
+  g.fillStyle = sh;
+  g.fillRect(0, 0, 512, 256);
+  return tex(c, false);
+}
+
+export function grassTexture(base: string, stripe: string) {
+  const S = 1024;
+  const [c, g] = canvas(S, S);
+  const r = rng(11);
+  g.fillStyle = base;
+  g.fillRect(0, 0, S, S);
+  // mown stripes stay, but soft-edged and only slightly lighter so they read as grass, not paint
+  g.fillStyle = stripe;
+  g.fillRect(0, 0, S / 2, S);
+  g.globalAlpha = 0.22;
+  for (let k = 0; k < 26; k++) {
+    const x = (k / 26) * S;
+    const grd = g.createLinearGradient(x, 0, x + S / 26, 0);
+    grd.addColorStop(0, "rgba(0,0,0,0.25)"); grd.addColorStop(0.5, "rgba(0,0,0,0)"); grd.addColorStop(1, "rgba(255,255,255,0.16)");
+    g.fillStyle = grd; g.fillRect(x, 0, S / 26, S);
+  }
+  g.globalAlpha = 1;
+  // patches: dry spots, worn dirt, thicker dark tufts
+  for (let k = 0; k < 260; k++) {
+    const t = r();
+    g.fillStyle = t < 0.42 ? `rgba(12,34,6,${0.05 + r() * 0.08})`
+      : t < 0.8 ? `rgba(205,225,135,${0.03 + r() * 0.05})`
+        : `rgba(120,98,58,${0.04 + r() * 0.06})`;
+    g.beginPath(); g.ellipse(r() * S, r() * S, 10 + r() * 70, 6 + r() * 34, r() * 3, 0, Math.PI * 2); g.fill();
+  }
+  // individual blades: thousands of short strokes, brighter at the tip
+  for (let k = 0; k < 14000; k++) {
+    const x = r() * S, y = r() * S, len = 3 + r() * 9, lean = (r() - 0.5) * 5;
+    const lum = r();
+    g.strokeStyle = lum < 0.55
+      ? `rgba(20,46,10,${0.18 + r() * 0.22})`
+      : `rgba(${120 + r() * 90 | 0},${170 + r() * 70 | 0},${60 + r() * 60 | 0},${0.12 + r() * 0.2})`;
+    g.lineWidth = 0.7 + r() * 0.9;
+    g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + lean * 0.5, y - len * 0.6, x + lean, y - len); g.stroke();
+  }
+  const img = g.getImageData(0, 0, S, S);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (r() - 0.5) * 26;
+    img.data[i] += n * 0.55; img.data[i + 1] += n; img.data[i + 2] += n * 0.35;
+  }
+  g.putImageData(img, 0, 0);
+  return tex(c);
+}
+
+// A soft, streaky sheet for the wet road: additive, so black adds nothing and only the
+// bright smears of the lamps and the sky show up, the way light spreads on rainwater.
+export function wetSheenTexture() {
+  const S = 256;
+  const [c, g] = canvas(S, S);
+  const r = rng(29);
+  g.fillStyle = "#000000";
+  g.fillRect(0, 0, S, S);
+  for (let k = 0; k < 90; k++) {
+    const x = r() * S, y = r() * S, w = 6 + r() * 40, h = 14 + r() * 90;
+    const grd = g.createRadialGradient(x, y, 0, x, y, Math.max(w, h));
+    const a = 0.08 + r() * 0.2;
+    grd.addColorStop(0, `rgba(255,252,240,${a})`);
+    grd.addColorStop(0.45, `rgba(255,246,228,${a * 0.4})`);
+    grd.addColorStop(1, "rgba(255,245,225,0)");
+    g.fillStyle = grd;
+    g.save(); g.translate(x, y); g.scale(w / Math.max(w, h), h / Math.max(w, h)); g.beginPath();
+    g.arc(0, 0, Math.max(w, h), 0, Math.PI * 2); g.fill(); g.restore();
+  }
+  // long, thin reflections stretched along the road
+  for (let k = 0; k < 40; k++) {
+    const x = r() * S, y = r() * S, len = 30 + r() * 120;
+    g.strokeStyle = `rgba(255,248,232,${0.03 + r() * 0.07})`;
+    g.lineWidth = 1 + r() * 4;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 6, y + len); g.stroke();
+  }
+  return tex(c);
+}
+
+// The pool of light a floodlight throws on rainwater: a long smear that is brightest where the
+// lamp stands and breaks up into streaks further down the road. Additive, so black adds nothing.
+export function wetStreakTexture() {
+  const S = 128, H = 256;
+  const [c, g] = canvas(S, H);
+  const r = rng(41);
+  g.clearRect(0, 0, S, H);
+  // the smear itself, tapering along the road
+  for (let k = 0; k < 34; k++) {
+    const u = k / 34;
+    const y = H * Math.pow(u, 1.5);
+    const a = 0.5 * Math.pow(1 - u, 1.7);
+    const w = S * (0.1 + 0.36 * (1 - u));
+    g.fillStyle = `rgba(255,244,218,${a})`;
+    g.beginPath();
+    g.ellipse(S / 2 + (r() - 0.5) * 7, y, w / 2, 6 + r() * 12, 0, 0, Math.PI * 2);
+    g.fill();
+  }
+  // thin reflections running down the wet surface
+  for (let k = 0; k < 16; k++) {
+    const x = S / 2 + (r() - 0.5) * S * 0.5, y = H * 0.15 + r() * H * 0.7;
+    g.strokeStyle = `rgba(255,246,226,${0.05 + r() * 0.12})`;
+    g.lineWidth = 1 + r() * 2.5;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 5, y + 20 + r() * 70); g.stroke();
+  }
+  return tex(c);
+}
+
+// Roughness for the road surface: dark patches are smooth standing water (they mirror the lamps and
+// the sky), light areas are damp tarmac. It is what makes a wet road read as wet rather than as
+// grey plastic: the shine comes and goes in pools instead of covering the whole surface evenly.
+export function puddleTexture() {
+  const S = 512;
+  const [c, g] = canvas(S, S);
+  const r = rng(53);
+  g.fillStyle = "#dddddd";
+  g.fillRect(0, 0, S, S);
+  // damp tarmac grain
+  const img = g.getImageData(0, 0, S, S);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (r() - 0.5) * 26;
+    img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n;
+  }
+  g.putImageData(img, 0, 0);
+  // puddles: irregular dark blobs, soft at the edge, a few of them joined into longer pools
+  for (let k = 0; k < 46; k++) {
+    const x = r() * S, y = r() * S;
+    const rx = 18 + r() * 70, ry = 14 + r() * 54;
+    const rot = r() * Math.PI;
+    const blobs = 1 + ((r() * 4) | 0);
+    for (let b = 0; b < blobs; b++) {
+      const bx = x + (r() - 0.5) * rx * 1.4, by = y + (r() - 0.5) * ry * 1.4;
+      const grd = g.createRadialGradient(bx, by, 0, bx, by, Math.max(rx, ry) * (0.5 + r() * 0.5));
+      grd.addColorStop(0, `rgba(24,24,24,${0.55 + r() * 0.35})`);
+      grd.addColorStop(0.7, `rgba(30,30,30,${0.25 + r() * 0.2})`);
+      grd.addColorStop(1, "rgba(40,40,40,0)");
+      g.fillStyle = grd;
+      g.save();
+      g.translate(bx, by); g.rotate(rot); g.scale(1, ry / rx);
+      g.beginPath(); g.arc(0, 0, rx, 0, Math.PI * 2); g.fill();
+      g.restore();
+    }
+  }
+  const t = tex(c, true, false);
+  return t;
+}
+
+// Rain hitting a wet road: a thin ring that spreads and fades. Used for the splashes around the car.
+export function rippleTexture() {
+  const S = 128;
+  const [c, g] = canvas(S, S);
+  g.clearRect(0, 0, S, S);
+  const grd = g.createRadialGradient(S / 2, S / 2, S * 0.28, S / 2, S / 2, S * 0.5);
+  grd.addColorStop(0, "rgba(255,255,255,0)");
+  grd.addColorStop(0.55, "rgba(255,255,255,0.55)");
+  grd.addColorStop(0.8, "rgba(255,255,255,0.18)");
+  grd.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = grd;
+  g.fillRect(0, 0, S, S);
+  const t = tex(c);
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}
+
+export function concreteTexture(tone = "#3a3d44") {
+  const [c, g] = canvas(256, 256);
+  const r = rng(3);
+  g.fillStyle = tone;
+  g.fillRect(0, 0, 256, 256);
+  const img = g.getImageData(0, 0, 256, 256);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (r() - 0.5) * 18;
+    img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n;
+  }
+  g.putImageData(img, 0, 0);
+  g.strokeStyle = "rgba(0,0,0,0.25)";
+  g.lineWidth = 2;
+  g.strokeRect(0, 0, 256, 256);
+  return tex(c);
+}
+
+const SPONSORS = [
+  ["AIR/GRID", "#e10600", "#ffffff"],
+  ["APEX OIL", "#101318", "#ffcc00"],
+  ["HANDLE", "#ffffff", "#15181f"],
+  ["NOVA TYRES", "#ffd400", "#111111"],
+  ["BAZE", "#2a5bff", "#ffffff"],
+  ["KERB&CO", "#0e6b3a", "#ffffff"],
+  ["PITLANE", "#15181f", "#ff4d4d"],
+  ["SECTOR 3", "#7b2ff7", "#ffffff"],
+];
+
+export function sponsorTexture() {
+  const [c, g] = canvas(2048, 128);
+  let x = 0, k = 0;
+  while (x < 2048) {
+    const [name, bg, fg] = SPONSORS[k % SPONSORS.length];
+    const w = 256;
+    g.fillStyle = bg;
+    g.fillRect(x, 0, w, 128);
+    g.fillStyle = fg;
+    g.font = "900 58px 'Arial Black', Arial, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(name, x + w / 2, 68, w - 24);
+    x += w; k++;
+  }
+  return tex(c);
+}
+
+export function fenceTexture() {
+  const [c, g] = canvas(128, 128);
+  g.clearRect(0, 0, 128, 128);
+  g.strokeStyle = "rgba(200,205,215,0.85)";
+  g.lineWidth = 3;
+  for (let i = -128; i < 256; i += 16) {
+    g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 128, 128); g.stroke();
+    g.beginPath(); g.moveTo(i + 128, 0); g.lineTo(i, 128); g.stroke();
+  }
+  const t = tex(c);
+  return t;
+}
+
+export function crowdTexture() {
+  const [c, g] = canvas(512, 256);
+  const r = rng(21);
+  g.fillStyle = "#2a2d35";
+  g.fillRect(0, 0, 512, 256);
+  const cols = ["#e10600", "#ffffff", "#ffd400", "#2a5bff", "#ff7a00", "#0e6b3a", "#f2c4a0", "#111", "#c8102e"];
+  for (let row = 0; row < 16; row++) {
+    for (let k = 0; k < 64; k++) {
+      if (r() < 0.12) continue;
+      g.fillStyle = cols[(r() * cols.length) | 0];
+      const x = k * 8 + r() * 2, y = row * 16 + 4;
+      g.fillRect(x, y, 5, 8);
+      g.fillStyle = "#e8c3a0";
+      g.fillRect(x + 1, y - 3, 3, 3);
+    }
+  }
+  return tex(c);
+}
+
+export function windowTexture(night: boolean) {
+  const [c, g] = canvas(256, 512);
+  const r = rng(5);
+  g.fillStyle = night ? "#0d1018" : "#6b7a8c";
+  g.fillRect(0, 0, 256, 512);
+  for (let y = 4; y < 512; y += 16) {
+    for (let x = 4; x < 256; x += 12) {
+      const lit = r();
+      if (night) g.fillStyle = lit < 0.45 ? `rgba(255,${200 + r() * 40},${120 + r() * 80},${0.5 + r() * 0.5})` : "#141925";
+      else g.fillStyle = lit < 0.5 ? "#a9c3d9" : "#8aa2b8";
+      g.fillRect(x, y, 8, 10);
+    }
+  }
+  return tex(c);
+}
+
+export function checkerTexture() {
+  const [c, g] = canvas(256, 32);
+  for (let x = 0; x < 32; x++) for (let y = 0; y < 4; y++) {
+    g.fillStyle = (x + y) % 2 ? "#111" : "#f4f4f4";
+    g.fillRect(x * 8, y * 8, 8, 8);
+  }
+  const t = tex(c, false);
+  t.magFilter = THREE.NearestFilter;
+  return t;
+}
+
+export function boardTexture(text: string) {
+  const [c, g] = canvas(128, 128);
+  g.fillStyle = "#ffffff";
+  g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = "#111";
+  g.lineWidth = 8;
+  g.strokeRect(4, 4, 120, 120);
+  g.fillStyle = "#111";
+  g.font = "900 64px Arial, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(text, 64, 68);
+  return tex(c, false);
+}
