@@ -41,6 +41,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const wets: [THREE.MeshStandardMaterial, number, THREE.Color][] = [];
   // the smears the floodlights leave on the wet road (assigned below)
   let streakMat: THREE.MeshBasicMaterial | null = null;
+  let smears: THREE.InstancedMesh | null = null;
   // the crowd along the barriers (assigned below, animated in update)
   let fans: { x: number; y: number; z: number; yaw: number; ph: number; sc: number }[] = [];
   let fanBody: THREE.InstancedMesh | null = null;
@@ -143,7 +144,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const asphalt = keep(T.asphaltTexture());
   const asphaltN = keep(T.asphaltNormalTexture());
   const puddles = keep(T.puddleTexture());
-  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.7, 0.7), vertexColors: true, roughness: 0.86, roughnessMap: puddles, metalness: 0.02, color: 0xc2c7cf })), 2);
+  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.95, 0.95), vertexColors: true, roughness: 0.86, roughnessMap: puddles, metalness: 0.02, color: 0xc2c7cf })), 2);
   const road: Strip = { pos: [], uv: [], col: [] };
   const lanes = 8;
   for (let i = 0; i < n; i++) {
@@ -176,6 +177,9 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   sheen.position.y = 0.03;
   sheen.renderOrder = 1;
   sheen.frustumCulled = false;
+  // a full-track additive pass is not free: in the dry it is switched off entirely rather than
+  // drawn at zero opacity, which was costing a whole extra copy of the road every frame
+  sheen.visible = false;
   scene.add(sheen);
 
   // run-off between the kerb and the wall
@@ -513,15 +517,15 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     fans = [];
     for (let k = 0; k < take; k++) {
       const sp = spots[Math.floor(k * stride)];
-      const sc = 0.86 + rf() * 0.32;
-      fans.push({ ...sp, ph: rf() * 6.3, sc });
+      const scale = 0.86 + rf() * 0.32;
+      fans.push({ ...sp, ph: rf() * 6.3, sc: scale });
       fanBody.setColorAt(k, shirt.setHex(SHIRTS[(rf() * SHIRTS.length) | 0]));
       fanDummy.rotation.set(0, sp.yaw, 0);
-      fanDummy.scale.setScalar(sc);
-      fanDummy.position.set(sp.x, sp.y + 0.52 * sc, sp.z);
+      fanDummy.scale.setScalar(scale);
+      fanDummy.position.set(sp.x, sp.y + 0.52 * scale, sp.z);
       fanDummy.updateMatrix();
       fanBody.setMatrixAt(k, fanDummy.matrix);
-      fanDummy.position.y = sp.y + 1.15 * sc;
+      fanDummy.position.y = sp.y + 1.15 * scale;
       fanDummy.updateMatrix();
       fanHead.setMatrixAt(k, fanDummy.matrix);
     }
@@ -553,7 +557,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // ---------- floodlight poles, lit as it gets dark
   {
     const poles: THREE.Matrix4[] = [], heads: THREE.Matrix4[] = [];
-    const smears: { x: number; y: number; z: number; yaw: number }[] = [];
+    const sm: { x: number; y: number; z: number; yaw: number }[] = [];
     const tmp = new THREE.Object3D();
     const gapI = Math.round(cfg.lampGap / track.step);
     for (let i = 0; i < n; i += gapI) {
@@ -570,7 +574,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       heads.push(tmp.matrix.clone());
       // the lamp's own reflection stretches down the road from the foot of the pole
       const [ax, , az] = P(i + 3, side * (w - 2.2), 0);
-      smears.push({ x: hx, y: hy, z: hz, yaw: Math.atan2(ax - hx, az - hz) });
+      sm.push({ x: hx, y: hy, z: hz, yaw: Math.atan2(ax - hx, az - hz) });
     }
     const poleM = new THREE.InstancedMesh(keep(new THREE.CylinderGeometry(0.12, 0.18, 14, 6)), steel, poles.length);
     poles.forEach((m, k) => poleM.setMatrixAt(k, m));
@@ -583,13 +587,13 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       map: keep(T.wetStreakTexture()), transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
       depthWrite: false, toneMapped: false, color: 0xffd9ae, side: THREE.DoubleSide,
     }));
-    const smearM = new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(3.2, 24)), streakMat, smears.length);
+    const smearM = new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(3.2, 24)), streakMat, sm.length);
     const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
     const about = new THREE.Quaternion();
     const o = new THREE.Object3D();
-    smears.forEach((sm, k) => {
-      o.position.set(sm.x, sm.y + 0.045, sm.z);
-      about.setFromAxisAngle(new THREE.Vector3(0, 1, 0), sm.yaw);
+    sm.forEach((s2, k) => {
+      o.position.set(s2.x, s2.y + 0.045, s2.z);
+      about.setFromAxisAngle(new THREE.Vector3(0, 1, 0), s2.yaw);
       o.quaternion.copy(about).multiply(flat);
       o.scale.set(1, 1, 1);
       o.updateMatrix();
@@ -597,6 +601,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     });
     smearM.frustumCulled = false;
     smearM.renderOrder = 2;
+    smearM.visible = false; // dry tarmac reflects nothing: do not pay for it
+    smears = smearM;
     scene.add(smearM);
   }
 
@@ -626,7 +632,6 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     const col = new THREE.Color();
     foliage.forEach((m, k) => { fm.setMatrixAt(k, m); col.setHSL(0.25 + rand() * 0.08, 0.45, 0.22 + rand() * 0.12); fm.setColorAt(k, col); });
     trunks.forEach((m, k) => trm.setMatrixAt(k, m));
-    fm.castShadow = true;
     scene.add(fm, trm);
   }
 
@@ -661,6 +666,42 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     mats.forEach((m, k) => { im.setMatrixAt(k, m); col.setHSL(0.6 + rand() * 0.1, 0.15, 0.6 + rand() * 0.4); im.setColorAt(k, col); });
     scene.add(im);
   }
+
+  // ---------- a signature landscape for each kind of view, so circuits that share a scenery
+  // type still do not look the same from the car: red mesas out in the desert, stands of dark
+  // conifers in the forest, and a taller cluster of towers just outside a city circuit.
+  {
+    const r2 = mulberry(track.n * 71 + 5);
+    const tmp = new THREE.Object3D();
+    const ring = (geo: THREE.BufferGeometry, mat: THREE.Material, count: number, near: number, far: number, lo: number, hi: number, wide: number, yAt = -12) => {
+      const im = new THREE.InstancedMesh(keep(geo), mat, count);
+      for (let k = 0; k < count; k++) {
+        const a = (k / count) * Math.PI * 2 + r2() * 0.7;
+        const rr = near + r2() * (far - near);
+        const hh = lo + r2() * (hi - lo);
+        tmp.position.set(cx + Math.cos(a) * rr, yAt + hh / 2, cz + Math.sin(a) * rr);
+        tmp.scale.set(wide * (0.5 + r2() * 0.9), hh, wide * (0.5 + r2() * 0.9));
+        tmp.rotation.set((r2() - 0.5) * 0.2, r2() * 3, (r2() - 0.5) * 0.2);
+        tmp.updateMatrix();
+        im.setMatrixAt(k, tmp.matrix);
+      }
+      im.frustumCulled = false;
+      scene.add(im);
+    };
+    if (cfg.ground === "sand") {
+      // layered mesas: wide, flat-topped and much redder than the hills behind them
+      ring(new THREE.CylinderGeometry(0.62, 1, 1, 7, 1), keep(new THREE.MeshStandardMaterial({ color: 0x9c5b3a, roughness: 1, flatShading: true })), 22, span * 0.6 + 420, span * 0.9 + 1500, 70, 240, 210);
+      ring(new THREE.CylinderGeometry(0.45, 1, 1, 5, 1), keep(new THREE.MeshStandardMaterial({ color: 0x7d4630, roughness: 1, flatShading: true })), 14, span * 0.5 + 300, span * 0.7 + 900, 35, 110, 130);
+    } else if (cfg.trees > 2000) {
+      // conifer stands: tall, thin and dark, standing above the round broadleaf canopy
+      ring(new THREE.ConeGeometry(0.5, 1, 6, 1), keep(new THREE.MeshStandardMaterial({ color: 0x1e3a1c, roughness: 1, flatShading: true })), 70, span * 0.5 + 240, span * 0.85 + 1200, 45, 130, 70);
+    } else if (cfg.ground === "city") {
+      // a second, taller skyline behind the near blocks, lit the same way at night
+      const tower = glow(keep(new THREE.MeshStandardMaterial({ color: 0x6c7482, roughness: 0.5, metalness: 0.45, emissive: 0xffffff, emissiveIntensity: 0 })), 0.5);
+      ring(new THREE.BoxGeometry(1, 1, 1), tower, 18, span * 0.55 + 320, span * 0.7 + 820, 150, 330, 46, 0);
+    }
+  }
+
   if (track.meta.id === "singapore") {
     const bMat = glow(keep(new THREE.MeshStandardMaterial({ map: keep(T.windowTexture(false)), emissive: 0xffffff, emissiveMap: keep(T.windowTexture(true)), emissiveIntensity: 0, roughness: 0.4, metalness: 0.5 })), 0.95);
     // Marina Bay Sands-like towers and an observation wheel as skyline landmarks
@@ -770,10 +811,14 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         m.envMapIntensity = 0.5 + 0.3 * k.dark + 0.35 * k.rain;
         m.color.copy(c).multiplyScalar(1 - 0.68 * k.rain);
       }
-      // a faint veil over the tarmac, just enough to read as water lying on it
+      // a faint veil over the tarmac, just enough to read as water lying on it. In the dry the
+      // whole overlay is switched off instead of being drawn at zero opacity.
+      const wetNow = k.rain > 0.02;
+      sheen.visible = wetNow;
       sheenMat.opacity = 0.06 * k.rain * (0.45 + 0.55 * k.lamps) * (0.8 + 0.2 * (1 - k.dark));
       // the lamp smears are the bright part of a wet road at night
       if (streakMat) streakMat.opacity = 0.3 * k.rain * (0.2 + 0.8 * k.lamps) * (0.4 + 0.6 * k.dark);
+      if (smears) smears.visible = wetNow;
       // far ridges fade into the horizon colour, darker at night
       farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark);
     },
