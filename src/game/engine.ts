@@ -159,7 +159,7 @@ function playerLateralLimit(speed: number) {
 const SPRAY_C = new THREE.Color(), SPRAY_W = new THREE.Color(0.9, 0.92, 0.95);
 // Apex GP (F1 The Movie) puts a little more straight-line speed on the car than the rest of the grid
 const teamBoost = (team: number) => (TEAMS[team]?.id === "apex" ? 1.035 : 1);
-// the ceiling a car's speed may reach: Apex 330 km/h, 365 with the wing open, rivals a touch lower
+// the ceiling a car's speed may reach: Apex 345 km/h, 360 with the wing open, rivals 335 / 350
 const speedCap = (team: number, drs: boolean) =>
   TEAMS[team]?.id === "apex" ? (drs ? TOP_SPEED_DRS : TOP_SPEED) : drs ? RIVAL_TOP_DRS : RIVAL_TOP;
 export class Race {
@@ -197,6 +197,8 @@ export class Race {
   private raf = 0;
   private last = 0;
   private nextFrame = 0;
+  // leftover time the fixed physics step has not used yet (see frame)
+  private acc = 0;
   private previousRaf = 0;
   private refreshMs = 1000 / 60;
   private stableSeconds = 0;
@@ -471,11 +473,13 @@ export class Race {
     this.audio.resume();
   }
 
-  startLights() {
+  startLights(fixed = false) {
     if (this.phase !== "grid") return;
     this.phase = "lights";
     this.lightsT = 0;
-    this.lightsOutAt = 5 + 0.4 + Math.random() * 1.4;
+    // A guest room needs every screen to drop the lights at the same instant, so the short
+    // random beat after the fifth light is only used when racing alone.
+    this.lightsOutAt = fixed ? 5 : 5 + 0.4 + Math.random() * 1.4;
   }
 
   // practice needs no start: the car is free to go at once
@@ -518,6 +522,7 @@ export class Race {
     }
     this.renderer.setPixelRatio(Math.max(0.5, Math.min(dpr, this.lines / h)));
     this.renderer.setSize(w, h, false);
+
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -560,8 +565,17 @@ export class Race {
     // local time keeps moving once the lights come on
     if (this.phase !== "grid") this.hour = (this.hour + (dt * CLOCK_SPEED) / 3600) % 24;
     if (Math.abs(this.hour - this.skyT) > 0.004) this.updateSky();
-    const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
-    for (let k = 0; k < steps; k++) this.step(dt / steps);
+    // A fixed physics step: the springs in the car (roll, pitch, tyre slip) used to be integrated
+    // with whatever dt the frame happened to have, so a 144 Hz screen and a 60 Hz screen made the
+    // same car wobble differently and a long frame could make it ring. The step is now always
+    // 1/120 s and the loop is already capped at 120 pictures a second, so it is one step a frame.
+    const STEP = 1 / 120;
+    this.acc = Math.min(0.2, this.acc + dt);
+    const steps = Math.min(8, Math.floor(this.acc / STEP));
+    if (steps) {
+      this.acc -= steps * STEP;
+      for (let k = 0; k < steps; k++) this.step(STEP);
+    }
     // The page is redrawn ten times a second: every React pass is a few milliseconds of main
     // thread, and at 144 fps that alone is a visible hiccup ten times a second.
     if (now - this.hudT > 125) { this.hudT = now; this.emitHud(); }
@@ -747,8 +761,8 @@ export class Race {
   }
 
   // DRS (drag reduction system): the rear wing flap opens on a straight and the car pushes about
-  // 12% less air, which lifts the ceiling from 330 to 365 km/h on the Apex car. F1's rules are
-  // applied as they are in a race: only after the first lap, only in the marked zones, only when a car ahead was within a
+  // 10% less air, which is worth about 15 km/h at the end of the straight. F1's rules are applied
+  // as they are in a race: only after the first lap, only in the marked zones, only when a car ahead was within a
   // second at the detection point before the zone, never in the wet, and it closes on the brakes.
   private updateDrs(c: Car) {
     const tr = this.track, L = tr.length;
@@ -1038,6 +1052,7 @@ export class Race {
     else c.v -= Math.min(brakeLimit(c.v), (c.v - target) / dt) * dt;
     c.v = Math.max(0, c.v);
     c.v = Math.min(c.v, speedCap(c.team, c.drs));
+
     let goal = Math.max(-tr.hw + 1.1, Math.min(tr.hw - 1.1, raceD + c.laneOff));
     if (dLo < dHi) goal = Math.max(dLo, Math.min(dHi, goal));
     else goal = c.d;
@@ -1214,11 +1229,11 @@ export class Race {
       r.rotation.x = -Math.atan(tr.sample(tr.slope, c.s)) * Math.cos(c.psi);
       r.rotation.z = 0;
       // body on springs: dives under braking, squats on power, leans in corners, rocks after a hit
-      const tRoll = c.steer * Math.min(1, c.v / 50) * 0.022;
-      const tPitch = Math.max(-0.012, Math.min(0.016, -c.aLong * 0.00045));
+      const tRoll = c.steer * Math.min(1, c.v / 50) * 0.016;
+      const tPitch = Math.max(-0.010, Math.min(0.013, -c.aLong * 0.00040));
       for (let k = 0; k < sub; k++) {
-        c.rollV += (170 * (tRoll - c.roll) - 24 * c.rollV) * h; c.roll += c.rollV * h;
-        c.pitchV += (200 * (tPitch - c.pitch) - 18 * c.pitchV) * h; c.pitch += c.pitchV * h;
+        c.rollV += (150 * (tRoll - c.roll) - 34 * c.rollV) * h; c.roll += c.rollV * h;
+        c.pitchV += (190 * (tPitch - c.pitch) - 26 * c.pitchV) * h; c.pitch += c.pitchV * h;
       }
       c.roll = Math.max(-0.08, Math.min(0.08, c.roll));
       c.pitch = Math.max(-0.06, Math.min(0.06, c.pitch));
@@ -1228,7 +1243,7 @@ export class Race {
       // kerb rumble: only while actually moving, and as a slow soft rock instead of the old
       // 52 rad/s buzz that made every car twitch even when it was standing still
       const rumble = c.bump ? Math.min(1, c.v / 45) : 0;
-      b.position.y = rumble ? Math.sin(this.tSec * 19 + c.idx * 1.7) * 0.005 * rumble : 0;
+      b.position.y = rumble ? Math.sin(this.tSec * 17 + c.idx * 1.7) * 0.003 * rumble : 0;
       c.wheelRot += (c.v * dt) / 0.36;
       for (const w of c.rig.wheels) w.rotation.x = c.wheelRot;
       for (const s of c.rig.steer) s.rotation.y = -c.steer * 0.3;
@@ -1303,12 +1318,12 @@ export class Race {
     const cam = this.camera;
     this.shake *= Math.exp(-dt * 4);
     // the old constant speed term kept the whole view buzzing; it is now a fraction of that
-    const sh = this.shake + (p.bump && Math.abs(p.v) > 2 ? 0.02 : 0);
+    const sh = this.shake + (p.bump && Math.abs(p.v) > 2 ? 0.008 : 0);
     // smooth shake (layered sines) instead of per-frame random jumps
     const t = this.tSec;
     const jitter = this.tmpJitter.set(
-      (Math.sin(t * 37) + Math.sin(t * 61 + 1.7) * 0.6) * sh * 0.045,
-      (Math.sin(t * 43 + 0.4) + Math.sin(t * 71 + 2.1) * 0.5) * sh * 0.045, 0);
+      (Math.sin(t * 37) + Math.sin(t * 61 + 1.7) * 0.6) * sh * 0.028,
+      (Math.sin(t * 43 + 0.4) + Math.sin(t * 71 + 2.1) * 0.5) * sh * 0.028, 0);
     // on the grid the view aims a little higher over the road ahead, then eases down as the car
     // pulls away so the first metres are not a sudden tilt
     const tiltWant = this.phase === "grid" || this.phase === "lights" ? 1 : 0;
