@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "lan": "node scripts/lan.mjs",
     "build": "tsc -b && vite build",
     "db:init": "node scripts/db-init.mjs",
     "check": "node ../_tools/check.mjs ."

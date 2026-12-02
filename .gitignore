@@ -1,5 +1,6 @@
 node_modules
 dist
+.lan-cert
 .wrangler
 .baze
 .dev.vars
