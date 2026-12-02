@@ -1,0 +1,401 @@
+import { useContext } from "react";
+import { RaceCtx } from "./raceCtx";
+import CameraView from "../components/CameraView";
+import { PART_NAMES, fmtTime } from "../game/engine";
+import { TEAMS } from "../game/circuits";
+import { COMPOUNDS, TIRES } from "../game/tires";
+import type { Level } from "../game/settings";
+import { CheckPanel, DamagePanel, GESTURE_TEXT, MicIcon, PracticeResults, RADIO_TEXT, TireIcon, setupTip, PitScene } from "./raceHud";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export function RacePanels() {
+  const c = useContext(RaceCtx);
+  const { LEVELS, WEATHER, afterPose, allReady, assist, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather } = c;
+  return (
+    <>
+      {/* tyre + pit */}
+      {phase !== "grid" && hud && (
+        <div className="absolute right-2 top-[7.5rem] flex flex-col items-end gap-1.5">
+          <div className={`lg-chip pointer-events-none flex max-w-[15rem] items-center gap-2 px-2.5 py-1.5 text-[11px] ${hud.drs.on ? "lg-chip-on" : ""}`}>
+            <span className={`font-display text-[12px] font-bold ${hud.drs.on ? "text-[#2bd46b]" : hud.drs.available ? "text-[#f5c518]" : "text-[#8a93a6]"}`}>DRS</span>
+            <span className="text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
+              {hud.drs.on ? "열림 · 최고 속도" : hud.drs.available ? "사용 가능 · 손바닥을 펴세요" : hud.drs.reason}
+            </span>
+          </div>
+          <div className="lg-chip pointer-events-none flex items-center gap-2 px-2.5 py-1.5">
+            <TireIcon c={hud.tire} />
+            <div>
+              <div className="text-[11px] leading-none text-[#aab2c3]">{TIRES[hud.tire].name}</div>
+              <div className="mt-1 h-1.5 w-16 overflow-hidden rounded bg-white/15">
+                <div className={`h-full ${hud.wear > 1 ? "bg-[#ff3b30]" : hud.wear > 0.7 ? "bg-[#f5c518]" : "bg-[#2bd46b]"}`} style={{ width: `${Math.max(0, 100 - Math.min(1, hud.wear) * 100)}%` }} />
+              </div>
+            </div>
+            <span className="w-9 text-right font-display text-sm tabular-nums">{Math.max(0, Math.round(100 - hud.wear * 100))}%</span>
+          </div>
+          <DamagePanel d={hud.damage} />
+          {phase === "racing" && pit?.state === "none" && (
+            <div className="lg-chip flex items-center gap-1 p-1">
+              {pit.requested && COMPOUNDS.map((c) => (
+                <button key={c} type="button" onClick={() => raceRef.current?.setPitTire(c)} aria-pressed={pit.next === c} aria-label={`${TIRES[c].name}로 교체`}
+                  className={`grid h-9 w-9 place-items-center rounded ${pit.next === c ? "bg-white/25" : "hover:bg-white/10"}`}><TireIcon c={c} /></button>
+              ))}
+              <button type="button" onClick={pitButton} aria-pressed={pit.requested}
+                className={`lg-btn h-9 px-3 text-sm font-semibold ${pit.requested ? "lg-on-yellow" : ""}`}>
+                {pit.requested ? "피트 인 취소" : pit.repair.length ? "피트 인 · 수리" : "피트 인"}
+              </button>
+            </div>
+          )}
+          {radioOn && (radioMode === "push" ? (
+            <button type="button" onClick={talk} aria-pressed={listening || radioStatus === "starting"}
+              className={`lg-chip flex max-w-[230px] items-center gap-2 px-3 py-2 text-left text-xs ${listening ? "lg-chip-on" : ""}`}>
+              <MicIcon on={listening} />
+              <span className="text-[#e6e9ef]" style={{ wordBreak: "keep-all" }} aria-live="polite">
+                {heard ? `“${heard.text}”` : listening ? "말하세요 · 박스 박스 / 취소" : radioStatus === "starting" ? "마이크 켜는 중" : radioStatus === "denied" || radioStatus === "error" ? RADIO_TEXT[radioStatus] : <>무전 <span className="text-[#8a93a6] max-md:hidden">(V)</span></>}
+              </span>
+            </button>
+          ) : (
+            <div className="lg-chip pointer-events-none flex max-w-[220px] items-center gap-2 px-2.5 py-1.5 text-xs" aria-live="polite">
+              <MicIcon on={listening} />
+              <span className={listening ? "text-[#c8cfdc]" : radioStatus === "denied" || radioStatus === "error" ? "text-[#aab2c3]" : "text-[#ff8a80]"} style={{ wordBreak: "keep-all" }}>
+                {heard ? `“${heard.text}”` : radioStatus === "denied" || radioStatus === "error" ? "무전 꺼짐" : RADIO_TEXT[radioStatus]}
+              </span>
+            </div>
+          ))}
+          {inRoom && (
+            <div className="lg-chip hidden w-[196px] px-2.5 py-1.5 text-xs sm:block">
+              <div className="flex items-center justify-between">
+                <span className="text-[#aab2c3]">게스트 방</span>
+                <span className={roomStatus === "online" ? "text-[#2bd46b]" : "text-[#f5c518]"}>
+                  {roomStatus === "online" ? `${readyCount}/${roomSize} 준비` : roomStatus === "offline" ? "다시 연결 중" : "연결 중"}
+                </span>
+              </div>
+              <button type="button" onClick={copyRoom} aria-label={`초대 코드 ${roomCode} 복사`} className="lg-btn mt-1 flex w-full items-center justify-between px-2 py-1">
+                <span className="font-display text-sm font-bold tracking-[0.3em]">{roomCode}</span>
+                <span className="text-[10px] text-[#8a93a6]">{copied ? "복사됨" : "복사"}</span>
+              </button>
+              {roomPlayers.length === 0 ? (
+                <div className="mt-1 text-[11px] leading-snug text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>친구에게 코드를 보내면 같이 달려요</div>
+              ) : roomPlayers.map((p) => (
+                <div key={p.id} className="mt-1 flex items-center gap-1.5 text-[11px]">
+                  <span className="h-2.5 w-1 rounded-sm" style={{ background: TEAMS[p.team]?.primary ?? "#888" }} />
+                  <span className="min-w-0 flex-1 truncate">{p.name}{p.host ? " · 방장" : ""}</span>
+                  <span className={p.ready ? "text-[#2bd46b]" : "text-[#aab2c3]"}>{p.ready ? "✓" : ""}</span>
+                  <span className="font-display tabular-nums text-[#aab2c3]">{p.lap > 0 ? `${p.lap}랩` : "출발 전"}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {pit && pit.state !== "none" && (
+        <div className="pointer-events-none absolute left-1/2 top-[38%] -translate-x-1/2 text-center">
+          {pit.state === "box" ? (
+            <div className="lg px-6 py-3">
+              <PitScene repair={pit.repair.length > 0} />
+              <div className="text-sm text-[#aab2c3]">{pit.repair.length ? `타이어 · ${pit.repair.map((k) => PART_NAMES[k]).join(" · ")} 교체 중` : "타이어 교체 중"}</div>
+              <div className="font-display text-4xl font-bold tabular-nums">{pit.timer.toFixed(1)}<span className="text-lg text-[#aab2c3]">초</span></div>
+              <div className="mx-auto mt-2 h-1 w-40 overflow-hidden rounded bg-white/15"><div className="h-full bg-[#2bd46b]" style={{ width: `${Math.min(100, (pit.timer / Math.max(0.1, pit.stop)) * 100)}%` }} /></div>
+            </div>
+          ) : pit.limiter ? (
+            <div className="rounded bg-[#1f6feb] px-4 py-1.5 font-display text-lg font-bold">피트 리미터 80</div>
+          ) : null}
+        </div>
+      )}
+
+      {/* camera feed */}
+      {camReady && visionRef.current && (
+        <div className="absolute right-2 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] w-[136px] max-sm:bottom-auto max-sm:top-[3.75rem] md:w-[216px] [@media(max-height:640px)]:w-[152px]">
+          <CameraView vision={visionRef.current} />
+          <div className="mt-1 lg-chip flex items-center justify-between gap-1 px-2 py-1 text-[10px] md:text-xs">
+            <span className={vis.hands === 2 ? "text-[#2bd46b]" : vis.source === "none" ? "text-[#ff6b6b]" : "text-[#f5c518]"}>
+              {vis.source === "hands" ? "두 손 인식" : vis.source === "body" ? "몸으로 인식" : vis.source === "one-hand" ? "한 손 인식" : "손이 안 보여요"}
+            </span>
+            <span className={vis.gesture === "drs" ? "text-[#c99bff]" : "text-[#aab2c3]"}>{GESTURE_TEXT[vis.gesture]}</span>
+            <span className="tabular-nums text-[#8a93a6]">인식 {vis.fps}</span>
+          </div>
+        </div>
+      )}
+
+      {/* messages, lights */}
+      {hud?.message && phase !== "grid" && (
+        <div className="lg-chip pointer-events-none absolute left-1/2 top-24 max-w-[90vw] -translate-x-1/2 px-4 py-2 text-center text-lg font-semibold max-sm:top-48 max-sm:text-base">{hud.message}</div>
+      )}
+      {camReady && phase === "racing" && vis.source === "none" && vis.lostFor > 700 && (
+        <div className="pointer-events-none absolute left-1/2 top-1/3 -translate-x-1/2 rounded bg-[#e10600] px-5 py-3 text-lg font-semibold">두 손을 카메라 앞으로 들어 주세요</div>
+      )}
+      {phase === "lights" && (
+        <div className="lg-chip pointer-events-none absolute left-1/2 top-24 flex -translate-x-1/2 gap-2 p-3 max-sm:top-[34%] sm:gap-3 sm:p-4 [@media(max-height:640px)]:top-16 [@media(max-height:640px)]:p-2.5">
+          {[0, 1, 2, 3, 4].map((k) => (
+            <div key={k} className="flex flex-col gap-2">
+              {[0, 1].map((r) => <div key={r} className={`h-8 w-8 rounded-full md:h-11 md:w-11 [@media(max-height:640px)]:h-7 [@media(max-height:640px)]:w-7 ${k < (hud?.lights ?? 0) ? "bg-[#ff1a1a] shadow-[0_0_24px_#ff1a1a]" : "bg-[#2a0b0b]"}`} />)}
+            </div>
+          ))}
+        </div>
+      )}
+      {phase === "lights" && camReady && (
+        <div className="lg-chip pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 px-4 py-2 text-center text-sm font-semibold sm:text-base max-sm:top-[52%]" style={{ wordBreak: "keep-all" }} aria-live="polite">
+          {vis.hands === 2 ? <span className="text-[#2bd46b]">핸들을 잡았어요 · 지금 자세가 가운데예요</span> : "두 주먹을 가슴 앞에 똑바로 들고 기다려요"}
+        </div>
+      )}
+
+      {/* pre-race setup */}
+      {phase === "grid" && !loading && check && (
+        <CheckPanel
+          step={check} voiceOn={voiceCheck} vision={visionRef.current} vis={vis} progress={poseProgress}
+          engineer={engineer} test={voiceTest} radioStatus={radioStatus} radioMode={radioMode}
+          onSkipPose={afterPose} onStart={startNow} onMic={micToggle}
+          onBack={() => { setCheck(null); radioRef.current?.stop(); }}
+        />
+      )}
+
+      {phase === "grid" && !loading && !check && (
+        <div className="surface-light absolute inset-0 z-20 flex overflow-y-auto bg-black/55 p-3 sm:p-4">
+          <div className="lg m-auto w-full max-w-5xl p-4 sm:p-5 md:p-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h1 className="font-display text-2xl font-bold sm:text-3xl">{meta.name} <span className="text-base font-normal text-[#8a93a6] sm:text-lg">{meta.country}</span></h1>
+              <div className="text-sm text-[#aab2c3]">{meta.km.toFixed(3)} km · {meta.turns}개 코너 · {practice ? <>혼자 연습 · 내 기록 {pb ? fmtTime(pb) : "없음"}</> : inRoom ? <>{laps}랩 · 게스트 경기</> : <>{laps}랩 · {grid + 1}번 그리드</>}</div>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+              <span className="flex items-center gap-2">
+                <span className="h-3.5 w-1.5 rounded-sm" style={{ background: myTeam.primary }} />
+                <b className="font-display tabular-nums">{me.num}</b> {me.name} <span className="text-[#8a93a6]">{myTeam.name} {myTeam.car}</span>
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="text-[#8a93a6]">현지 시각</span>
+                <b className="font-display tabular-nums">{fmtClock(startHour)}</b>
+                <span className="text-[#aab2c3]">{partOfDay(startHour)}</span>
+                <button type="button" onClick={rerollTime} className="lg-btn px-2 py-1 text-xs">다른 시간</button>
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="text-[#8a93a6]">날씨</span>
+                <b className={weather === "rain" ? "text-[#7cc4ff]" : ""}><span aria-hidden>{WEATHER[weather].icon} </span>{WEATHER[weather].name}</b>
+                <span className="text-[#aab2c3]">{WEATHER[weather].note}</span>
+                <button type="button" onClick={rerollWeather} className="lg-btn px-2 py-1 text-xs">다른 날씨</button>
+              </span>
+            </div>
+            {inRoom && (
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-[#7b3fe4]/50 bg-[#7b3fe4]/10 px-3 py-2 text-sm">
+                <span className="font-semibold">게스트 방</span>
+                <button type="button" onClick={copyRoom} className="lg-btn px-2 py-0.5 font-display text-base font-bold tracking-[0.35em]" aria-label={`초대 코드 ${roomCode} 복사`}>{roomCode}</button>
+                <span className="text-[#aab2c3]">{copied ? "복사했어요" : "눌러서 복사"}</span>
+                <span className={roomStatus === "online" ? "text-[#2bd46b]" : "text-[#f5c518]"}>{roomStatus === "online" ? `친구 ${roomPlayers.length}명 접속` : roomStatus === "offline" ? "다시 연결하는 중" : "방에 연결하는 중"}</span>
+                <span className="w-full text-xs text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
+                  이 방에는 컴퓨터 차가 없어요. 친구들 차만 같은 트랙에 보여요. 모두 준비를 누르면 4.5초 뒤에 함께 출발해요.
+                </span>
+                <span className="w-full text-xs text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
+                  같은 와이파이에서 하려면 한 컴퓨터에서 <b className="text-[#c8cfdc]">npm run lan</b>을 실행하고, 화면에 나온 주소로 모두 접속해요.
+                </span>
+                {roomPlayers.length > 0 && (
+                  <ul className="flex w-full flex-wrap gap-x-3 gap-y-1 text-xs">
+                    {roomPlayers.map((p) => (
+                      <li key={p.id} className={`flex items-center gap-1 ${p.ready ? "text-[#2bd46b]" : "text-[#aab2c3]"}`}>
+                        <span className="h-2.5 w-1 rounded-sm" style={{ background: TEAMS[p.team]?.primary ?? "#888" }} />
+                        {p.name}{p.ready ? " 준비 ✓" : " 준비 중"}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            <div className="mt-4 grid gap-5 md:grid-cols-[1.15fr_1fr]">
+              {/* left: camera check or keyboard help */}
+              <div>
+                <div className="mb-2 flex overflow-hidden rounded border border-white/10 text-sm">
+                  {(["camera", "keyboard"] as const).map((c) => (
+                    <button key={c} type="button" onClick={() => setControl(c)} aria-pressed={control === c}
+                      className={`flex-1 px-3 py-2 ${control === c ? "bg-white font-semibold text-[#0d0f14]" : "text-[#c8cfdc] hover:bg-white/5"}`}>
+                      {c === "camera" ? "카메라 (손·몸)" : "키보드 · 터치"}
+                    </button>
+                  ))}
+                </div>
+                {control === "keyboard" ? (
+                  <div className="rounded bg-black/40 p-4 text-sm leading-[1.8] text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
+                    <div><b className="text-white">← →</b> 조향 · <b className="text-white">↑</b> 가속 · <b className="text-white">↓ / 스페이스</b> 브레이크 (멈춘 뒤 계속 누르면 후진)</div>
+                    <div><b className="text-white">P</b> 피트 인 · <b className="text-white">V</b> 무전 · <b className="text-white">D</b> DRS · <b className="text-white">C</b> 시점 · <b className="text-white">R</b> 트랙 복귀 · <b className="text-white">M</b> 소리</div>
+                    <div className="mt-2 text-[#8a93a6]">휴대폰에서는 화면 아래 버튼으로 조종해요. 주행 보조를 켜면 가속은 알아서 해요.</div>
+                  </div>
+                ) : cam === "on" && visionRef.current ? (
+                  <div>
+                    <CameraView vision={visionRef.current} large />
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" aria-live="polite">
+                      <span className={vis.hands === 2 ? "text-[#2bd46b]" : vis.source === "none" ? "text-[#ff6b6b]" : "text-[#f5c518]"}>
+                        {vis.hands === 2 ? "두 손을 잡았어요" : vis.source === "one-hand" ? "한 손만 보여요" : vis.source === "body" ? "몸으로 조종해요" : "두 주먹을 가슴 앞으로 들어 주세요"}
+                      </span>
+                      {setupTip(vis.quality) && <span className="text-[#f5c518]" style={{ wordBreak: "keep-all" }}>{setupTip(vis.quality)}</span>}
+                      <span className="ml-auto tabular-nums text-[#8a93a6]">인식 {vis.fps}/초</span>
+                    </div>
+                    <div className="mt-2 flex items-center gap-2 text-sm">
+                      <span className="text-[#8a93a6]">핸들 민감도</span>
+                      <div className="flex overflow-hidden rounded border border-white/10">
+                        {(["low", "normal", "high"] as const).map((x) => (
+                          <button key={x} type="button" aria-pressed={sens === x} onClick={() => { setSens(x); visionRef.current?.setSensitivity(x); }}
+                            className={`px-3 py-1.5 ${sens === x ? "bg-white font-semibold text-[#0d0f14]" : "text-[#c8cfdc] hover:bg-white/5"}`}>
+                            {x === "low" ? "둔하게" : x === "normal" ? "보통" : "민감하게"}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid aspect-[16/9] place-items-center rounded bg-black/50 p-6 text-center">
+                    <div>
+                      <div className="text-sm leading-relaxed text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
+                        {cam === "loading" ? camMsg || "준비하고 있어요" : cam === "error" ? camMsg : `버튼을 누르면 카메라가 켜지고 핸들 잡은 자세를 한 번 확인해요.${voiceCheck ? " 이어서 “박스 박스”라고 말해 팀 라디오를 시험하고" : " 바로"} 출발 신호가 들어와요.`}
+                      </div>
+                      {cam === "error" && (
+                        <div className="mt-4 flex justify-center gap-2">
+                          <button onClick={startCamera} className="rounded bg-white px-4 py-2 font-semibold text-[#0d0f14] hover:bg-[#e8e8e8]">다시 시도</button>
+                          <button onClick={() => setControl("keyboard")} className="lg-btn px-4 py-2">키보드로 달리기</button>
+                        </div>
+                      )}
+                      {cam === "loading" && <div className="mx-auto mt-4 h-1 w-32 overflow-hidden rounded bg-white/10"><div className="h-full w-1/3 animate-[load_1.2s_ease-in-out_infinite] bg-[#e10600]" /></div>}
+                    </div>
+                  </div>
+                )}
+                {control === "camera" && (
+                  <details className="mt-3 rounded bg-black/30 px-3 py-2 text-sm text-[#c8cfdc]" open={cam !== "on"}>
+                    <summary className="cursor-pointer font-semibold text-white">카메라로 조종하는 방법</summary>
+                    <ul className="mt-2 list-disc space-y-1.5 pl-5 leading-[1.7]" style={{ wordBreak: "keep-all" }}>
+                      <li>두 주먹을 <b className="text-white">가슴 앞, 어깨 너비</b>로 들고 진짜 핸들처럼 <b className="text-white">돌려요</b>. 손을 앞뒤로 움직여도 돌린 각도만 읽어요.</li>
+                      <li><b className="text-white">손바닥을 펴고 손가락을 위로</b> 하면 DRS가 열려요. 어느 위치든 상관없고, 두 손 중 한 손만 펴도 돼요. 다시 주먹을 쥐면 닫혀요.</li>
+                      <li><b className="text-white">손등이 카메라를 향하게 손가락을 아래로</b> 내리면 그동안 브레이크가 잡혀요. 다시 주먹을 쥐면 바로 풀려요.</li>
+                      <li>DRS는 직선 구간(DRS 존)에서 앞차와 1초 안쪽일 때만 열리고, 첫 랩·비 오는 날은 막혀요. 브레이크를 잡으면 DRS는 닫혀요. 후진은 키보드(↓)로 해요.</li>
+                      <li>한 손이 화면 밖으로 나가도 남은 손으로 계속 조종돼요. 두 손이 다 사라지면 차가 천천히 멈춰요.</li>
+                      <li>멀리 앉아도 손 주변을 확대해서 찾아요. 얼굴과 손이 밝게 보이도록 조명을 마주 보세요.</li>
+                    </ul>
+                  </details>
+                )}
+              </div>
+
+              {/* right: difficulty, tyres, assists */}
+              <div className="flex flex-col gap-4 text-sm">
+                <fieldset>
+                  <legend className="mb-2 text-[#8a93a6]">난이도</legend>
+                  <div className="grid grid-cols-4 overflow-hidden rounded border border-white/10">
+                    {LEVELS.map((l, k) => (
+                      <button key={l.name} type="button" onClick={() => setDiff(k as Level)} aria-pressed={diff === k}
+                        className={`px-2 py-2 ${diff === k ? "bg-[#e10600] font-semibold text-white" : "text-[#c8cfdc] hover:bg-white/5"}`}>{l.name}</button>
+                    ))}
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#aab2c3]" style={{ wordBreak: "keep-all" }}>{practice ? "연습에선 상대가 없어요. 난이도는 핸들 도움, 벽에 닿을 때 잃는 속도, 타이어 마모만 바꿔요." : LEVELS[diff].note}</p>
+                </fieldset>
+                <fieldset>
+                  <legend className="mb-2 text-[#8a93a6]">출발 타이어</legend>
+                  <div className="grid grid-cols-3 gap-2">
+                    {COMPOUNDS.map((c) => (
+                      <button key={c} type="button" onClick={() => setTire(c)} aria-pressed={tire === c}
+                        className={`rounded border p-2.5 text-left transition-colors ${tire === c ? "border-white bg-white/10" : "border-white/10 hover:border-white/30"}`}>
+                        <div className="flex items-center gap-2">
+                          <TireIcon c={c} />
+                          <span className="font-semibold">{TIRES[c].name}</span>
+                        </div>
+                        <div className="mt-1 text-[11px] leading-snug text-[#aab2c3]" style={{ wordBreak: "keep-all" }}>{TIRES[c].note}</div>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>타이어는 달릴수록 닳아 코너에서 미끄러져요. 레이스 중 피트 인(P 키, 화면 버튼, “박스 박스”)으로 바꿀 수 있어요. 부서진 윙도 그때 갈아요.</p>
+                </fieldset>
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" checked={assist} onChange={(e) => setAssist(e.target.checked)} className="mt-1 h-4 w-4 accent-[#e10600]" />
+                  <span style={{ wordBreak: "keep-all" }}>주행 보조: 자동 가속·감속, 코너에서 핸들 일부를 대신 돌려 줘요</span>
+                </label>
+                <div>
+                  <label className={`flex items-start gap-2 ${radioStatus === "unsupported" ? "opacity-60" : ""}`}>
+                    <input type="checkbox" checked={radioOn} disabled={radioStatus === "unsupported"} onChange={(e) => setRadioOn(e.target.checked)} className="mt-1 h-4 w-4 accent-[#e10600]" />
+                    <span style={{ wordBreak: "keep-all" }}>
+                      팀 라디오: <b>“박스 박스”</b>라고 말하면 피트 인, <b>“취소”</b>라고 하면 그대로 달려요. 엔지니어의 답은 목소리 없이 화면 글자로 나와요.
+                      {radioStatus === "unsupported" && <span className="block text-xs text-[#f5c518]">이 브라우저는 음성 인식을 지원하지 않아요. 크롬이나 엣지에서 쓸 수 있어요.</span>}
+                      {radioStatus === "denied" && <span className="block text-xs text-[#f5c518]">마이크 권한이 막혀 있어요. 주소창에서 마이크를 허용해 주세요.</span>}
+                    </span>
+                  </label>
+                  <div className="pl-6">
+                    {radioOn && radioStatus !== "unsupported" && (
+                      <div className="mt-1.5 flex overflow-hidden rounded border border-white/10 text-xs">
+                        {(["push", "always"] as const).map((m) => (
+                          <button key={m} type="button" onClick={() => setRadioMode(m)} aria-pressed={radioMode === m}
+                            className={`flex-1 px-2 py-1.5 ${radioMode === m ? "bg-white font-semibold text-[#0d0f14]" : "text-[#c8cfdc] hover:bg-white/5"}`}>
+                            {m === "push" ? "무전 버튼 누를 때만 듣기" : "계속 듣기"}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {radioOn && radioStatus !== "unsupported" && (
+                      <p className="mt-1 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
+                        {radioMode === "push" ? "레이스 중엔 무전 버튼(V 키)을 누른 뒤 5초 동안만 들어요. 마이크가 꺼져 있는 동안 소리가 깨끗해요." : "마이크가 계속 켜져 있어요. 휴대폰·블루투스 이어폰은 통화 모드로 바뀌어 소리가 거칠어질 수 있어요."}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="mt-auto flex flex-col items-stretch gap-2 pt-2">
+                  {inRoom ? (
+                    <>
+                      <button onClick={toggleReady} disabled={allReady}
+                        className={`lg-btn px-6 py-3 font-display text-lg font-bold ${myReady ? "" : "lg-cta"}`}>
+                        {allReady ? (countdown > 0 ? `출발까지 ${countdown.toFixed(1)}` : "출발!") : myReady ? "준비 취소" : "준비"}
+                      </button>
+                      <p className="text-center text-xs leading-relaxed text-[#aab2c3]" style={{ wordBreak: "keep-all" }}>
+                        방에 있는 사람이 모두 준비를 누르면 출발 신호가 함께 들어가요. <span className="tabular-nums text-white">{readyCount}/{roomSize} 준비</span>
+                      </p>
+                    </>
+                  ) : (
+                    <button onClick={go} disabled={control === "camera" && cam === "loading"} className="lg-btn lg-cta px-6 py-3 font-display text-lg font-bold disabled:cursor-wait">
+                      {control === "camera" ? (cam === "loading" ? "카메라 준비 중…" : cam === "on" ? "자세 확인하고 출발" : "카메라 켜고 자세 확인") : voiceCheck ? "무전 시험하고 출발" : practice ? "연습 시작" : "출발 신호 받기"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* results */}
+      {hud?.results && practice && (
+        <PracticeResults log={hud.lapLog} pb={pb} name={meta.name} onHome={() => nav("/")} onAgain={restart} />
+      )}
+      {hud?.results && !practice && (
+        <div className="surface-light lg-veil absolute inset-0 z-20 flex items-center justify-center p-4">
+          <div className="lg-strong flex max-h-full w-full max-w-xl flex-col p-5">
+            <div className="flex items-baseline justify-between">
+              <h2 className="font-display text-3xl font-bold">P{(player ?? 0) + 1} 완주</h2>
+              <div className="text-sm text-[#aab2c3]">{meta.name} · {laps}랩</div>
+            </div>
+            <div className="mt-4 min-h-0 flex-1 overflow-auto text-sm">
+              {hud.results.map((r) => (
+                <div key={r.pos} className={`flex items-center gap-3 border-b border-white/5 px-2 py-1.5 ${r.player ? "bg-white text-[#0d0f14]" : ""}`}>
+                  <span className="w-6 text-right font-display font-bold tabular-nums">{r.pos}</span>
+                  <span className="h-4 w-1 rounded-sm" style={{ background: `linear-gradient(${r.color} 55%, ${r.color2} 55%)` }} />
+                  <span className="w-10 font-display font-semibold">{r.code}</span>
+                  <span className="min-w-0 flex-1 truncate">{r.name} <span className={`hidden sm:inline ${r.player ? "text-[#4a5060]" : "text-[#8a93a6]"}`}>· {r.team}</span></span>
+                  <span className="ml-auto w-24 text-right font-display tabular-nums">{r.time}</span>
+                  <span className={`w-20 text-right font-display tabular-nums ${r.player ? "" : "text-[#8a93a6]"}`}>{r.best}</span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-4 flex justify-end gap-3">
+              <button onClick={() => nav("/")} className="lg-btn px-4 py-2">다른 서킷</button>
+              <button onClick={restart} className="lg-btn lg-cta px-5 py-2 font-semibold">다시 달리기</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* touch controls */}
+      {phase === "racing" && !camReady && (
+        <div className="absolute inset-x-0 bottom-32 hidden justify-between px-3 max-md:flex pointer-coarse:flex [@media(max-height:640px)]:bottom-6 [@media(max-height:640px)]:px-6">
+          {[[["ArrowLeft", "◀", "왼쪽"], ["ArrowRight", "▶", "오른쪽"]], [["ArrowDown", "브레이크", "브레이크 (멈춘 뒤 계속 누르면 후진)"]]].map((group, g) => (
+            <div key={g} className="flex gap-3">
+              {group.map(([code, label, aria]) => (
+                <button key={code} aria-label={aria} className="h-16 min-w-16 select-none rounded-full bg-white/15 px-4 text-lg font-bold backdrop-blur active:bg-white/30"
+                  onTouchStart={(e) => { e.preventDefault(); keys.current[code] = true; }} onTouchEnd={() => { keys.current[code] = false; }} onTouchCancel={() => { keys.current[code] = false; }}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+
+    </>
+  );
+}
