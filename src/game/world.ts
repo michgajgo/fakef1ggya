@@ -22,6 +22,8 @@ export type World = {
   startLights: THREE.MeshStandardMaterial[];
   update(focus: THREE.Vector3): void;
   setSky(sky: SkyState): void;
+  // 0 none .. 1 a full lightning strike: lights the sky dome and the cloud deck
+  setFlash(flash: number): void;
   dispose(): void;
 };
 
@@ -56,9 +58,9 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const skyGeo = keep(new THREE.SphereGeometry(5000, 32, 16));
   const skyMat = keep(new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, stars: { value: 0 }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, glow: { value: new THREE.Color() } },
+    uniforms: { top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, stars: { value: 0 }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, glow: { value: new THREE.Color() }, flash: { value: 0 } },
     vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_Position.z = gl_Position.w; }",
-    fragmentShader: `uniform vec3 top; uniform vec3 hor; uniform float stars; uniform vec3 sunDir; uniform vec3 sunCol; uniform vec3 glow; varying vec3 vP;
+    fragmentShader: `uniform vec3 top; uniform vec3 hor; uniform float stars; uniform vec3 sunDir; uniform vec3 sunCol; uniform vec3 glow; uniform float flash; varying vec3 vP;
       float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,45.164)))*43758.5453); }
       void main(){ float y = max(vP.y, 0.0); vec3 c = mix(hor, top, pow(y, 0.55));
         if (vP.y < 0.0) c = hor * 0.8;
@@ -72,6 +74,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         // the moon, opposite the sun
         float m = max(dot(vP, -sunDir), 0.0);
         c += stars * (smoothstep(0.99985, 0.99992, m) * vec3(0.85, 0.88, 0.95) + pow(m, 300.0) * vec3(0.10, 0.12, 0.18));
+        // a strike turns the whole dome a cold, near-white blue for a moment
+        c += flash * (0.55 + 0.45 * y) * vec3(0.72, 0.78, 1.0);
         gl_FragColor = vec4(c, 1.0); }`,
   }));
   const sky = new THREE.Mesh(skyGeo, skyMat);
@@ -725,6 +729,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const cmats = [1, 2, 3].map((k) => keep(new THREE.SpriteMaterial({
     map: keep(T.cloudTexture(k * 17)), fog: false, depthWrite: false, transparent: true, color: 0xffffff, opacity: 0.9,
   })));
+  const cloudBase = new THREE.Color(0xffffff), FLASH_C = new THREE.Color(0.82, 0.87, 1);
   // enough for a closed deck; a clear day shows only the first few
   const puffs: [THREE.Sprite, number][] = [];
   for (let k = 0; k < 84; k++) {
@@ -797,6 +802,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       sunOffset.copy(k.lightDir).multiplyScalar(220);
       for (const [m, night, day] of glows) m.emissiveIntensity = day + (night - day) * k.lamps;
       for (const m of cmats) { m.color.copy(k.cloud); m.opacity = k.cloudA; }
+      cloudBase.copy(k.cloud);
       const shown = Math.round(puffs.length * (0.25 + 0.75 * k.cover)), grow = 1 + 0.6 * Math.max(0, (k.cover - 0.6) / 0.4);
       puffs.forEach(([sp, w], i) => { sp.visible = i < shown; sp.scale.set(w * grow, w * 0.42 * grow, 1); });
       // Wet tarmac: almost black, but glossy enough that the floodlights draw long smears down
@@ -806,21 +812,26 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         // water is not a metal: the shine of a wet road is a thin film of water, so the paint
         // stays dark and the reflection grows at glancing angles instead of turning the whole
         // surface into a grey mirror of the sky
-        m.roughness = r - (r - 0.46) * k.rain;
-        m.metalness += (0.04 - m.metalness) * k.rain;
-        m.envMapIntensity = 0.5 + 0.3 * k.dark + 0.35 * k.rain;
-        m.color.copy(c).multiplyScalar(1 - 0.68 * k.rain);
+        m.roughness = r - (r - 0.34) * k.rain;
+        m.metalness += (0.05 - m.metalness) * k.rain;
+        m.envMapIntensity = 0.5 + 0.3 * k.dark + 0.55 * k.rain;
+        m.color.copy(c).multiplyScalar(1 - 0.72 * k.rain);
       }
       // a faint veil over the tarmac, just enough to read as water lying on it. In the dry the
       // whole overlay is switched off instead of being drawn at zero opacity.
       const wetNow = k.rain > 0.02;
       sheen.visible = wetNow;
-      sheenMat.opacity = 0.06 * k.rain * (0.45 + 0.55 * k.lamps) * (0.8 + 0.2 * (1 - k.dark));
+      sheenMat.opacity = 0.08 * k.rain * (0.45 + 0.55 * k.lamps) * (0.8 + 0.2 * (1 - k.dark));
       // the lamp smears are the bright part of a wet road at night
-      if (streakMat) streakMat.opacity = 0.3 * k.rain * (0.2 + 0.8 * k.lamps) * (0.4 + 0.6 * k.dark);
+      if (streakMat) streakMat.opacity = 0.34 * k.rain * (0.2 + 0.8 * k.lamps) * (0.4 + 0.6 * k.dark);
       if (smears) smears.visible = wetNow;
       // far ridges fade into the horizon colour, darker at night
       farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark);
+    },
+    setFlash(f) {
+      skyMat.uniforms.flash.value = f;
+      // a strike lights the cloud deck from inside; the sprites are tone-mapped, the sky is not
+      for (const m of cmats) m.color.copy(cloudBase).lerp(FLASH_C, Math.min(1, f * 1.2));
     },
     update(focus) {
       sun.position.copy(focus).add(sunOffset);

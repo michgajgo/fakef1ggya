@@ -7,6 +7,7 @@ export class EngineAudio {
   private o1: OscillatorNode;
   private o2: OscillatorNode;
   private o3: OscillatorNode;
+  private o4: OscillatorNode;
   private lp: BiquadFilterNode;
   // resonant peak over the exhaust tone: what makes a V6 sound hard-edged instead of a hum
   private rasp: BiquadFilterNode;
@@ -24,19 +25,39 @@ export class EngineAudio {
   private master: GainNode;
   private crowd: GainNode;
   private rainG: GainNode;
+  private rainLow: GainNode;
+  private rainPatter: GainNode;
+  private rainLfo: OscillatorNode;
+  private rainLfoGain: GainNode;
   private muted = false;
   private ducked = false;
   private wantRun = false;
   private prevThrottle = 0;
+  // while a gear change ducks the exhaust, update() must not schedule the gain back up
+  private cutUntil = 0;
 
   constructor() {
-    const ctx = (this.ctx = new AudioContext());
+    // interactive latency: throttle and note should not be a beat apart on a phone
+    const ctx = (this.ctx = new AudioContext({ latencyHint: "interactive" }));
     this.master = ctx.createGain();
-    this.master.gain.value = 0.55;
-    // a gentle limiter: engine, crash, beeps and the engineer's voice together never clip
+    this.master.gain.value = 0.6;
+    // A gentle glue, not a wall. The old -12 dB / 8:1 limiter was working on almost every
+    // sample, which pumped the mix and took the edge off the exhaust. This catches the peaks
+    // where several sounds land together; a soft ceiling catches whatever is left.
     const lim = ctx.createDynamicsCompressor();
-    lim.threshold.value = -12; lim.knee.value = 8; lim.ratio.value = 8; lim.attack.value = 0.004; lim.release.value = 0.2;
-    this.master.connect(lim).connect(ctx.destination);
+    lim.threshold.value = -9; lim.knee.value = 14; lim.ratio.value = 3; lim.attack.value = 0.012; lim.release.value = 0.3;
+    // below 30 Hz a phone speaker only rattles: take it out before it eats headroom
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 30; hp.Q.value = 0.7;
+    // linear up to 0.72, soft above it, so a crash on top of the engine distorts nothing
+    const soft = ctx.createWaveShaper();
+    const sc = new Float32Array(4096), knee = 0.72;
+    for (let i = 0; i < sc.length; i++) {
+      const x = (i / (sc.length - 1)) * 2 - 1, a = Math.abs(x);
+      const y = a <= knee ? a : knee + (1 - knee) * Math.tanh((a - knee) / (1 - knee));
+      sc[i] = x < 0 ? -y : y;
+    }
+    soft.curve = sc; soft.oversample = "2x";
+    this.master.connect(lim).connect(hp).connect(soft).connect(ctx.destination);
     // the phone's audio can pause when the microphone opens or closes: pick it up again
     ctx.onstatechange = () => { if (this.wantRun && ctx.state !== "running" && ctx.state !== "closed") ctx.resume().catch(() => {}); };
 
@@ -50,18 +71,23 @@ export class EngineAudio {
     // a narrow peak riding on top of the low-pass: the metallic rasp of the exhaust note
     this.rasp = ctx.createBiquadFilter();
     this.rasp.type = "peaking";
-    this.rasp.Q.value = 7;
-    this.rasp.gain.value = 7;
+    this.rasp.Q.value = 4.5;
+    this.rasp.gain.value = 5;
     this.lp = ctx.createBiquadFilter();
     this.lp.type = "lowpass";
-    this.lp.Q.value = 3.5;
+    // a high Q here rang at the cutoff and made the note buzz like a kazoo
+    this.lp.Q.value = 2.2;
     this.eng = ctx.createGain();
     this.eng.gain.value = 0;
     this.o1 = ctx.createOscillator(); this.o1.type = "sawtooth";
     this.o2 = ctx.createOscillator(); this.o2.type = "sawtooth"; this.o2.detune.value = 14;
     this.o3 = ctx.createOscillator(); this.o3.type = "square";
-    const g3 = ctx.createGain(); g3.gain.value = 0.25;
-    this.o1.connect(drive); this.o2.connect(drive); this.o3.connect(g3).connect(drive);
+    const g3 = ctx.createGain(); g3.gain.value = 0.17;
+    // An octave above the body note: the hard, bright edge of a V6 that a pair of saws alone
+    // cannot make. Quiet enough that it adds bite without turning into a buzz.
+    this.o4 = ctx.createOscillator(); this.o4.type = "sawtooth"; this.o4.detune.value = -6;
+    const g4 = ctx.createGain(); g4.gain.value = 0.08;
+    this.o1.connect(drive); this.o2.connect(drive); this.o3.connect(g3).connect(drive); this.o4.connect(g4).connect(drive);
     shaper.connect(this.lp).connect(this.rasp).connect(this.eng).connect(this.master);
 
     const noise = (this.noise = ctx.createBufferSource());
@@ -82,17 +108,29 @@ export class EngineAudio {
     const cf = ctx.createBiquadFilter(); cf.type = "lowpass"; cf.frequency.value = 700;
     this.crowd = ctx.createGain(); this.crowd.gain.value = 0;
     noise.connect(cf).connect(this.crowd).connect(this.master);
-    // rain: a soft high hiss under everything
-    const rh = ctx.createBiquadFilter(); rh.type = "highpass"; rh.frequency.value = 1500;
-    const rl = ctx.createBiquadFilter(); rl.type = "lowpass"; rl.frequency.value = 6500;
+    // Rain has three parts: the high hiss of drops on the tarmac, the low body of water
+    // everywhere, and a patter layer that swells and settles instead of sitting as one flat
+    // shhh. The old single band sounded like a broken radio next to the engine.
+    const rh = ctx.createBiquadFilter(); rh.type = "highpass"; rh.frequency.value = 900;
+    const rl = ctx.createBiquadFilter(); rl.type = "lowpass"; rl.frequency.value = 7200;
     this.rainG = ctx.createGain(); this.rainG.gain.value = 0;
     noise.connect(rh).connect(rl).connect(this.rainG).connect(this.master);
+    const rlb = ctx.createBiquadFilter(); rlb.type = "lowpass"; rlb.frequency.value = 420; rlb.Q.value = 0.7;
+    this.rainLow = ctx.createGain(); this.rainLow.gain.value = 0;
+    noise.connect(rlb).connect(this.rainLow).connect(this.master);
+    const rpb = ctx.createBiquadFilter(); rpb.type = "bandpass"; rpb.frequency.value = 2600; rpb.Q.value = 0.8;
+    this.rainPatter = ctx.createGain(); this.rainPatter.gain.value = 0;
+    noise.connect(rpb).connect(this.rainPatter).connect(this.master);
+    // slow, shallow movement: rain gets heavier and lighter as squalls pass over
+    this.rainLfo = ctx.createOscillator(); this.rainLfo.frequency.value = 0.11;
+    this.rainLfoGain = ctx.createGain(); this.rainLfoGain.gain.value = 0;
+    this.rainLfo.connect(this.rainLfoGain).connect(this.rainPatter.gain);
     // the whistle of the turbo, heard above the exhaust rather than in it
     this.turbo = ctx.createOscillator(); this.turbo.type = "sine"; this.turbo.frequency.value = 1900;
     this.turboF = ctx.createBiquadFilter(); this.turboF.type = "bandpass"; this.turboF.Q.value = 11; this.turboF.frequency.value = 2600;
     this.turboG = ctx.createGain(); this.turboG.gain.value = 0;
     this.turbo.connect(this.turboF).connect(this.turboG).connect(this.master);
-    this.o1.start(); this.o2.start(); this.o3.start(); this.turbo.start(); noise.start();
+    this.o1.start(); this.o2.start(); this.o3.start(); this.o4.start(); this.turbo.start(); this.rainLfo.start(); noise.start();
   }
 
   resume() { this.wantRun = true; if (this.ctx.state !== "running") this.ctx.resume().catch(() => {}); }
@@ -103,10 +141,15 @@ export class EngineAudio {
     this.o1.frequency.setTargetAtTime(f / 2, t, 0.02);
     this.o2.frequency.setTargetAtTime(f / 2, t, 0.02);
     this.o3.frequency.setTargetAtTime(f / 4, t, 0.02);
-    this.lp.frequency.setTargetAtTime(500 + throttle * 2600 + rpm * 0.08, t, 0.04);
+    this.o4.frequency.setTargetAtTime(f, t, 0.02);
+    // open the filter further up the revs than before: the old 4 kHz ceiling at full throttle
+    // filed the top off the note and made it sound muffled through a phone speaker
+    this.lp.frequency.setTargetAtTime(620 + throttle * 3200 + rpm * 0.12, t, 0.04);
     // the rasp sits an octave and a half above the firing frequency and climbs with the revs
     this.rasp.frequency.setTargetAtTime(380 + f * 1.7, t, 0.05);
-    this.eng.gain.setTargetAtTime(0.1 + throttle * 0.16, t, 0.05);
+    // a gear change owns the gain for a moment, so the cut is heard instead of being
+    // overwritten by the next frame's target and smeared into a wobble
+    if (t >= this.cutUntil) this.eng.gain.setTargetAtTime(0.09 + throttle * 0.17, t, 0.05);
     this.windF.frequency.setTargetAtTime(300 + speed * 12, t, 0.1);
     this.wind.gain.setTargetAtTime(Math.min(0.22, (speed / 95) ** 2 * 0.22), t, 0.1);
     this.hiss.gain.setTargetAtTime(Math.min(0.045, Math.max(0, speed - 40) / 260), t, 0.15);
@@ -126,11 +169,15 @@ export class EngineAudio {
 
   shift() {
     const t = this.ctx.currentTime;
-    this.eng.gain.cancelScheduledValues(t);
-    this.eng.gain.setValueAtTime(0.04, t);
-    this.eng.gain.linearRampToValueAtTime(0.22, t + 0.07);
+    const g = this.eng.gain;
+    // hold the level that is actually playing, then duck: cancelScheduledValues alone leaves
+    // the last setTarget sliding, which clicked on every upshift
+    if (typeof g.cancelAndHoldAtTime === "function") g.cancelAndHoldAtTime(t);
+    else g.cancelScheduledValues(t);
+    g.setTargetAtTime(0.035, t, 0.012);
+    this.cutUntil = t + 0.11;
     // a soft pop after the cut: the exhaust reloading as the next gear goes in
-    this.crackle(0.55, 0.09);
+    this.crackle(0.5, 0.09);
   }
 
   thud(power: number) {
@@ -151,7 +198,44 @@ export class EngineAudio {
     o.connect(g).connect(this.master); o.start(t); o.stop(t + 0.55);
   }
 
-  setRain(level: number) { this.rainG.gain.setTargetAtTime(level * 0.07, this.ctx.currentTime, 0.4); }
+  setRain(level: number) {
+    const t = this.ctx.currentTime, k = Math.max(0, Math.min(1, level));
+    this.rainG.gain.setTargetAtTime(k * 0.075, t, 0.5);
+    this.rainLow.gain.setTargetAtTime(k * 0.05, t, 0.6);
+    this.rainPatter.gain.setTargetAtTime(k * 0.024, t, 0.5);
+    // no movement at all when it is dry, or the LFO alone would leave a faint patter playing
+    this.rainLfoGain.gain.setTargetAtTime(k * 0.008, t, 0.5);
+  }
+
+  // Distant thunder: a few low rolls offset from the flash, with the closest strike adding a
+  // sharp crack on top. Everything is built from the shared noise buffer and torn down again.
+  thunder(power = 0.7, delay = 0.9) {
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + delay;
+    const rolls = 2 + Math.floor(Math.random() * 3);
+    for (let k = 0; k < rolls; k++) {
+      const t = t0 + k * (0.16 + Math.random() * 0.3);
+      const f = ctx.createBiquadFilter();
+      f.type = "lowpass"; f.frequency.value = 180 + Math.random() * 220; f.Q.value = 0.7;
+      const g = ctx.createGain();
+      const peak = (0.16 + Math.random() * 0.12) * Math.min(1, power);
+      this.noise.connect(f).connect(g).connect(this.master);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 1.4 + Math.random() * 1.6);
+      setTimeout(() => { try { g.disconnect(); f.disconnect(); } catch { /* already gone */ } }, 4200);
+    }
+    // a close strike has a sharp crack on top of the rumble
+    if (power > 0.8) {
+      const f = ctx.createBiquadFilter(); f.type = "highpass"; f.frequency.value = 900;
+      const g = ctx.createGain();
+      this.noise.connect(f).connect(g).connect(this.master);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.15 * power, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.28);
+      setTimeout(() => { try { g.disconnect(); f.disconnect(); } catch { /* already gone */ } }, 1200);
+    }
+  }
 
   mute(m: boolean) { this.muted = m; this.level(); }
 

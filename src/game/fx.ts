@@ -313,33 +313,37 @@ export class Rain {
   private mat: THREE.ShaderMaterial;
   private lines: THREE.LineSegments;
   private fall = 0;
-  private box = new THREE.Vector3(44, 26, 44);
+  private box = new THREE.Vector3(38, 26, 38);
   private speed = 24; // m/s straight down, a little slanted by the wind
   private wind = new THREE.Vector2(2.2, 1.1);
   private drift = new THREE.Vector2();
   level = 0;
 
-  constructor(scene: THREE.Scene, count = 3600) {
-    const pos = new Float32Array(count * 6), end = new Float32Array(count * 2);
+  constructor(scene: THREE.Scene, count = 4600) {
+    const pos = new Float32Array(count * 6), end = new Float32Array(count * 2), rnd = new Float32Array(count * 2);
     for (let i = 0; i < count; i++) {
-      const x = Math.random(), y = Math.random(), z = Math.random();
+      const x = Math.random(), y = Math.random(), z = Math.random(), r = Math.random();
       pos.set([x, y, z, x, y, z], i * 6);
       end[i * 2 + 1] = 1;
+      rnd[i * 2] = r; rnd[i * 2 + 1] = r;
     }
     this.geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     this.geo.setAttribute("aEnd", new THREE.BufferAttribute(end, 1));
+    // per-drop seed: different drops get different lengths and brightness, so the fall is not
+    // a grid of identical lines
+    this.geo.setAttribute("aRnd", new THREE.BufferAttribute(rnd, 1));
     this.mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, fog: false,
       uniforms: {
         uOrigin: { value: new THREE.Vector3() }, uBox: { value: this.box }, uFall: { value: new THREE.Vector3() },
         uStreak: { value: new THREE.Vector3() }, uCam: { value: new THREE.Vector3() }, uColor: { value: new THREE.Color(0xb8c0cc) }, uAlpha: { value: 0.4 },
       },
-      vertexShader: `attribute float aEnd; uniform vec3 uOrigin; uniform vec3 uBox; uniform vec3 uFall; uniform vec3 uStreak; uniform vec3 uCam; varying float vA;
+      vertexShader: `attribute float aEnd; attribute float aRnd; uniform vec3 uOrigin; uniform vec3 uBox; uniform vec3 uFall; uniform vec3 uStreak; uniform vec3 uCam; varying float vA;
         void main(){
           vec3 rel = mod(position * uBox - uFall - uOrigin, uBox) - uBox * 0.5;
-          vec3 w = uOrigin + rel + vec3(0.0, uBox.y * 0.5 - 2.0, 0.0) + uStreak * aEnd;
+          vec3 w = uOrigin + rel + vec3(0.0, uBox.y * 0.5 - 2.0, 0.0) + uStreak * (aEnd * (0.55 + aRnd * 0.95));
           float dc = distance(w, uCam);
-          vA = (1.0 - aEnd * 0.8) * smoothstep(1.0, 3.5, dc) * (1.0 - smoothstep(uBox.x * 0.28, uBox.x * 0.5, length(rel.xz)));
+          vA = (1.0 - aEnd * 0.72) * mix(0.55, 1.0, aRnd) * smoothstep(1.0, 3.5, dc) * (1.0 - smoothstep(uBox.x * 0.28, uBox.x * 0.5, length(rel.xz)));
           gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
         }`,
       fragmentShader: "uniform vec3 uColor; uniform float uAlpha; varying float vA; void main(){ gl_FragColor = vec4(uColor, uAlpha * vA); }",
@@ -358,7 +362,7 @@ export class Rain {
     const c = this.mat.uniforms.uColor.value as THREE.Color;
     c.copy(fog).lerp(TMP_C.setRGB(0.86, 0.89, 0.95), 0.45).multiplyScalar(0.75 + 0.25 * (1 - dark));
     c.lerp(TMP_C.setRGB(0.62, 0.65, 0.72), lamps * dark * 0.6);
-    this.mat.uniforms.uAlpha.value = 0.38 * level;
+    this.mat.uniforms.uAlpha.value = 0.44 * level;
   }
 
   // vx, vz: the camera's own speed, which turns the streaks toward it at racing speed
@@ -469,7 +473,7 @@ export class Spray {
 // Rain landing on the road: rings that spread out and fade on the tarmac around the car, so the
 // surface reads as wet even when no light is reflected in it.
 export class Splash {
-  private n = 72;
+  private n = 112;
   private mesh: THREE.InstancedMesh;
   private life = new Float32Array(this.n);
   private max = new Float32Array(this.n);
@@ -500,11 +504,11 @@ export class Splash {
   update(dt: number, x: number, y: number, z: number, level: number) {
     this.mesh.visible = level > 0.02;
     if (!this.mesh.visible) return;
-    let add = level * dt * 90 + (Math.random() < 0.3 ? 1 : 0);
+    let add = level * dt * 130 + (Math.random() < 0.3 ? 1 : 0);
     while (add > 0) {
       add -= 1;
       if (Math.random() > 0.5) continue;
-      const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 23;
+      const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 26;
       const i = this.next;
       this.next = (this.next + 1) % this.n;
       this.at[i * 3] = x + Math.cos(a) * r;
@@ -517,13 +521,13 @@ export class Splash {
       if (this.life[i] <= 0) continue;
       this.life[i] -= dt;
       const age = 1 - Math.max(0, this.life[i]) / this.max[i];
-      const s = 0.35 + age * 1.5;
+      const s = 0.35 + age * 1.75;
       d.position.set(this.at[i * 3], this.life[i] > 0 ? this.at[i * 3 + 1] : -50, this.at[i * 3 + 2]);
       d.rotation.set(-Math.PI / 2, 0, 0);
       d.scale.set(s, s, s);
       d.updateMatrix();
       this.mesh.setMatrixAt(i, d.matrix);
-      const f = Math.pow(1 - age, 1.4) * (0.12 + 0.26 * level);
+      const f = Math.pow(1 - age, 1.4) * (0.16 + 0.32 * level);
       this.mesh.setColorAt(i, this.col.setRGB(0.55 * f, 0.6 * f, 0.68 * f));
     }
     this.mesh.instanceMatrix.needsUpdate = true;

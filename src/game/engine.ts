@@ -269,6 +269,11 @@ export class Race {
   private splash: Splash;
   private weather: Weather = "clear";
   private rainSaid = false;
+  // a distant storm flickers over a wet circuit now and then, and the thunder follows
+  private boltOn = false;
+  private boltT = 0;
+  private flash = 0;
+  private nextBolt = 8 + Math.random() * 16;
   private displayT = 0;
   private radioT = -99;
   private wearSaid = false;
@@ -603,6 +608,35 @@ export class Race {
     this.weather = w;
     this.updateSky();
     this.audio?.setRain(WEATHER[w].rain);
+  }
+
+  // A rain race gets the occasional strike: a double flicker in the sky and, a moment later,
+  // thunder. It is one extra uniform and one multiply on the exposure, so it never costs a frame.
+  private updateLightning(dt: number) {
+    if (this.sky.rain > 0.05 && this.phase !== "grid") {
+      if (!this.boltOn) {
+        this.nextBolt -= dt;
+        this.flash = 0;
+        if (this.nextBolt > 0) { this.world.setFlash(0); return; }
+        this.boltOn = true;
+        this.boltT = 0;
+        this.nextBolt = 12 + Math.random() * 22;
+        this.audio?.thunder(0.45 + Math.random() * 0.5, 0.7 + Math.random() * 1.4);
+      }
+      this.boltT += dt;
+      const t = this.boltT;
+      // a leader flicker, then the brighter return stroke, then a slow afterglow
+      if (t < 0.04) this.flash = t / 0.04;
+      else if (t < 0.08) this.flash = 1;
+      else if (t < 0.14) this.flash = 0.12;
+      else if (t < 0.2) this.flash = 0.12 + ((t - 0.14) / 0.06) * 0.8;
+      else if (t < 0.62) this.flash = 0.92 * Math.exp(-(t - 0.2) * 7.5);
+      else { this.flash = 0; this.boltOn = false; }
+    } else {
+      this.boltOn = false;
+      this.flash = 0;
+    }
+    this.world.setFlash(this.flash);
   }
 
   private get wetGrip() { return WEATHER[this.weather].grip; }
@@ -1305,6 +1339,7 @@ export class Race {
 
   private render(dt: number) {
     const tr = this.track, p = this.player;
+    this.updateLightning(dt);
     this.placeCars(dt);
     this.ghosts.update(dt);
     for (let k = 0; k < 5; k++) this.world.startLights[k].emissiveIntensity = this.phase === "lights" && k < this.lightsOn ? 6 : 0;
@@ -1396,6 +1431,9 @@ export class Race {
     // rain landing on the tarmac around the car
     this.splash.update(dt, root.position.x, root.position.y, root.position.z, this.sky.rain);
     this.world.update(root.position);
+    // a strike lifts the exposure for a few frames, so the light reaches the car, the barriers
+    // and the rear-view mirror too, not only the sky
+    this.renderer.toneMappingExposure = this.sky.exposure * (1 + this.flash * 0.35);
     this.renderer.render(this.scene, cam);
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
     if (this.cameraMode === "tcam" || this.cameraMode === "cockpit") this.renderMirror(root, fwd);
