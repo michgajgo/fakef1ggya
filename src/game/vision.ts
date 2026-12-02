@@ -175,8 +175,9 @@ export class Vision {
     onStatus("카메라 권한을 요청하고 있어요");
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
-        // more pixels let the zoomed search find hands from further away
-        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 }, facingMode: "user" },
+        // more pixels let the zoomed search find hands from further away, and a wide aspect keeps
+        // the whole reach of the arms in frame when the camera sits on the edge of a desk
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, aspectRatio: { ideal: 16 / 9 }, frameRate: { ideal: 60 }, facingMode: "user" },
         audio: false,
       });
     } catch (e) {
@@ -223,7 +224,7 @@ export class Vision {
           baseOptions: { modelAssetPath: src.hand, delegate },
           // a little looser than the defaults: the wheel is read from two small hands at arm's
           // length, and a missed hand costs far more than an occasional loose landmark
-          runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: 0.16, minHandPresenceConfidence: 0.16, minTrackingConfidence: 0.14,
+          runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: 0.12, minHandPresenceConfidence: 0.12, minTrackingConfidence: 0.12,
         });
         this.pose = await PoseLandmarker.createFromOptions(files, {
           baseOptions: { modelAssetPath: src.pose, delegate },
@@ -277,6 +278,7 @@ export class Vision {
           src = cv;
         }
         const hr = this.hand.detectForVideo(src, now);
+
         let pose: number[][] | null = null;
         if (wantPose && this.pose) {
           const L = this.pose.detectForVideo(v, now).landmarks[0];
@@ -335,24 +337,25 @@ export class Vision {
 
   // Far from the camera the hands are only a few pixels wide and the detector misses them:
   // then it searches a square around the upper body instead, which is the same as zooming in.
+  // The square is kept wide on purpose: a driver whose hands drift out to the edges of the box
+  // is exactly the case that used to lose tracking, so it only tightens when the player is really
+  // far away, and always keeps a generous margin around every hand and wrist.
   private updateZoom(pose: number[][] | null, hands: number[][][], now: number) {
     const W = this.video.videoWidth || 1280, H = this.video.videoHeight || 720;
     if (pose && pose[0][2] > 0.5 && pose[1][2] > 0.5) {
       const [a, b] = pose;
       const sw = Math.hypot((a[0] - b[0]) * W, (a[1] - b[1]) * H);
-      // zoom in a little sooner and a little tighter: small hands at arm's length are where the
-      // detector loses grip, and the square around the upper body is the cheapest fix
       const z = Math.max((3.6 * sw) / W, (2.9 * sw) / H);
-      this.zoomed = this.zoomed ? z < 0.9 : z < 0.78;
+      this.zoomed = this.zoomed ? z < 0.86 : z < 0.72;
       if (this.zoomed) {
-        let zz = clamp(z, 0.36, 1);
+        let zz = clamp(z, 0.52, 1);
         const cx = (a[0] + b[0]) / 2, cy = ((a[1] + b[1]) / 2) * H + 0.45 * sw;
         let x0 = cx - zz / 2, y0 = cy / H - zz / 2, x1 = x0 + zz, y1 = y0 + zz;
         // keep every hand (and both wrists) inside, with a margin
         const pts: number[][] = hands.flat();
         for (const k of [4, 5]) if (pose[k][2] > 0.5) pts.push(pose[k]);
-        for (const p of pts) { x0 = Math.min(x0, p[0] - 0.08); x1 = Math.max(x1, p[0] + 0.08); y0 = Math.min(y0, p[1] - 0.12); y1 = Math.max(y1, p[1] + 0.12); }
-        zz = clamp(Math.max(x1 - x0, y1 - y0), 0.36, 1);
+        for (const p of pts) { x0 = Math.min(x0, p[0] - 0.15); x1 = Math.max(x1, p[0] + 0.15); y0 = Math.min(y0, p[1] - 0.2); y1 = Math.max(y1, p[1] + 0.2); }
+        zz = clamp(Math.max(x1 - x0, y1 - y0), 0.52, 1);
         const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
         this.roiGoal = { x: clamp(mx - zz / 2, 0, 1 - zz), y: clamp(my - zz / 2, 0, 1 - zz), w: zz, h: zz };
         if (zz > 0.95) this.zoomed = false;
@@ -419,7 +422,7 @@ export class Vision {
     if (this.history.length > 50) this.history.shift();
     s.quality.twoHands = this.history.reduce((x, y) => x + y, 0) / this.history.length;
     const size = hands.length ? hands.reduce((x, l) => x + handSize(l, P), 0) / hands.length : 0;
-    s.quality.distance = hands.length ? (size < 0.07 ? "far" : size > 0.26 ? "near" : "ok") : null;
+    s.quality.distance = hands.length ? (size < 0.06 ? "far" : size > 0.26 ? "near" : "ok") : null;
 
     // which side each visible hand is: both seen = by position; one seen = the nearer of the last two palms
     const sides: number[] = [];
@@ -514,7 +517,7 @@ export class Vision {
       let med = this.rawHist.length === 3 ? [...this.rawHist].sort((a, b) => a - b)[1] : angle;
       if (Math.abs(angle - med) < 10) med = angle;
       // small or distant hands, or one hand alone, jitter more: smooth harder then
-      this.angleF.minCut = (size && size < 0.07) || s.source !== "hands" ? 3.4 : 5.5;
+      this.angleF.minCut = (size && size < 0.06) || s.source !== "hands" ? 3.4 : 5.5;
       const af = this.angleF.filter(med, now);
       // auto-centre: a steady, nearly level grip is straight ahead
       if (s.source === "hands") {
@@ -588,14 +591,15 @@ export class Vision {
         this.open[side] = this.open[side] ? gf < 0.45 : gf < 0.28;
       });
       s.grip = grips.reduce((a, b) => a + b, 0) / grips.length;
-      // fingers of tiny far-away hands are too blurry to read: keep the last gesture then
-      if (size >= 0.03) {
+      // fingers of tiny far-away hands are too blurry to read: keep the last gesture then, but
+      // accept hands noticeably smaller than before, so a player sitting back is still heard
+      if (size >= 0.02) {
         // DRS: any open hand, wherever it is held, as long as the fingers point up. Brake: an
         // open hand with the fingers well below the wrist, which is the hand turned so the back
         // faces the camera with the fingers hanging down. A fist on the wheel is neither, and a
         // hand lying flat is neither: only a clear up/down reach counts.
-        const up = (l: number[][]) => P(l[12]).y < P(l[0]).y - handSize(l, P) * 0.15;
-        const down = (l: number[][]) => P(l[12]).y > P(l[0]).y + handSize(l, P) * 0.45;
+        const up = (l: number[][]) => P(l[12]).y < P(l[0]).y - handSize(l, P) * 0.10;
+        const down = (l: number[][]) => P(l[12]).y > P(l[0]).y + handSize(l, P) * 0.36;
         const openUp = hands.some((l, k) => this.open[sides[k]] && up(l));
         const openDown = hands.some((l, k) => this.open[sides[k]] && down(l));
         cand = openDown ? "brake" : openUp ? "drs" : "drive";
