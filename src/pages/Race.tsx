@@ -267,8 +267,9 @@ export default function RacePage() {
       r.input.reverse = reverse;
       r.input.auto = auto;
       r.input.steerAssist = assist && !(v?.ready && v.source === "none" && v.lostFor > 700);
-      // DRS is held while the open hand is up, and the engine decides whether it may open
-      r.input.drs = !!(v?.ready && v.drs) || (control === "keyboard" && !!k.KeyD);
+      // DRS is held while the open hand is up, and the engine decides whether it may open.
+      // The touch button writes its own flag, so a tap never steers the car (K is steering too).
+      r.input.drs = !!(v?.ready && v.drs) || !!k.DRS || (control === "keyboard" && !!k.KeyD);
       // re-render the page only when one of the few values it shows actually changed, not ten
       // times a second: a full re-render of the HUD is what makes a fast frame look jerky
       if (v?.ready && now - visT > 180) {
