@@ -12,13 +12,13 @@ export function RacePanels() {
   const c = useContext(RaceCtx);
   const { LEVELS, WEATHER, afterPose, allReady, assist, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather } = c;
   // On a phone (or on a keyboard without a camera) DRS is a button rather than a hand signal.
-  // The engine reads the same key the keyboard uses, so a tap toggles it on and off.
+  // It writes its own flag, not the D key, because D also steers the car right.
   const [touchDrs, setTouchDrs] = useState(false);
-  useEffect(() => () => { keys.current.KeyD = false; }, [keys]);
+  useEffect(() => () => { delete keys.current.DRS; }, [keys]);
   const toggleDrs = () => {
     const next = !touchDrs;
     setTouchDrs(next);
-    keys.current.KeyD = next;
+    keys.current.DRS = next;
   };
   return (
     <>
