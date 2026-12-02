@@ -153,7 +153,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       const v0 = (i * track.step) / 9, v1 = ((i + 1) * track.step) / 9;
       const rub = (k: number, d: number) => {
         const off = Math.abs(d - track.raceD[k % n]);
-        const c = 1 - 0.32 * Math.exp(-(off * off) / 3.5);
+        const corner = Math.min(1, Math.abs(track.kappa[k % n]) * 55);
+        const c = 1 - (0.24 + 0.23 * corner) * Math.exp(-(off * off) / (3.3 + corner));
         return [c, c, c * 1.01];
       };
       addQuad(road, P(i, d1, 0.02), P(i + 1, d1, 0.02), P(i, d0, 0.02), P(i + 1, d0, 0.02),
@@ -178,7 +179,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   scene.add(sheen);
 
   // run-off between the kerb and the wall
-  const runoffTex = keep(cfg.ground === "city" ? T.concreteTexture("#4a4d55") : T.asphaltTexture());
+  const runoffTex = keep(cfg.ground === "city" ? T.concreteTexture("#4a4d55") : asphalt);
   const runoffMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: runoffTex, roughness: 0.95, color: cfg.ground === "city" ? 0x9aa0aa : 0x8a8f96 })), 1);
   const gravelMat = offsetMat(new THREE.MeshStandardMaterial({ color: cfg.gravel, roughness: 1 }), 1);
   const runoff: Strip = { pos: [], uv: [] }, gravel: Strip = { pos: [], uv: [] };
@@ -343,7 +344,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   {
     const side = pit.side;
     const iA = Math.floor((pit.sIn - 6) / track.step), iB = Math.ceil((pit.sOut + 6) / track.step);
-    const laneTex = keep(T.asphaltTexture());
+    const laneTex = asphalt;
     const laneMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: laneTex, roughness: 0.82, color: 0xc4c7ce })), 2);
     const lane: Strip = { pos: [], uv: [] }, lines2: Strip = { pos: [], uv: [] };
     const pitWall: Strip = { pos: [], uv: [] }, pitTop: Strip = { pos: [], uv: [] };

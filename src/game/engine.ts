@@ -193,6 +193,10 @@ export class Race {
   private bestSector = [Infinity, Infinity, Infinity];
   private raf = 0;
   private last = 0;
+  private nextFrame = 0;
+  private previousRaf = 0;
+  private refreshMs = 1000 / 60;
+  private stableSeconds = 0;
   private hudT = 0;
   private fpsN = 0;
   private fpsT = 0;
@@ -518,10 +522,13 @@ export class Race {
   private frame = (now: number) => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.frame);
-    // The loop never runs above 120 fps: faster panels would only spend heat and battery on frames
-    // nobody can see. The 2 ms of slack lets 120-165 Hz screens keep their own pace instead of
-    // dropping to half of it, and slower screens are untouched.
-    if (now - this.last < 1000 / 120 - 2) return;
+    const interval = now - this.previousRaf;
+    this.previousRaf = now;
+    if (interval >= 4 && interval < this.refreshMs) this.refreshMs = interval;
+    const period = 1000 / 120;
+    if (now + 0.5 < this.nextFrame) return;
+    this.nextFrame = now - this.nextFrame > period ? now + period : this.nextFrame + period;
+    const work0 = performance.now();
     let dt = (now - this.last) / 1000;
     this.last = now;
     if (dt > this.maxDt) dt = this.maxDt;
@@ -531,16 +538,19 @@ export class Race {
       this.fps = Math.round((this.fpsN * 1000) / (now - this.fpsT));
       this.fpsN = 0;
       this.fpsT = now;
-      // A steady frame rate comes before sharpness. The decision is made on how long the frame's
-      // own work takes, not on the screen's refresh rate: over 12 ms a frame the picture gives up
-      // 120 lines (never below 640), and with plenty of headroom under 4 ms it takes 60 lines back
-      // (up to the screen's own resolution). The gap between the two thresholds is wide, so the
-      // image cannot pump back and forth on a machine that sits right on the edge.
+      const budget = Math.max(1000 / 120, this.refreshMs);
+      const target = 1000 / budget;
       if (this.phase !== "grid") {
-        // two signals: the main thread's own work, and the frames that actually arrived (a GPU
-        // that cannot keep up shows up there, not in the main thread's timing)
-        if ((this.workMs > 12 || (this.fps > 0 && this.fps < 50)) && this.lines > 640) { this.lines = Math.max(640, this.lines - 150); this.resize(); }
-        else if (this.workMs < 6 && this.fps >= 55 && this.lines < this.lineCap) { this.lines = Math.min(this.lineCap, this.lines + 90); this.resize(); }
+        if (this.workMs > budget * 0.92 || this.fps < target * 0.86) {
+          this.stableSeconds = 0;
+          if (this.lines > 640) { this.lines = Math.max(640, this.lines - 96); this.resize(); }
+        } else if (this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
+          if (++this.stableSeconds >= 5 && this.lines < this.lineCap) {
+            this.lines = Math.min(this.lineCap, this.lines + 48);
+            this.resize();
+            this.stableSeconds = 0;
+          }
+        } else this.stableSeconds = 0;
       }
     }
     this.tSec += dt;
@@ -555,7 +565,6 @@ export class Race {
     this.renderAcc += dt;
     if (this.phase === "grid" && now - this.lastRender < 66) return;
     this.lastRender = now;
-    const work0 = performance.now();
     this.render(this.renderAcc);
     this.workMs += (performance.now() - work0 - this.workMs) * 0.08;
     this.renderAcc = 0;

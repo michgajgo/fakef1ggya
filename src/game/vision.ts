@@ -109,10 +109,11 @@ export class Vision {
   private sentAt = 0;
   pumps = 0;
   private frame = 0;
+  private lastPoseRequest = -Infinity;
   private lastVideoTime = -1;
   // a fast filter: a real turn reaches the car within a frame or two, while the
   // frame-to-frame tremble of a still hand is still taken out
-  private angleF = new OneEuro(5.5, 0.3, 1.8);
+  private angleF = new OneEuro(5.5, 0.40, 2.2);
   // last raw angles: a median of three drops single-frame tracking spikes
   private rawHist: number[] = [];
   // when the angle source changes (two hands <-> one hand) the new estimate is blended in, not jumped to
@@ -247,7 +248,8 @@ export class Vision {
     if (v.readyState >= 2 && v.currentTime !== this.lastVideoTime && !this.busy) {
       this.lastVideoTime = v.currentTime;
       this.frame++;
-      const wantPose = this.state.hands < 2 || this.frame % (this.zoomed ? 2 : 3) === 0;
+      const wantPose = now - this.lastPoseRequest >= (this.state.hands < 2 ? 60 : 110);
+      if (wantPose) this.lastPoseRequest = now;
       if (now - this.lumT > 500) { this.lumT = now; this.measureLight(); }
       // zoomed in but the hands are gone: every other frame looks at the whole picture again
       const lost = this.state.hands === 0 && now - this.lastSeen > 500;

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Braces, Volume2, VolumeX } from "lucide-react";
-import { CIRCUITS, DRIVERS, GRID_SIZE, TEAMS, type Team } from "../game/circuits";
+import { creatorGrid, findDriver, CIRCUITS, DRIVERS, GRID_SIZE, TEAMS, type Team } from "../game/circuits";
 import { outlinePath } from "../game/outline";
 import { LEVELS } from "../game/settings";
 import { COMPOUNDS, TIRES, type Compound } from "../game/tires";
@@ -42,7 +42,7 @@ export default function Home() {
   });
   const [driver, setDriver] = useState(() => {
     const saved = localStorage.getItem("airgrid.driver");
-    return DRIVERS.some((d) => d.code === saved) ? saved! : "NOR";
+    return findDriver(saved).code;
   });
   const [mode, setMode] = useState<"race" | "practice">(() => (localStorage.getItem("airgrid.mode") === "practice" ? "practice" : "race"));
   const [laps, setLaps] = useState(3);
@@ -77,7 +77,7 @@ export default function Home() {
         </div>
         <div className="grid grid-cols-2 gap-1 p-1">
           {DRIVERS.filter((d) => d.team === t.id).map((d) => (
-            <button key={d.code} type="button" onClick={() => setDriver(d.code)} aria-pressed={driver === d.code}
+            <button disabled={t.id === "apex" && !creatorGrid} key={d.code} type="button" onClick={() => setDriver(d.code)} aria-pressed={driver === d.code}
               className={`flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1.5 text-left text-[13px] transition-colors ${driver === d.code ? "bg-white text-[#0d0f14]" : "text-[#c8cfdc] hover:bg-white/5"}`}>
               <span className="w-6 shrink-0 text-right font-display font-bold tabular-nums">{d.num}</span>
               <span className="truncate">{d.name}</span>
@@ -243,7 +243,7 @@ export default function Home() {
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {lineup.map(teamCard)}
             </div>
-            <h3 className="mb-2 mt-4 text-sm text-[#c9a227]">F1 더 무비 · 에이펙스 GP <span className="text-[11px] text-[#8a93a6]">영화에 나온 차, 나만 탈 수 있어요</span></h3>
+            <h3 className="mb-2 mt-4 text-sm text-[#c9a227]">F1 더 무비 · 에이펙스 GP <span className="text-[11px] text-[#8a93a6]">{creatorGrid ? "제작자 차량 사용 가능" : "제작자 전용 · 잠김"}</span></h3>
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {movie.map(teamCard)}
             </div>

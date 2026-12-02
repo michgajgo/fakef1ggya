@@ -135,7 +135,8 @@ export const DRIVERS: Driver[] = [
 ];
 
 export const teamIndex = (id: string) => Math.max(0, TEAMS.findIndex((t) => t.id === id));
-export const findDriver = (code?: string | null) => DRIVERS.find((d) => d.code === code) ?? DRIVERS[0];
+export const creatorGrid = import.meta.env.VITE_CREATOR_GRID === "true";
+export const findDriver = (code?: string | null) => DRIVERS.find((d) => d.code === code && (creatorGrid || d.team !== "apex")) ?? DRIVERS[0];
 // 0 for a team's first-listed driver, 1 for the teammate: the teammate's car wears the team's
 // accent colour on the nose, engine cover and wings, and a yellow T-camera, as on real grids
 export const seatOf = (d: Driver) => Math.max(0, DRIVERS.filter((x) => x.team === d.team).indexOf(d));
