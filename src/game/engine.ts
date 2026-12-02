@@ -147,8 +147,6 @@ export function fmtTime(t: number) {
   return `${m}:${s.toFixed(3).padStart(6, "0")}`;
 }
 
-// heading hold: how fast a car let go of settles along the road (seconds, at full strength)
-const HOLD_TAU = 0.35;
 // How much lateral grip the wheel may ask for, as a multiple of what the tyres have. Above 1 the
 // car washes wide when the wheel is wound on; at 1.6 the front bites and the car follows the
 // wheel to the limit instead of ploughing on.
@@ -870,35 +868,25 @@ export class Race {
     // Full lock asks for a tighter arc and the tyres below allow more of it, so turning the
     // hands in a corner actually turns the car instead of running wide.
     const kMax = Math.min(0.155, (STEER_BITE * latLimit(c.v)) / v2);
-    // assist: half of the corner is steered for you, hands only correct (camera input lags a little)
-    if (this.input.steerAssist && !this.autopilot && c.v > 0) {
-      const ff = -tr.sample(tr.raceK, c.s + 4 + c.v * 0.15) / kMax;
-      // A deliberate hand turn fades this help out, so the assist never fights the wheel: it is
-      // there to settle a let-go car, not to straighten a corner the driver is asking for.
-      const handFade = 1 - Math.min(1, Math.abs(this.input.steer) * 1.6);
-      // half of the corner is steered for you only while the hands are near the middle: a player
-      // who turns in gets their own steering back, which is what makes a corner feel driven
-      let add = ff * this.level.assist * (0.45 + 0.55 * handFade);
-      // heading hold: with the hands near the middle the car lines up with the road instead of
-      // drifting on, so a late or too-big correction from the camera settles in about half a
-      // second rather than swinging the car from verge to verge. Near the edge it aims a touch
-      // back inside. The hands still win: a held turn simply points the car further across.
-      if (!this.noHold && handFade > 0.02 && c.v > 3 && !this.reversing && Math.abs(c.psi) < 1.2) {
-        const edge = Math.abs(c.d) - (tr.hw - 2.2);
-        const psiRef = edge > 0 ? -Math.sign(c.d) * Math.min(0.12, edge * 0.05) : 0;
-        // PD, not just P: the correction for a heading error is on its own an undamped spring
-        // around an integrator, and the car wove left-right down the straights. The rate term
-        // (how fast the car is sliding sideways for its speed) brakes that swing, so the nose
-        // settles straight instead of hunting across the road.
-        const drift = (c.v * Math.sin(c.psi) + c.vd) / Math.max(c.v, 8);
-        add += Math.max(-0.75, Math.min(0.75, (((c.psi - psiRef) + drift * HOLD_TAU * 1.4) / (HOLD_TAU * Math.max(c.v, 6) * kMax)) * this.level.hold * handFade));
+    if (this.input.steerAssist && !this.autopilot && c.v > 1 && !off) {
+      const handFade = 1 - Math.min(1, Math.abs(steer) / 0.45);
+      // Match the car's lane curvature when the wheel is centred. The racing line can
+      // bend across the road even on a straight and would pull the car from side to side.
+      const laneScale = Math.max(0.2, 1 - kT * c.d);
+      const laneK = kT / laneScale;
+      const aheadK = tr.sample(tr.kappa, c.s + c.v * 0.14 / laneScale);
+      const previewK = aheadK / Math.max(0.2, 1 - aheadK * c.d);
+      let assistedK = previewK * handFade * (this.noHold ? this.level.assist : 1);
+      if (!this.noHold && handFade > 0 && Math.abs(c.psi) < 1.2) {
+        const edge = Math.max(0, Math.abs(c.d) - (tr.hw - 1.3));
+        const headingGoal = -Math.sign(c.d) * Math.min(0.09, edge * 0.04);
+        const headingRate = (c.kYaw - laneK) * c.v;
+        const correction = ((c.psi - headingGoal) * 2.1 + headingRate * 0.42) / Math.max(6, c.v);
+        assistedK -= Math.max(-0.6 * kMax, Math.min(0.6 * kMax, correction * this.level.hold)) * handFade;
       }
-      steer = Math.max(-1, Math.min(1, steer + add));
+      steer = Math.max(-1, Math.min(1, steer - assistedK / kMax));
     }
-    // The wheel turns to the asked angle over about 60 ms instead of snapping there: a hand turn
-    // on the camera arrives in steps, and sending those straight into the tyres twitched the car
-    // mid-corner and made the front end feel nervous.
-    c.steer += (steer - c.steer) * Math.min(1, dt * 15);
+    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * 18));
     const kCmd = -c.steer * kMax;
     // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a little
     const longUse = Math.min(1, (brake * brakeLimit(c.v)) / Math.max(1, brakeLimit(c.v) * 1.25));
@@ -912,20 +900,16 @@ export class Race {
       // a halt: the old 6 m/s² penalty made a slightly wide corner feel like hitting the brakes
       c.v -= this.slip * 4 * dt;
     }
-    // the car's rotation follows the wheel through the tyres rather than instantly: turn-in and
-    // the moment the wheel is released both build over about a tenth of a second, which is what
-    // makes a corner feel like a car being driven instead of a shape pivoting on the spot
-    c.kYaw += (kAct - c.kYaw) * Math.min(1, dt * 10);
+    // Let the tyres take up the steering smoothly. Use the same tangent as the
+    // rendered car so crossing a track sample cannot inject its own turn.
+    c.kYaw += (kAct - c.kYaw) * (1 - Math.exp(-dt * 12));
     const sDot = (c.v * Math.cos(c.psi)) / Math.max(0.2, 1 - kT * c.d);
-    c.psi += (c.kYaw * c.v - kT * sDot) * dt;
+    const nextS = c.s + sDot * dt;
+    const trackTurn = tr.heading(nextS) - tr.heading(c.s);
+    c.psi += c.kYaw * c.v * dt - Math.atan2(Math.sin(trackTurn), Math.cos(trackTurn));
     if (c.psi > Math.PI) c.psi -= Math.PI * 2;
     if (c.psi < -Math.PI) c.psi += Math.PI * 2;
-    // stability: a stopped car slowly straightens out so it can rejoin
-    if (c.v >= 0 && c.v < 10 && Math.abs(steer) < 0.35) {
-      const psiGoal = Math.max(-0.3, Math.min(0.3, -c.d * 0.06));
-      c.psi += (psiGoal - c.psi) * Math.min(1, dt * 1.6);
-    }
-    c.s += sDot * dt;
+    c.s = nextS;
     c.d += (c.v * Math.sin(c.psi) + c.vd) * dt;
     c.vd *= Math.exp(-dt * 3);
     if (c.d > wallL || c.d < -wallR) {
@@ -1312,7 +1296,7 @@ export class Race {
     const cam = this.camera;
     this.shake *= Math.exp(-dt * 4);
     // the old constant speed term kept the whole view buzzing; it is now a fraction of that
-    const sh = this.shake + (p.bump ? 0.02 : 0) + Math.min(0.014, p.v / 6000);
+    const sh = this.shake + (p.bump && Math.abs(p.v) > 2 ? 0.02 : 0);
     // smooth shake (layered sines) instead of per-frame random jumps
     const t = this.tSec;
     const jitter = this.tmpJitter.set(

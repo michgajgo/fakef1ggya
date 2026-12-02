@@ -327,6 +327,12 @@ export class Track {
     }
   }
 
+  // Same interpolated tangent as pos(), for changing the car's heading reference.
+  heading(s: number) {
+    const { i, j, t } = this.idx(s);
+    return Math.atan2(this.tx[i] + (this.tx[j] - this.tx[i]) * t, this.tz[i] + (this.tz[j] - this.tz[i]) * t);
+  }
+
   // world position of a (s, d) point
   pos(s: number, d: number, out = { x: 0, y: 0, z: 0, hx: 0, hz: 0 }) {
     const { i, j, t } = this.idx(s);

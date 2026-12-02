@@ -121,6 +121,7 @@ export class Vision {
   private srcOff = 0;
   // steering held until the hand has really moved: hides the tracker's tremble when held still
   private held = 0;
+  private wheelCentered = true;
   // how much the reading shakes frame to frame with the hands still (degrees); a shaky tracker
   // (dim room, low frame rate) gets a wider backlash so a still wheel reads still
   private jit = 0;
@@ -548,8 +549,11 @@ export class Vision {
       s.jitter = this.jit;
       if (a > this.held + play) this.held = a - play; else if (a < this.held - play) this.held = a + play;
       a = this.held;
-      const dead = 1.8;
-      a = Math.sign(a) * Math.max(0, Math.abs(a) - dead);
+      const dead = clamp(2.2 + this.jit * 0.7, 2.2, 4.5);
+      // A slightly wider exit threshold keeps noisy hands from alternating between
+      // straight ahead and tiny turns at the edge of the neutral zone.
+      this.wheelCentered = Math.abs(a) <= dead + (this.wheelCentered ? 0.8 : 0);
+      a = this.wheelCentered ? 0 : Math.sign(a) * Math.max(0, Math.abs(a) - dead);
       // linear: every degree of hand turn moves the wheel the same amount
       s.steer = clamp(a / (this.maxAngle - dead - (play - 1.2)), -1, 1);
     } else {
@@ -604,6 +608,8 @@ export class Vision {
     this.center = med;
     this.leanBase = this.state.lean;
     this.held = 0;
+    this.wheelCentered = true;
+    this.state.steer = 0;
     this.angleF.reset();
     this.rawHist.length = 0;
     // whatever offset was carried over from a previous source (two hands, one hand, body)

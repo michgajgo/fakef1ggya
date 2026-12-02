@@ -246,7 +246,7 @@ export default function RacePage() {
         const next = st.s + (want - st.s) * follow;
         // a single glitched reading cannot swing the whole wheel in one frame
         const step = Math.max(0.03, dt * 5.5);
-        st.s = Math.max(st.s - step, Math.min(st.s + step, next));
+        st.s = want === 0 && Math.abs(next) < 0.004 ? 0 : Math.max(st.s - step, Math.min(st.s + step, next));
       }
       if (v?.ready && !left && !right) {
         steer = Math.max(-1, Math.min(1, wheel.current.s));

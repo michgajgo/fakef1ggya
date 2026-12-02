@@ -135,8 +135,24 @@ export const DRIVERS: Driver[] = [
 ];
 
 export const teamIndex = (id: string) => Math.max(0, TEAMS.findIndex((t) => t.id === id));
-export const creatorGrid = import.meta.env.VITE_CREATOR_GRID === "true";
-export const findDriver = (code?: string | null) => DRIVERS.find((d) => d.code === code && (creatorGrid || d.team !== "apex")) ?? DRIVERS.find((d) => d.code === "NOR")!;
+const APEX_ACCESS_KEY = "airgrid.apexUnlocked";
+let apexUnlocked = false;
+
+export function canDriveApex() {
+  if (import.meta.env.VITE_CREATOR_GRID === "true" || apexUnlocked) return true;
+  try { return sessionStorage.getItem(APEX_ACCESS_KEY) === "1"; } catch { return false; }
+}
+
+export function unlockApex(pin: string) {
+  if (pin !== "0000") return false;
+  apexUnlocked = true;
+  try { sessionStorage.setItem(APEX_ACCESS_KEY, "1"); } catch { /* Memory fallback for this page. */ }
+  return true;
+}
+
+const defaultDriver = DRIVERS.find((d) => d.code === "NOR")!;
+export const findDriver = (code?: string | null) =>
+  DRIVERS.find((d) => d.code === code && (d.team !== "apex" || canDriveApex())) ?? defaultDriver;
 // 0 for a team's first-listed driver, 1 for the teammate: the teammate's car wears the team's
 // accent colour on the nose, engine cover and wings, and a yellow T-camera, as on real grids
 export const seatOf = (d: Driver) => Math.max(0, DRIVERS.filter((x) => x.team === d.team).indexOf(d));
