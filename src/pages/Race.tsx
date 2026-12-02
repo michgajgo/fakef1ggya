@@ -115,6 +115,9 @@ export default function RacePage() {
     loadTrack(meta.id).then((raw) => {
       if (gone) return;
       race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, assist, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, practice, solo: inRoom }, raw, miniRef.current!);
+      // the race opens on the broadcast T-cam: the nose and both front tyres in view, like the
+      // onboard feed, and C still cycles to the chase, near chase and cockpit views from here.
+      race.cameraMode = "tcam";
       race.onHud = setHud;
       race.onLap = (e) => {
         if (e.note !== "" || e.t < 20) return;
