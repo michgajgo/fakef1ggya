@@ -34,6 +34,9 @@ export type RoomIdentity = { name: string; team: number; num: number; host: bool
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_RE = /^[A-Z0-9]{6}$/;
 
+// the LAN room has no server-assigned connection id, so the browser makes its own
+const makePollId = () => `lan-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
+
 export function makeRoomCode() {
   const bytes = crypto.getRandomValues(new Uint8Array(6));
   return [...bytes].map((b) => ALPHABET[b % ALPHABET.length]).join("");
@@ -78,6 +81,13 @@ export class Room {
   private retry = 0;
   private retryTimer = 0;
   private renewTimer = 0;
+  // A host that runs `npm run lan` (one computer on the same Wi-Fi) has no realtime service, only
+  // a tiny JSON room endpoint. When the site has no ticket route, the room falls back to it: the
+  // same presence payload is posted a few times a second and the members come back in the same
+  // shape, so nothing above here changes.
+  private polling = false;
+  private pollTimer = 0;
+  private pollId = makePollId();
 
   constructor(code: string, me: RoomIdentity) {
     this.code = code;
@@ -108,6 +118,7 @@ export class Room {
     this.stopped = true;
     clearTimeout(this.retryTimer);
     clearTimeout(this.renewTimer);
+    clearTimeout(this.pollTimer);
     const socket = this.socket;
     this.socket = null;
     try { socket?.close(1000, "left the room"); } catch { /* already gone */ }
@@ -138,7 +149,7 @@ export class Room {
   }
 
   private async open() {
-    if (this.stopped || this.opening) return;
+    if (this.stopped || this.opening || this.polling) return;
     this.opening = true;
     this.setStatus("connecting");
     try {
@@ -160,10 +171,38 @@ export class Room {
       socket.onclose = () => this.lost(socket);
       socket.onerror = () => this.lost(socket);
     } catch {
-      this.retrying();
+      // no ticket route on this host: try the LAN room endpoint before giving up
+      this.polling = true;
+      this.setStatus("connecting");
+      void this.poll();
     } finally {
       this.opening = false;
     }
+  }
+
+  private async poll() {
+    if (this.stopped) return;
+    let wait = 170;
+    try {
+      const res = await fetch(`/api/room/${this.code}`, {
+        method: "POST",
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: this.pollId, data: this.payload() }),
+      });
+      if (!res.ok) throw new Error(`room ${res.status}`);
+      const body = await res.json() as { members?: unknown[] };
+      if (this.stopped) return;
+      this.selfId = this.pollId;
+      this.retry = 0;
+      this.setStatus("online");
+      if (Array.isArray(body.members)) this.apply(body.members);
+    } catch {
+      wait = 2500;
+      this.setStatus("offline");
+    }
+    this.pollTimer = window.setTimeout(() => void this.poll(), wait);
   }
 
   private lost(socket: WebSocket) {
