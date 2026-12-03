@@ -894,6 +894,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     map: keep(T.cloudTexture(k * 17)), fog: false, depthWrite: false, transparent: true, color: 0xffffff, opacity: 0.9,
   })));
   const cloudBase = new THREE.Color(0xffffff), FLASH_C = new THREE.Color(0.82, 0.87, 1);
+  // the cool white of the circuit floodlights, blended into the ambient light after dark
+  const LAMP_TINT = new THREE.Color(0.75, 0.84, 1);
   // enough for a closed deck; a clear day shows only the first few
   const puffs: [THREE.Sprite, number][] = [];
   for (let k = 0; k < 84; k++) {
@@ -965,18 +967,24 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       sun.color.copy(k.sun); sun.intensity = k.sunI;
       sunOffset.copy(k.lightDir).multiplyScalar(220);
       for (const [m, night, day] of glows) m.emissiveIntensity = day + (night - day) * k.lamps;
+      // Under the floodlights the whole circuit reads as lit rather than merely dark: the ambient
+      // light takes on the lamps' colour and both lights get a little stronger. Two multiplies,
+      // no extra light and no extra pass.
+      hemi.color.lerp(LAMP_TINT, 0.26 * k.lamps);
+      hemi.intensity *= 1 + 0.18 * k.lamps;
+      sun.intensity *= 1 + 0.12 * k.lamps;
       for (const m of cmats) { m.color.copy(k.cloud); m.opacity = k.cloudA; }
       cloudBase.copy(k.cloud);
       const shown = Math.round(puffs.length * (0.25 + 0.75 * k.cover)), grow = 1 + 0.6 * Math.max(0, (k.cover - 0.6) / 0.4);
       puffs.forEach(([sp, w], i) => { sp.visible = i < shown; sp.scale.set(w * grow, w * 0.42 * grow, 1); });
-      // Wet tarmac is only darker now: no glossy roughness and no extra reflection pass, which
-      // is what made a rainy race the heaviest scene on a tablet. The spray and splashes off the
-      // tyres carry the rain instead.
+      // Wet tarmac stays dark and matte: a glossy finish here reflects the bright studio
+      // environment and washes the road out to grey, which loses the night. The darker surface
+      // plus the spray and splashes off the tyres is what reads as rain, at no extra cost.
       for (const [m, r, c] of wets) {
         m.roughness = r;
         m.metalness = Math.min(m.metalness, 0.05);
         m.envMapIntensity = 0.5 + 0.3 * k.dark;
-        m.color.copy(c).multiplyScalar(1 - 0.62 * wetness);
+        m.color.copy(c).multiplyScalar(1 - 0.58 * wetness);
       }
       // far ridges fade into the horizon colour, darker at night
       farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark);

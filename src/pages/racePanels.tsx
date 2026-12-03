@@ -10,7 +10,7 @@ import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, MicIcon, PracticeResul
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RacePanels() {
   const c = useContext(RaceCtx);
-  const { LEVELS, WEATHER, afterPose, allReady, assist, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather } = c;
+  const { LEVELS, WEATHER, afterPose, allReady, assist, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather } = c;
   // On a phone (or on a keyboard without a camera) DRS is a button rather than a hand signal.
   // It writes its own flag, not the D key, because D also steers the car right.
   const [touchDrs, setTouchDrs] = useState(false);
@@ -172,7 +172,7 @@ export function RacePanels() {
           <div className="lg m-auto w-full max-w-5xl p-4 sm:p-5 md:p-6">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h1 className="font-display text-2xl font-bold sm:text-3xl">{meta.name} <span className="text-base font-normal text-[#8a93a6] sm:text-lg">{meta.country}</span></h1>
-              <div className="text-sm text-[#aab2c3]">{meta.km.toFixed(3)} km · {meta.turns}개 코너 · {practice ? <>혼자 연습 · 내 기록 {pb ? fmtTime(pb) : "없음"}</> : inRoom ? <>{laps}랩 · 게스트 경기</> : <>{laps}랩 · {grid + 1}번 그리드</>}</div>
+              <div className="text-sm text-[#aab2c3]">{meta.km.toFixed(3)} km · {meta.turns}개 코너 · {tt ? <>타임 트라이얼 · 내 기록 {pb ? fmtTime(pb) : "없음"}</> : practice ? <>혼자 연습 · 내 기록 {pb ? fmtTime(pb) : "없음"}</> : inRoom ? <>{laps}랩 · 게스트 경기</> : <>{laps}랩 · {grid + 1}번 그리드</>}</div>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
               <span className="flex items-center gap-2">
@@ -358,7 +358,7 @@ export function RacePanels() {
                     </>
                   ) : (
                     <button onClick={go} disabled={control === "camera" && cam === "loading"} className="lg-btn lg-cta px-6 py-3 font-display text-lg font-bold disabled:cursor-wait">
-                      {control === "camera" ? (cam === "loading" ? "카메라 준비 중…" : cam === "on" ? "자세 확인하고 출발" : "카메라 켜고 자세 확인") : voiceCheck ? "무전 시험하고 출발" : practice ? "연습 시작" : "출발 신호 받기"}
+                      {control === "camera" ? (cam === "loading" ? "카메라 준비 중…" : cam === "on" ? "자세 확인하고 출발" : "카메라 켜고 자세 확인") : voiceCheck ? "무전 시험하고 출발" : tt ? "타임 트라이얼 시작" : practice ? "연습 시작" : "출발 신호 받기"}
                     </button>
                   )}
                 </div>

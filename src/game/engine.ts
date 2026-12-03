@@ -22,7 +22,9 @@ export type RaceOptions = {
   startHour: number; // local time at the lights, 0..24
   weather?: Weather; // conditions at the start
   practice?: boolean; // alone on track, no lap limit, every lap time kept
+  tt?: boolean; // time trial: practice plus the live gap to your own best lap
   solo?: boolean; // a guest room: only the real players are on track, no computer cars
+  perf?: boolean; // 120 fps first: a lower resolution ceiling and a lighter rain field
 };
 
 // one lap in practice: "out" is the first lap from the grid, "off" a lap with all four wheels off
@@ -105,6 +107,9 @@ export type ResultRow = { pos: number; code: string; name: string; team: string;
 export type Hud = {
   phase: "grid" | "lights" | "racing" | "finished";
   practice: boolean;
+  // time trial only: the live gap to the player's own best lap, in seconds (+ behind, - ahead)
+  tt: boolean;
+  delta: number | null;
   lapLog: LapEntry[];
   lapClean: boolean; // the lap under way has stayed on the track
   lights: number;
@@ -316,6 +321,9 @@ export class Race {
   private drsGap = 99; // seconds to the car ahead
   private drsReason = "DRS 존에서만 사용";
 
+  private tt = false;
+  // distance (metres round the lap) at which the player's current lap started, for the live delta
+  private lapStartS = 0;
   private hour = 12;
   private sky = makeSky();
   private skyT = -1;
@@ -324,6 +332,7 @@ export class Race {
   constructor(private canvas: HTMLCanvasElement, private opts: RaceOptions, raw: RawTrack, miniCanvas?: HTMLCanvasElement) {
     const meta = findCircuit(opts.circuit);
     this.practice = !!opts.practice;
+    this.tt = !!opts.tt && this.practice;
     this.solo = !!opts.solo;
     this.track = new Track(meta, raw);
     this.hour = opts.startHour;
@@ -345,7 +354,7 @@ export class Race {
     this.weather = opts.weather ?? "clear";
     this.rainRate = this.surfaceWater = WEATHER[this.weather].rain;
     this.startsWet = this.weather === "rain";
-    this.rain = new Rain(this.scene);
+    this.rain = new Rain(this.scene, opts.perf ? 2600 : 4600);
     this.spray = new Spray(this.scene);
     this.splash = new Splash(this.scene);
     let hsh = 0; for (const ch of meta.id) hsh = (hsh * 31 + ch.charCodeAt(0)) | 0;
@@ -551,13 +560,16 @@ export class Race {
     // ceiling is the screen's own resolution, so a high-density panel is drawn at close to one
     // device pixel per pixel instead of being blown up from 900 lines (which looked soft).
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.lineCap = Math.max(1080, Math.min(2200, Math.round(h * dpr)));
+    // "120 fps first" trades the top of the resolution range for headroom: the picture is still
+    // sharp, but a weaker GPU cannot be pushed to 2200 lines it will never hold
+    this.lineCap = this.opts.perf
+      ? Math.max(900, Math.min(1440, Math.round(h * dpr)))
+      : Math.max(1080, Math.min(2200, Math.round(h * dpr)));
     // first size: start near the screen's own resolution (85% of it) so a high-density panel is
     // sharp from the first frame; the frame-rate guard below still takes lines back if needed
     if (!this.linesSet) {
       this.linesSet = true;
-      this.lines = Math.min(this.lineCap, Math.max(1200, Math.round(h * dpr * 0.92)));
-    }
+      this.lines = Math.min(this.lineCap, Math.max(1200, Math.round(h * dpr * 0.92)));    }
     this.renderer.setPixelRatio(Math.max(0.5, Math.min(dpr, this.lines / h)));
     this.renderer.setSize(w, h, false);
 
@@ -589,7 +601,10 @@ export class Race {
       if (this.phase !== "grid") {
         if (this.workMs > budget * 0.92 || this.fps < target * 0.86) {
           this.stableSeconds = 0;
-          if (this.lines > 640) { this.lines = Math.max(640, this.lines - 96); this.resize(); }
+          // a badly missed frame rate is corrected in bigger steps, so the picture settles on
+          // something smooth within a couple of seconds instead of creeping down
+          const step = this.fps < target * 0.75 ? 192 : 96;
+          if (this.lines > 576) { this.lines = Math.max(576, this.lines - step); this.resize(); }
         } else if (this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
           if (++this.stableSeconds >= 5 && this.lines < this.lineCap) {
             this.lines = Math.min(this.lineCap, this.lines + 48);
@@ -747,6 +762,7 @@ export class Race {
       const sec = Math.min(2, Math.floor(((c.s - laps * L) / L) * 3));
       if (!c.started) {
         c.started = true; c.sectorStart = this.raceTime; c.lapStart = this.raceTime; c.sector = sec; c.laps = laps;
+        if (c.player) this.lapStartS = c.s;
         continue;
       }
       // backing up over a line counts nothing; driving forward past it again resumes the lap
@@ -777,6 +793,7 @@ export class Race {
         }
         c.bestLap = Math.min(c.bestLap, c.lastLap);
         c.lapStart = this.raceTime;
+        if (c.player) this.lapStartS = c.s;
         c.laps = laps;
         if (laps >= this.opts.laps && !c.finished) {
           c.finished = this.raceTime;
@@ -1622,9 +1639,23 @@ export class Race {
       });
     }
     const lapTime = this.phase === "racing" && p.s >= 0 ? this.raceTime - p.lapStart : 0;
+    // time trial: how far ahead or behind the player's own best lap they are right now. The best
+    // lap's time is spread over the lap by distance, so the number moves every frame instead of
+    // only at the sector lines.
+    let delta: number | null = null;
+    if (this.tt && this.phase === "racing" && isFinite(p.bestLap) && p.bestLap > 0) {
+      const L2 = this.track.length;
+      const done = (((p.s - this.lapStartS) % L2) + L2) % L2;
+      const progress = Math.max(0, Math.min(1, done / L2));
+      // a lap started from the grid is already a few metres in, so the very first lap only shows
+      // a gap once the line has been crossed
+      if (p.laps > 0 || progress > 0.02) delta = this.raceTime - p.lapStart - p.bestLap * progress;
+    }
     this.onHud({
       phase: this.phase,
       practice: this.practice,
+      tt: this.tt,
+      delta,
       lapLog: this.lapLog,
       lapClean: this.lapNote !== "off",
       lights: this.lightsOn,

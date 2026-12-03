@@ -11,7 +11,11 @@ import { SECTOR_BG, SectorTimes, LapList, gearLabel, towerRows, cleanBest } from
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RaceView() {
   const c = useContext(RaceCtx);
-  const { canvasRef, control, grid, hud, inRoom, laps, loading, me, meta, miniRef, muted, myTeam, newPb, pb, phase, player, practice, raceRef, setMuted, startHour, uiScale, visionRef, vp, weather } = c;
+  const { canvasRef, control, grid, hud, inRoom, laps, loading, me, meta, miniRef, muted, myTeam, newPb, pb, phase, player, practice, raceRef, setMuted, startHour, tt, uiScale, visionRef, vp, weather } = c;
+  // time trial: the live gap to the player's own best lap. Plus is slower, minus is faster.
+  const ttDelta: number | null = hud?.tt ? hud.delta ?? null : null;
+  const ttText = ttDelta === null ? "--.---" : `${ttDelta > 0.0005 ? "+" : ttDelta < -0.0005 ? "−" : ""}${Math.abs(ttDelta).toFixed(3)}`;
+  const ttTone = ttDelta === null ? "text-[#8a93a6]" : ttDelta < -0.0005 ? "text-[#3ddc84]" : ttDelta > 0.0005 ? "text-[#ff6b6b]" : "text-white";
   return (
     <div className="race fixed inset-x-0 top-0 select-none overflow-hidden bg-[#0d0f14] text-white" style={{ height: vp.h ? `${vp.h}px` : "100dvh" }}>
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
@@ -33,7 +37,7 @@ export function RaceView() {
           <Link to="/" className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm">← 서킷</Link>
           <button onClick={() => setMuted((m) => !m)} className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm" aria-pressed={muted}>{muted ? "소리 켜기" : "소리 끄기"}</button>
           {practice && phase === "racing" && (
-            <button onClick={() => raceRef.current?.endPractice()} className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs font-semibold sm:px-3 sm:text-sm">연습 끝내기</button>
+            <button onClick={() => raceRef.current?.endPractice()} className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs font-semibold sm:px-3 sm:text-sm">{tt ? "기록 세션 끝내기" : "연습 끝내기"}</button>
           )}
           <button onClick={() => raceRef.current?.toggleCamera()} aria-label="시점 바꾸기" className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm">{CAM_NAMES[hud?.camera ?? "chase"]} ↻</button>
         </div>
@@ -57,6 +61,12 @@ export function RaceView() {
             <div className="whitespace-nowrap text-[10px] text-[#aab2c3]">현지 시각 · <span aria-hidden>{WEATHER[hud?.weather ?? weather].icon} </span>{WEATHER[hud?.weather ?? weather].name}{hud?.damp && hud.weather !== "rain" ? " · 젖은 노면" : ""}</div>
             <div className="font-display text-base font-semibold tabular-nums">{hud?.clock ?? fmtClock(startHour)}</div>
           </div>
+          {hud?.tt && (
+            <div className="px-2.5 py-1.5 sm:px-3">
+              <div className="text-[10px] text-[#aab2c3]">델타 · 내 최고 랩</div>
+              <div className={`font-display text-base font-semibold tabular-nums ${ttTone}`} aria-live="off">{ttText}</div>
+            </div>
+          )}
           <div className={`px-2.5 py-1.5 sm:px-3 ${practice ? "max-sm:hidden" : ""}`}>
             <div className="text-[10px] text-[#aab2c3]">랩</div>
             <div className="font-display text-base font-semibold tabular-nums">{hud?.lap ?? 1}{!practice && <span className="text-[#8a93a6]">/{laps}</span>}</div>
@@ -98,7 +108,7 @@ export function RaceView() {
         <div className="flex items-stretch justify-between bg-[#0b0c10]/95 px-2 py-1.5">
           <span className="font-display text-[13px] font-black italic leading-none tracking-tight">에쁘 <span className="text-[#e10600]">1</span></span>
           <span className="self-center text-[10px] font-semibold uppercase tracking-[0.16em] text-[#aab2c3]">
-            {practice ? "연습" : <>LAP {hud?.lap ?? 1}/{laps}</>}
+            {tt ? "타임 트라이얼" : practice ? "연습" : <>LAP {hud?.lap ?? 1}/{laps}</>}
           </span>
         </div>
         {towerRows(hud?.tower ?? [], player).map(({ t, k, gap }) => (

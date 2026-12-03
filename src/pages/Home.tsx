@@ -47,7 +47,12 @@ export default function Home() {
     const saved = localStorage.getItem("airgrid.driver");
     return findDriver(saved).code;
   });
-  const [mode, setMode] = useState<"race" | "practice">(() => (localStorage.getItem("airgrid.mode") === "practice" ? "practice" : "race"));
+  const [mode, setMode] = useState<"race" | "practice" | "tt">(() => {
+    const saved = localStorage.getItem("airgrid.mode");
+    return saved === "practice" || saved === "tt" ? saved : "race";
+  });
+  // "120 fps 우선" keeps the picture a little smaller so the frame rate holds on a weaker GPU
+  const [perf, setPerf] = useState(() => localStorage.getItem("airgrid.perf") === "1");
   const [laps, setLaps] = useState(3);
   const [grid, setGrid] = useState(11);
   const [diff, setDiff] = useState(2);
@@ -166,8 +171,10 @@ export default function Home() {
     localStorage.setItem("airgrid.circuit", c.id);
     localStorage.setItem("airgrid.driver", me.code);
     localStorage.setItem("airgrid.mode", mode);
-    if (mode === "practice") nav(`/race/${c.id}?mode=practice&diff=${diff}&tire=${tire}&control=${control}&driver=${me.code}`);
-    else nav(`/race/${c.id}?laps=${laps}&grid=${grid}&diff=${diff}&tire=${tire}&control=${control}&driver=${me.code}`);
+    localStorage.setItem("airgrid.perf", perf ? "1" : "0");
+    const q = `&diff=${diff}&tire=${tire}&control=${control}&driver=${me.code}${perf ? "&q=perf" : ""}`;
+    if (mode === "race") nav(`/race/${c.id}?laps=${laps}&grid=${grid}${q}`);
+    else nav(`/race/${c.id}?mode=${mode}${q}`);
   }
 
   const circuitButton = (x: (typeof CIRCUITS)[number]) => (
@@ -275,15 +282,17 @@ export default function Home() {
               </form>
             )}
             <p className="mt-2 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
-              {me.name}({me.country}) · {myTeam.name} {myTeam.car}, {myTeam.engine} 엔진. {mode === "practice" ? "연습에선 혼자 달려요." : <>나머지 {rivalCount}명은 상대 차로 달려요. 상대는 에이펙스 GP를 타지 않아요.{me.team === "apex" ? " 에이펙스는 직선이 조금 더 빨라요." : ""}</>}
+              {me.name}({me.country}) · {myTeam.name} {myTeam.car}, {myTeam.engine} 엔진. {mode !== "race" ? "연습에선 혼자 달려요." : <>나머지 {rivalCount}명은 상대 차로 달려요. 상대는 에이펙스 GP를 타지 않아요.{me.team === "apex" ? " 에이펙스는 직선이 조금 더 빨라요." : ""}</>}
             </p>
           </div>
 
           <div>
-            <Seg label="모드" value={mode} options={[["race", `레이스 · ${rivalCount + 1}대`], ["practice", "혼자 연습"]]} onChange={setMode} />
-            {mode === "practice" && (
+            <Seg label="모드" value={mode} options={[["race", `레이스 · ${rivalCount + 1}대`], ["practice", "혼자 연습"], ["tt", "타임 트라이얼"]]} onChange={setMode} wrap />
+            {(mode === "practice" || mode === "tt") && (
               <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
-                상대 없이 원하는 만큼 돌아요. 랩마다 기록이 남고, 트랙을 벗어난 랩은 빼고 내 최고 기록을 이 기기에 저장해요.
+                {mode === "tt"
+                  ? "기록만 남기는 모드예요. 내 최고 랩과의 차이를 실시간으로 보여줘요(+는 느림, -는 빠름). 트랙을 벗어난 랩은 빼고 이 기기에 저장해요."
+                  : "상대 없이 원하는 만큼 돌아요. 랩마다 기록이 남고, 트랙을 벗어난 랩은 빼고 내 최고 기록을 이 기기에 저장해요."}
               </p>
             )}
           </div>
@@ -294,14 +303,20 @@ export default function Home() {
             </>
           )}
           <div>
-            <Seg label={mode === "practice" ? "핸들 도움" : "난이도"} value={diff} options={LEVELS.map((l, k) => [k, l.name] as [number, string])} onChange={setDiff} />
-            <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>{mode === "practice" ? "핸들 도움, 벽에 닿을 때 잃는 속도, 타이어 마모가 달라져요." : LEVELS[diff].note}</p>
+            <Seg label={mode === "race" ? "난이도" : "핸들 도움"} value={diff} options={LEVELS.map((l, k) => [k, l.name] as [number, string])} onChange={setDiff} />
+            <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>{mode === "race" ? LEVELS[diff].note : "핸들 도움, 벽에 닿을 때 잃는 속도, 타이어 마모가 달라져요."}</p>
           </div>
           <div>
             <Seg label="출발 타이어" value={tire} options={COMPOUNDS.map((c) => [c, TIRES[c].name] as [Compound, string])} onChange={setTire} />
             <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>{TIRES[tire].note}. 레이스 중 피트에서 바꿀 수 있어요.</p>
           </div>
           <Seg label="조작" value={control} options={[["camera", "카메라 (손)"], ["keyboard", "키보드 · 터치"]]} onChange={setControl} />
+          <div>
+            <Seg label="화질 · 프레임" value={perf ? "perf" : "auto"} options={[["auto", "고화질 (자동)"], ["perf", "120fps 우선"]]} onChange={(v) => setPerf(v === "perf")} />
+            <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
+              두 설정 모두 화면 주사율에 맞춰 120fps를 노려요. 게임이 스스로 해상도를 조절하는데, <b>120fps 우선</b>은 시작 해상도를 조금 낮춰 더 무거운 장면(비·야간·차량이 많을 때)에서도 프레임을 지키는 쪽이에요.
+            </p>
+          </div>
           <p className="-mt-3 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
             게임패드(USB·블루투스)를 연결하면 그대로 달릴 수 있어요. 왼쪽 스틱 조향, RT·A 가속, LT·B 브레이크, Y DRS, LB 피트, X 시점.
           </p>
@@ -309,7 +324,7 @@ export default function Home() {
 
           <button type="button" onClick={start}
             className="lg-btn lg-cta mt-1 px-6 py-4 font-display text-xl font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
-            {mode === "practice" ? `${c.name}에서 혼자 연습` : `${c.name}에서 ${me.name}로 출발`}
+            {mode === "tt" ? `${c.name} 타임 트라이얼 시작` : mode === "practice" ? `${c.name}에서 혼자 연습` : `${c.name}에서 ${me.name}로 출발`}
           </button>
           <div className="lg mt-1 p-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
