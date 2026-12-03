@@ -1,0 +1,25 @@
+name: airgrid-apply-graphics
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Decode and apply
+        run: |
+          set -e
+          base64 -d .github/airgrid-fix/g.b64 | gunzip > /tmp/airgrid.patch
+          echo "986f6ce2b5150c957d6defe8d8e56a6ad57b1a1d  /tmp/airgrid.patch" | sha1sum -c -
+          git apply --check /tmp/airgrid.patch
+          git apply /tmp/airgrid.patch
+      - name: Commit and push
+        run: |
+          git config user.name michgajgo
+          git config user.email sjh09621@gmail.com
+          git add -A src
+          git commit -m "Start practice at once, soften the tyre hiss, keep the frame in corners and add a paint shader"
+          git push origin HEAD:main
