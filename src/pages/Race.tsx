@@ -1,1 +1,620 @@
-aW1wb3J0IHsgdXNlRWZmZWN0LCB1c2VSZWYsIHVzZVN0YXRlIH0gZnJvbSAicmVhY3QiOwpv" /* placeholder replaced below */, "branch": "main
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router";
+import { GRID_SIZE, TEAMS, findCircuit, findDriver } from "../game/circuits";
+import { loadTrack } from "../game/track";
+import { WEATHER, fmtClock, parseHour, parseWeather, partOfDay, randomStartHour, randomWeather, type Weather } from "../game/sky";
+import { Race, type Hud } from "../game/engine";
+import { Vision, type Sensitivity, type VisionState } from "../game/vision";
+import { TeamRadio, type RadioMode, type VoiceStatus } from "../game/voice";
+import { playBoxBox, stopMusic } from "../game/audio";
+import { COMPOUNDS, type Compound } from "../game/tires";
+import { LEVELS, parseLevel, parseRaceLaps, type Level } from "../game/settings";
+import { Room, normalizeCode, validCode, type RoomPlayer, type RoomStatus } from "../lib/multiplayer";
+import { VOICE_TEST0, speakTime, type VoiceTest } from "./raceHud";
+import { RaceCtx } from "./raceCtx";
+import { RaceView } from "./raceView";
+
+type CamStatus = "off" | "loading" | "on" | "error";
+// the short check before the lights: grip once, then a radio check
+type Check = null | "pose" | "voice";
+
+
+export default function RacePage() {
+  const { id } = useParams();
+  const [sp] = useSearchParams();
+  const nav = useNavigate();
+  const meta = findCircuit(id);
+  // practice: alone on track, as many laps as you like, every lap time listed
+  const practice = sp.get("mode") === "practice";
+  const laps = practice ? 9999 : parseRaceLaps(sp.get("laps"));
+  const grid = Math.max(0, Math.min(GRID_SIZE - 1, Number(sp.get("grid") ?? 11) - 1));
+  const me = findDriver(sp.get("driver"));
+  const myTeam = TEAMS.find((t) => t.id === me.team) ?? TEAMS[0];
+  const [startHour, setStartHour] = useState(() => parseHour(sp.get("tod")) ?? randomStartHour());
+  const startHourRef = useRef(startHour);
+  startHourRef.current = startHour;
+  // weather is drawn like the start time; desert circuits rarely get rain
+  const desert = meta.scenery === "desert";
+  const [weather, setWeatherState] = useState<Weather>(() => parseWeather(sp.get("weather")) ?? randomWeather(desert));
+  const weatherRef = useRef(weather);
+  weatherRef.current = weather;
+  const [check, setCheck] = useState<Check>(null);
+  const [engineer, setEngineer] = useState("");
+  const [diff, setDiff] = useState<Level>(parseLevel(sp.get("diff")));
+  const [tire, setTireState] = useState<Compound>((COMPOUNDS as string[]).includes(sp.get("tire") ?? "") ? (sp.get("tire") as Compound) : "medium");
+  const [control, setControl] = useState<"camera" | "keyboard">(sp.get("control") === "keyboard" ? "keyboard" : "camera");
+  const [sens, setSens] = useState<Sensitivity>("normal");
+  // guest room: ?room=ABC123 puts everyone with that code on this track
+  const roomCode = normalizeCode(sp.get("room"));
+  const guestName = (sp.get("name") ?? "").trim().slice(0, 12);
+  const inRoom = validCode(roomCode) && guestName !== "";
+  const [roomPlayers, setRoomPlayers] = useState<RoomPlayer[]>([]);
+  const [roomStatus, setRoomStatus] = useState<RoomStatus>("connecting");
+  const [myReady, setMyReady] = useState(false);
+  const roomRef = useRef<Room | null>(null);
+  const [copied, setCopied] = useState(false);
+  const roomPlayersRef = useRef<RoomPlayer[]>([]);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const miniRef = useRef<HTMLCanvasElement>(null);
+  const raceRef = useRef<Race | null>(null);
+  const visionRef = useRef<Vision | null>(null);
+  const keys = useRef<Record<string, boolean>>({});
+  // the wheel as the car sees it: one smoothed value, so it behaves the same at 30 fps as at 120
+  const wheel = useRef({ s: 0 });
+  const [hud, setHud] = useState<Hud | null>(null);
+  const [cam, setCam] = useState<CamStatus>("off");
+  const [camMsg, setCamMsg] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [muted, setMuted] = useState(false);
+  const [vis, setVis] = useState<Pick<VisionState, "hands" | "source" | "gesture" | "drs" | "fps" | "lostFor" | "quality">>({ hands: 0, source: "none", gesture: "none", drs: false, fps: 0, lostFor: 0, quality: { light: "ok", distance: null, twoHands: 0 } });
+  const [runKey, setRunKey] = useState(0);
+  const [assist, setAssist] = useState(true);
+  // team radio: say "박스 박스" to pit, "취소" to stay out; the engineer answers out loud
+  const radioRef = useRef<TeamRadio | null>(null);
+  if (!radioRef.current) radioRef.current = new TeamRadio();
+  const [radioOn, setRadioOn] = useState(radioRef.current.status !== "unsupported" && sp.get("radio") !== "0");
+  const [radioStatus, setRadioStatus] = useState<VoiceStatus>(radioRef.current.status);
+  const [heard, setHeard] = useState<{ text: string; t: number } | null>(null);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const radioOnRef = useRef(radioOn);
+  radioOnRef.current = radioOn;
+  // push: the microphone opens only after the radio button (sound stays clean); always: it keeps listening
+  const [radioMode, setRadioModeState] = useState<RadioMode>(() => (localStorage.getItem("airgrid.radioMode") === "push" ? "push" : "always"));
+  const radioModeRef = useRef(radioMode);
+  radioModeRef.current = radioMode;
+  radioRef.current.mode = radioMode;
+  function setRadioMode(m: RadioMode) { setRadioModeState(m); localStorage.setItem("airgrid.radioMode", m); }
+  function talk() { if (radioOnRef.current) radioRef.current?.listen(5000); }
+  // the radio check opens the microphone by itself; this button turns it on or off by hand
+  // when the browser has dropped it (permission dialog, another app holding the mic)
+  function micToggle() {
+    const radio = radioRef.current!;
+    if (radio.status === "listening" || radio.status === "starting") radio.stop();
+    // switching the microphone on by hand means "stay on": the rest of the race keeps listening
+    else { radio.keepOpen = true; setRadioMode("always"); radio.reset(); }
+  }
+
+  // personal best on this circuit, kept in this browser; any clean lap counts, race or practice
+  const pbKey = `airgrid.pb.${meta.id}`;
+  const [pb, setPb] = useState(() => Number(localStorage.getItem(pbKey)) || 0);
+  const pbRef = useRef(pb);
+  pbRef.current = pb;
+  const [newPb, setNewPb] = useState(0);
+  useEffect(() => {
+    if (!newPb) return;
+    const t = setTimeout(() => setNewPb(0), 4000);
+    return () => clearTimeout(t);
+  }, [newPb]);
+
+  // engine lifecycle
+  useEffect(() => {
+    setLoading(true);
+    let race: Race | null = null, gone = false;
+    loadTrack(meta.id).then((raw) => {
+      if (gone) return;
+      race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, assist, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, practice, solo: inRoom }, raw, miniRef.current!);
+      // the race opens on the broadcast T-cam: airbox height behind the halo, nose and both front
+      // tyres in frame, with the rear-view mirror at the top. C still cycles the other views.
+      race.cameraMode = "tcam";
+      race.onHud = setHud;
+      race.onLap = (e) => {
+        if (e.note !== "" || e.t < 20) return;
+        const old = pbRef.current;
+        if (old && e.t >= old) return;
+        localStorage.setItem(pbKey, String(e.t));
+        setPb(e.t);
+        setNewPb(e.t);
+        if (radioOnRef.current && old) radioRef.current?.say(`개인 최고 기록이에요! ${speakTime(e.t)}`, mutedRef.current);
+      };
+      race.onRadio = (text) => {
+        if (!radioOnRef.current) return;
+        // the engineer asks for a "box box": open the microphone for the answer
+        const ask = radioModeRef.current === "push" && text.includes("박스 박스라고");
+        radioRef.current?.say(text, mutedRef.current, ask ? () => radioRef.current?.listen(6000) : undefined);
+      };
+      raceRef.current = race;
+      setLoading(false);
+    });
+    return () => { gone = true; race?.dispose(); raceRef.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meta.id, laps, grid, diff, me.code, runKey, practice, inRoom]);
+
+  // guest room: a socket ticket from /api/multiplayer/ticket, then presence carries our car
+  useEffect(() => {
+    if (!inRoom) return;
+    const room = new Room(roomCode, {
+      name: guestName,
+      team: Math.max(0, TEAMS.findIndex((t) => t.id === me.team)),
+      num: me.num,
+      host: sp.get("host") === "1",
+      ready: false,
+      settings: { circuit: meta.id, laps, practice, tod: startHourRef.current, weather: weatherRef.current },
+    });
+    roomRef.current = room;
+    room.onStatus = setRoomStatus;
+    room.onPlayers = (list) => { roomPlayersRef.current = list; setRoomPlayers(list); };
+    // one timer for the room: our position out, the others' positions into the ghost cars
+    const timer = window.setInterval(() => {
+      const now = raceRef.current?.netState();
+      if (now) room.send(now);
+      room.setIdentity({ settings: { circuit: meta.id, laps, practice, tod: startHourRef.current, weather: weatherRef.current } });
+      raceRef.current?.setRemoteCars(roomPlayersRef.current.map((p) => ({ id: p.id, name: p.name, team: p.team, num: p.num, s: p.s, d: p.d, lap: p.lap })));
+    }, 150);
+    return () => {
+      window.clearInterval(timer);
+      room.close();
+      roomRef.current = null;
+      roomPlayersRef.current = [];
+      setRoomPlayers([]);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inRoom, roomCode, guestName, meta.id]);
+
+  useEffect(() => () => visionRef.current?.stop(), []);
+
+  useEffect(() => {
+    const radio = radioRef.current!;
+    radio.onStatus = setRadioStatus;
+    radio.onSpeaking = (on) => raceRef.current?.audio?.duck(on);
+    radio.onCommand = (cmd, text) => {
+      if (checkRef.current === "voice") return; // the radio check before the start handles it
+      setHeard({ text: text || (cmd === "box" ? "박스 박스" : "취소"), t: performance.now() });
+      if (cmd === "box") playBoxBox(mutedRef.current);
+      const reply = raceRef.current?.requestPit(cmd === "box") ?? "";
+      if (reply) radio.say(reply, mutedRef.current);
+    };
+    return () => radio.stop();
+  }, []);
+
+  useEffect(() => {
+    const radio = radioRef.current!;
+    // 계속 듣기 opens the microphone once and keeps it open; 무전 버튼 opens it only from the
+    // button. Turning on the lights no longer closes a microphone that was already on.
+    if (!radioOn) radio.stop();
+    else if (radioMode === "always") radio.start();
+  }, [radioOn, radioMode, hud?.phase]);
+
+  // what the microphone heard fades after a few seconds
+  useEffect(() => {
+    if (!heard) return;
+    const t = setTimeout(() => setHeard(null), 3500);
+    return () => clearTimeout(t);
+  }, [heard]);
+
+  // input: keyboard + camera, every frame
+  useEffect(() => {
+    let raf = 0, last = performance.now(), kSteer = 0, visT = 0, visKey = "";
+    const down = (e: KeyboardEvent) => {
+      keys.current[e.code] = true;
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
+      if (e.code === "KeyC") raceRef.current?.toggleCamera();
+      if (e.code === "KeyR") raceRef.current?.resetCar();
+      if (e.code === "KeyM") setMuted((m) => !m);
+      if (e.code === "KeyP") { const reply = raceRef.current?.requestPit(); if (reply && radioOnRef.current) radioRef.current?.say(reply, mutedRef.current); }
+      if (e.code === "Enter") goRef.current();
+      if (e.code === "KeyV" && !e.repeat) talkRef.current();
+    };
+    const up = (e: KeyboardEvent) => { keys.current[e.code] = false; };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    let revHold = 0;
+    // A plugged-in or paired gamepad drives the same inputs as the keyboard: left stick steers,
+    // RT / A accelerates, LT / B brakes, Y opens DRS, LB asks for the pits, X changes the view.
+    const padPrev = { pit: false, camera: false, reset: false };
+    const padRead = () => {
+      let pads: (Gamepad | null)[] = [];
+      try { pads = navigator.getGamepads ? navigator.getGamepads() : []; } catch { return null; }
+      let gp: Gamepad | null = null;
+      for (const p of pads) if (p && p.connected && p.mapping === "standard") { gp = p; break; }
+      if (!gp) for (const p of pads) if (p && p.connected) { gp = p; break; }
+      if (!gp) return null;
+      const value = (i: number) => gp!.buttons[i]?.value ?? 0;
+      const held = (i: number) => (gp!.buttons[i]?.pressed ?? false) || value(i) > 0.5;
+      const dead = 0.14;
+      const raw = gp.axes[0] ?? 0;
+      const moved = Math.abs(raw) < dead ? 0 : (Math.abs(raw) - dead) / (1 - dead);
+      const steer = Math.sign(raw) * Math.pow(moved, 1.5);
+      return {
+        steer,
+        throttle: Math.max(value(7), held(0) ? 1 : 0),
+        brake: Math.max(value(6), held(1) ? 1 : 0),
+        drs: held(3),
+        pit: held(4),
+        camera: held(2),
+        reset: held(8),
+      };
+    };
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const r = raceRef.current;
+      if (!r) return;
+      const k = keys.current;
+      const left = k.ArrowLeft || k.KeyA, right = k.ArrowRight || k.KeyD;
+      const gas = k.ArrowUp || k.KeyW, brk = k.ArrowDown || k.KeyS || k.Space;
+      const kt = (right ? 1 : 0) - (left ? 1 : 0);
+      const keyStep = dt * (kt ? 4 : 6);
+      kSteer += Math.max(-keyStep, Math.min(keyStep, kt - kSteer));
+      const vision = visionRef.current, v = vision?.state;
+      // while waiting on the grid and under the lights, whatever the hands hold is straight ahead
+      if (vision) vision.centering = r.phase === "racing" || r.phase === "finished" ? "slow" : "fast";
+      checkTick.current(dt);
+      // holding the brake at a standstill selects reverse, like a road car's automatic
+      revHold = brk && !gas && r.playerSpeed < 0.4 ? revHold + dt : brk && revHold > 0.45 ? revHold : 0;
+      // On keys and touch the car is driven, not driven for you: no automatic throttle and no
+      // automatic steering, even with the assist setting on. That assist only helps the hands.
+      const manual = control === "keyboard";
+      let steer = kSteer, throttle = gas ? 1 : 0, brake = brk ? 1 : 0, auto = assist && !manual && !gas, reverse = revHold > 0.45;
+      // Blend the tracker samples into a smooth wheel movement. Clearly tracked
+      // two-handed turns respond faster while small corrections keep the same damping.
+      if (v?.ready && Number.isFinite(v.steer)) {
+        const st = wheel.current;
+        const want = Math.max(-1, Math.min(1, v.steer));
+        const firmTurn = v.source === "hands" && Math.abs(want) > 0.15;
+        const follow = 1 - Math.exp(-dt * (firmTurn ? 31 : 24));
+        const next = st.s + (want - st.s) * follow;
+        // a single glitched reading cannot swing the whole wheel in one frame
+        const step = Math.max(0.03, dt * (firmTurn ? 7.5 : 5.5));
+        st.s = want === 0 && Math.abs(next) < 0.004 ? 0 : Math.max(st.s - step, Math.min(st.s + step, next));
+      }
+      if (v?.ready && !left && !right) {
+        steer = Math.max(-1, Math.min(1, wheel.current.s));
+        // An open hand with the fingers down (the back of the hand toward the camera) is the
+        // brake, and it stays on for as long as the hand is held like that.
+        if (v.brake) { brake = 1; throttle = 0; auto = false; }
+        else if (v.source === "none" && v.lostFor > 700) { auto = false; throttle = 0; brake = Math.max(brake, 0.25); }
+      } else if (!v?.ready && control === "keyboard" && !assist) {
+        auto = false;
+      }
+      if (reverse) auto = false;
+      // the pad only takes over when it is actually being used, so a resting controller never
+      // fights the hands or the keys
+      const pad = padRead();
+      if (pad) {
+        if (pad.pit && !padPrev.pit) { const reply = r.requestPit(); if (reply && radioOnRef.current) radioRef.current?.say(reply, mutedRef.current); }
+        if (pad.camera && !padPrev.camera) r.toggleCamera();
+        if (pad.reset && !padPrev.reset) r.resetCar();
+        padPrev.pit = pad.pit; padPrev.camera = pad.camera; padPrev.reset = pad.reset;
+      }
+      const padLive = !!pad && (Math.abs(pad.steer) > 0.02 || pad.throttle > 0.02 || pad.brake > 0.02);
+      if (pad) {
+        if (padLive) {
+          steer = pad.steer;
+          throttle = pad.throttle;
+          brake = pad.brake;
+          auto = false;
+        }
+        // holding the brake at a standstill reverses, exactly like the keyboard
+        if (padLive && pad.brake > 0.5 && pad.throttle < 0.05 && r.playerSpeed < 0.4) {
+          revHold += dt;
+          reverse = revHold > 0.45;
+        } else if (padLive) {
+          revHold = 0;
+          reverse = false;
+        }
+      }
+      r.input.steer = steer;
+      r.input.throttle = throttle;
+      r.input.brake = brake;
+      r.input.reverse = reverse;
+      r.input.auto = auto;
+      r.input.steerAssist = assist && !manual && !(v?.ready && v.source === "none" && v.lostFor > 700);
+      // DRS is held while the open hand is up, and the engine decides whether it may open.
+      // The touch button writes its own flag, so a tap never steers the car (K is steering too).
+      r.input.drs = !!(v?.ready && v.drs) || !!k.DRS || (control === "keyboard" && !!k.KeyD) || !!pad?.drs;
+      // re-render the page only when one of the few values it shows actually changed, not ten
+      // times a second: a full re-render of the HUD is what makes a fast frame look jerky
+      if (v?.ready && now - visT > 180) {
+        visT = now;
+        const key = `${v.hands}|${v.source}|${v.gesture}|${v.drs}|${v.lostFor > 700}|${v.quality.light}|${v.quality.distance}|${Math.round(v.quality.twoHands * 4)}|${Math.round(v.fps / 5)}`;
+        if (key !== visKey) {
+          visKey = key;
+          setVis({ hands: v.hands, source: v.source, gesture: v.gesture, drs: v.drs, fps: v.fps, lostFor: v.lostFor, quality: { ...v.quality } });
+        }
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assist, control]);
+
+  useEffect(() => { raceRef.current?.audio?.mute(muted); }, [muted]);
+
+  function setTire(c: Compound) {
+    setTireState(c);
+    raceRef.current?.setTire(c);
+  }
+
+  async function startCamera() {
+    if (visionRef.current?.state.ready) return true;
+    setCam("loading");
+    try {
+      const v = new Vision();
+      visionRef.current = v;
+      await v.start(setCamMsg);
+      v.setSensitivity(sens);
+      setCam("on");
+      setCamMsg("");
+      return true;
+    } catch (e) {
+      visionRef.current = null;
+      setCam("error");
+      const err = e as DOMException;
+      setCamMsg(
+        err?.name === "NotAllowedError"
+          ? "카메라 권한이 막혀 있어요. 주소창의 카메라 아이콘에서 허용한 뒤 다시 눌러 주세요."
+          : err?.name === "NotFoundError"
+            ? "연결된 카메라를 찾지 못했어요. 카메라를 연결하거나 키보드로 달려 주세요."
+            : "카메라를 켜지 못했어요. 이 화면을 새 창으로 열어 다시 시도해 주세요.",
+      );
+      return false;
+    }
+  }
+
+  function begin() {
+    const r = raceRef.current;
+    if (!r || r.phase !== "grid") return;
+    stopMusic();
+    r.enableAudio();
+    r.audio?.mute(muted);
+    if (practice) r.startPractice();
+    // a guest room drops the lights on a fixed clock so every screen starts together
+    else r.startLights(inRoom);
+    // Once the microphone is on it stays on: closing it when the race started was what made the
+    // pit call need a button press at 300 km/h. (무전 버튼 mode still opens only from the button.)
+    if (!radioOn) radioRef.current?.stop();
+    else if (radioMode === "always") radioRef.current?.start();
+  }
+
+  const voiceCheck = radioOn && radioStatus !== "unsupported";
+
+  // one press: camera on -> hold the wheel once -> radio check -> lights
+  async function go() {
+    if (check || raceRef.current?.phase !== "grid") return;
+    raceRef.current?.enableAudio(); // unlock sound while this still counts as a click
+    // the intro theme keeps playing through the camera and radio checks; begin() fades it out
+    // once the race screen is actually up
+    if (control === "camera") {
+      if (cam === "loading") return;
+      if (cam !== "on" && !(await startCamera())) return;
+      poseHold.current = 0;
+      poseDone.current = false;
+      setPoseProgress(0);
+      setCheck("pose");
+      return;
+    }
+    if (voiceCheck) { setCheck("voice"); return; }
+    begin();
+  }
+
+  function afterPose() {
+    if (radioOnRef.current && radioRef.current!.status !== "unsupported") setCheck("voice");
+    else { setCheck(null); beginRef.current(); }
+  }
+
+  function startNow() {
+    setCheck(null);
+    radioRef.current!.onHeard = undefined;
+    beginRef.current();
+  }
+
+  // grip check: both fists seen for a moment = that is straight ahead
+  const poseHold = useRef(0);
+  const poseDone = useRef(false);
+  const [poseProgress, setPoseProgress] = useState(0);
+  const checkRef = useRef<Check>(null);
+  checkRef.current = check;
+  const afterPoseRef = useRef(afterPose);
+  afterPoseRef.current = afterPose;
+  const checkTick = useRef((_dt: number) => {});
+  checkTick.current = (dt) => {
+    if (checkRef.current !== "pose" || poseDone.current) return;
+    const v = visionRef.current?.state;
+    const ok = !!v && v.hands === 2 && v.gesture === "drive";
+    // the tracker drops a frame here and there, so the hold fills quickly and drains slowly: the
+    // pose counts as soon as the hands have been seen long enough, without pressing anything
+    poseHold.current = Math.max(0, poseHold.current + (ok ? dt * 1.25 : -dt * 0.7));
+    const p = Math.min(1, poseHold.current / 1.2);
+    setPoseProgress((old) => (Math.abs(old - p) > 0.04 || (p === 1) !== (old === 1) ? p : old));
+    if (p >= 1) {
+      // straight on to the radio check (or the lights): no "건너뛰기" press needed
+      poseDone.current = true;
+      visionRef.current?.calibrate();
+      setTimeout(() => afterPoseRef.current(), 400);
+    }
+  };
+
+  // radio check: the engineer calls, the driver answers "박스 박스" - the same words that call
+  // the car in during the race, so the test proves the pit call itself works on this device
+  const [voiceTest, setVoiceTest] = useState<VoiceTest>(VOICE_TEST0);
+  useEffect(() => {
+    if (check !== "voice") return;
+    const radio = radioRef.current!;
+    let done = false, misses = 0, t = 0, t2 = 0;
+    const intro = "라디오 체크. 잘 들리면 박스 박스라고 말해 보세요.";
+    setEngineer(intro);
+    setVoiceTest(VOICE_TEST0);
+    radio.keepOpen = true;
+    radio.start();
+    radio.say(intro, mutedRef.current);
+    // the engineer no longer speaks out loud, so nothing has to be muted before listening
+    radio.hush();
+    const quiet = window.setTimeout(() => setVoiceTest((v) => (v.heard ? v : { ...v, quiet: true })), 12000);
+    const answer = (line: string, spoken = line) => { setEngineer(line); radio.say(spoken, mutedRef.current); };
+    radio.onHeard = (text, final, cmd) => {
+      if (done) return;
+      if (cmd === "box") {
+        done = true;
+        playBoxBox(mutedRef.current);
+        setVoiceTest((v) => ({ ...v, heard: text, state: "ok", quiet: false }));
+        // heard: close the microphone now so the reply already plays with clean sound
+        radio.keepOpen = false;
+        if (radioModeRef.current === "push") radio.stop();
+        const reply = practice
+          ? "박스 박스, 확인! 잘 들려요. 달리다가 이렇게 말하면 피트로 불러요. 나가도 좋아요."
+          : "박스 박스, 확인! 잘 들려요. 레이스 중에 이렇게 말하면 피트로 불러요. 곧 신호 들어갑니다.";
+        let gone = false;
+        const go = () => { if (gone) return; gone = true; setCheck(null); beginRef.current(); };
+        setEngineer(reply);
+        radio.say(reply, mutedRef.current, () => { t = window.setTimeout(go, mutedRef.current ? 2600 : 350); });
+        t2 = window.setTimeout(go, 9000); // in case the browser never reports the end of the speech
+        return;
+      }
+      if (cmd === "cancel") {
+        setVoiceTest((v) => ({ ...v, heard: text, state: "cancel", quiet: false }));
+        answer("취소도 잘 알아들었어요. 이번엔 박스 박스라고 해 보세요.");
+        return;
+      }
+      setVoiceTest((v) => ({ ...v, heard: text, state: final ? "miss" : "listening", quiet: false, misses: final ? misses + 1 : misses }));
+      if (!final) return;
+      misses++;
+      if (misses >= 3) answer("마이크는 잘 들려요. 박스 박스가 잘 안 되면 달리는 중에 P 키나 피트 버튼을 써도 돼요.");
+      else answer(`“${text.trim()}”(으)로 들렸어요. 박스 박스, 또박또박 한 번 더요.`, "잘 못 알아들었어요. 박스 박스, 한 번 더요.");
+    };
+    return () => { radio.onHeard = undefined; radio.keepOpen = false; clearTimeout(t); clearTimeout(t2); clearTimeout(quiet); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [check]);
+
+  function rerollWeather() {
+    const w = randomWeather(desert, weather);
+    setWeatherState(w);
+    raceRef.current?.setWeather(w);
+  }
+
+  function rerollTime() {
+    const h = randomStartHour();
+    setStartHour(h);
+    raceRef.current?.setStartHour(h);
+  }
+
+  function pitButton() {
+    const reply = raceRef.current?.requestPit();
+    if (reply && radioOn) radioRef.current?.say(reply, muted);
+  }
+
+  function restart() {
+    setHud(null);
+    // a room starts together: after a race everybody presses 준비 again
+    setMyReady(false);
+    roomRef.current?.setReady(false);
+    setRunKey((k) => k + 1);
+  }
+
+  async function copyRoom() {
+    try {
+      await navigator.clipboard.writeText(roomCode);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch { /* the code is on screen to type out anyway */ }
+  }
+
+  const goRef = useRef(go);
+  goRef.current = go;
+  const beginRef = useRef(begin);
+  beginRef.current = begin;
+
+  // guest room: everybody on the grid presses 준비, and the start lights come on for everyone
+  const roomSize = roomPlayers.length + 1;
+  const readyCount = roomPlayers.filter((p) => p.ready).length + (myReady ? 1 : 0);
+  const allReady = inRoom && myReady && roomPlayers.every((p) => p.ready);
+  const [countdown, setCountdown] = useState(0);
+
+  function toggleReady() {
+    const next = !myReady;
+    if (next) {
+      raceRef.current?.enableAudio(); // this click is the one that unlocks race sound
+      if (control === "camera" && cam !== "on") void startCamera();
+    }
+    setMyReady(next);
+    roomRef.current?.setReady(next);
+  }
+
+  // A guest room starts together: every browser sees the last 준비 within one presence round
+  // (about 150 ms), so one shared 4.5-second countdown starts the field at the same moment, and
+  // the lights themselves run on a fixed clock (startLights(true)) instead of a random beat.
+  useEffect(() => {
+    if (!allReady || loading || check || raceRef.current?.phase !== "grid") {
+      setCountdown(0);
+      return;
+    }
+    let left = 4.5;
+    setCountdown(left);
+    const timer = window.setInterval(() => {
+      left = Math.max(0, left - 0.1);
+      setCountdown(left);
+      if (left > 0) return;
+      window.clearInterval(timer);
+      beginRef.current();
+    }, 100);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allReady, loading, check]);
+  const talkRef = useRef(talk);
+  talkRef.current = talk;
+  const phase = hud?.phase ?? "grid";
+  // The lights go out: take the hands exactly as they are held now as straight ahead and drop
+  // whatever steering was left over from the start checks, so the wheel answers from the first metre.
+  useEffect(() => {
+    if (phase !== "lights" && phase !== "racing") return;
+    // The hands are read again the moment the start lights come on, and once more as they go out:
+    // whatever the driver is holding under the lights becomes straight ahead, so the wheel is
+    // level from the first metre instead of keeping the angle the pre-race check happened to see.
+    wheel.current.s = 0;
+    visionRef.current?.calibrate();
+  }, [phase]);
+  const pit = hud?.pit;
+  const listening = radioOn && radioStatus === "listening";
+  const player = hud?.tower.findIndex((t) => t.player) ?? -1;
+  const camReady = cam === "on";
+
+  // The HUD is drawn for a big desktop window. On a shorter or smaller browser window it covered
+  // the track and the bottom row (map, wheel, camera) fell past the edge, so it is scaled to the
+  // real visible box: full size on a 1700×1000 window and down to 72% on a small one.
+  const [vp, setVp] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const read = () => {
+      const v = window.visualViewport;
+      setVp({ w: Math.round(v?.width ?? window.innerWidth), h: Math.round(v?.height ?? window.innerHeight) });
+    };
+    read();
+    window.addEventListener("resize", read);
+    window.addEventListener("orientationchange", read);
+    window.visualViewport?.addEventListener("resize", read);
+    return () => {
+      window.removeEventListener("resize", read);
+      window.removeEventListener("orientationchange", read);
+      window.visualViewport?.removeEventListener("resize", read);
+    };
+  }, []);
+  const uiScale = vp.w ? Math.max(0.72, Math.min(1, vp.w / 1700, vp.h / 1000)) : 1;
+
+  const view = { COMPOUNDS, LEVELS, WEATHER, afterPose, allReady, assist, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, toggleReady, uiScale, vis, visionRef, voiceCheck, voiceTest, vp, weather };
+  return (
+    <RaceCtx.Provider value={view}>
+      <RaceView />
+    </RaceCtx.Provider>
+  );
+}

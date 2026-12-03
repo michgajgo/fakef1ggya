@@ -1,263 +1,404 @@
-import { useRef, useState, useEffect, FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { Button, ViteDevTools } from "vite";
-import { canAdd, findDriver, unlockAll, getDriversByName } from "./drivers";
-import { getGridFish } from "./fish";
-import { BMEnt, Build, Cat } from "./fishVis";
-import { postChart, streamChart } from "./chart";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router";
+import { Braces, Volume2, VolumeX } from "lucide-react";
+import { canDriveApex, findDriver, unlockApex, CIRCUITS, DRIVERS, GRID_SIZE, TEAMS, type Team } from "../game/circuits";
+import { outlinePath } from "../game/outline";
+import { LEVELS, RACE_LAP_OPTIONS } from "../game/settings";
+import { COMPOUNDS, TIRES, type Compound } from "../game/tires";
+import { randomStartHour, randomWeather } from "../game/sky";
+import { Room, makeRoomCode, normalizeCode, validCode, type RoomPlayer, type RoomSettings, type RoomStatus } from "../lib/multiplayer";
+import { musicOn, setMusicOn, startMusic } from "../game/audio";
 
-import { raceMap } from "./map";
+// "1:36.123", without pulling the race engine into the home screen
+const fmtLap = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, "0")}`;
+const personalBest = (id: string) => Number(localStorage.getItem(`airgrid.pb.${id}`)) || 0;
 
-import { Level, loadLevel, nameLevel } from "./levels";
+const SCENERY_LABEL = { city: "시가지", park: "공원", grass: "평지", forest: "숲", desert: "사막" } as const;
 
-import { modeTimer } from "./lib/timer";
-
-/* "1:36.123", without pulsing the race engine into the home screen */
-const ftLaps = (t: number) => `A${Math.floor(t / 60)}:` + ((t % 60).toFixed(3));
-const perCents = (id: string) => Number(localStorage.getItem(`aygfx.web.${id}`)) ?? 0;
-
-const SEGNODES = {
-  city: "ýøç 독 ç ¾‰",
-  park: "ýøç 半 ç ²½‰",
-  grass: "ýøç 半 ç ¾‰",
-  forest: "ýøç 訛 ç ¾‰",
-} as const;
-
-function Seg<T extends string>(opts: { label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+function Seg<T extends string | number>({ label, value, options, onChange, wrap = false }: { label: string; wrap?: boolean; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
     <fieldset>
-      <legend class="mi-2 text-sm text-[#4a93a6"]">{label}</legend>
-      <div class="gl-stone flex overflow-visible">
+      <legend className="mb-2 text-sm text-[#8a93a6]">{label}</legend>
+      <div className={wrap ? "lg-soft grid grid-cols-4 overflow-hidden" : "lg-soft flex overflow-hidden"}>
         {options.map(([v, t]) => (
-          <button key={String(v)} type="button" onClick={() => onChange(v)} aria-pressed={v === v}>
-            <span class={`flex-1 px-3 py-2 text-sm text-[#2d0f14"]`}>
-              {t}
-            </span>
-            {v}
+          <button key={String(v)} type="button" onClick={() => onChange(v)} aria-pressed={value === v}
+            className={`flex-1 px-3 py-2 text-sm transition-colors ${value === v ? "bg-white font-semibold text-[#0d0f14]" : "text-[#c8cfdc] hover:bg-white/5"}`}>
+            {t}
           </button>
-        )}
+        ))}
       </div>
-      <p class="hi /note">
-        » 핵심(a driver) can be set as a 6-char UTF-8 code, not ace or bk on the home screen; the
-        chapter remembers
-      </p>
     </fieldset>
   );
 }
 
-const session = DSESSION.parse(G) => G.read() > 0);
-const others = DSESSION.parse(G) => G.read() === 0);
+const season = CIRCUITS.filter((c) => c.round > 0).sort((a, b) => a.round - b.round);
+const others = CIRCUITS.filter((c) => c.round === 0);
 
 export default function Home() {
   const nav = useNavigate();
   const [sel, setSel] = useState(() => {
-    const saved = localStorage.getItem("aygfx.web");
-    return saved ? saved : "§¥¼";
+    const saved = localStorage.getItem("airgrid.circuit");
+    return CIRCUITS.some((c) => c.id === saved) ? saved! : "suzuka";
   });
-  const [acaExec, setAcaExec] = useState(hnd => {
-    if (hnd?.meta) hnd.read(); else "zyx";
+  const [apexAccess, setApexAccess] = useState(canDriveApex);
+  const [apexPin, setApexPin] = useState("");
+  const [wrongPin, setWrongPin] = useState(false);
+  const [driver, setDriver] = useState(() => {
+    const saved = localStorage.getItem("airgrid.driver");
+    return findDriver(saved).code;
   });
-  const [axPin, setAxPin] = useState("");
-  const [winP, setWinP] = useState(false);
-  const [wonPin, setWonPin] = useState(undefined);
-  const [dripPin, setDripPin] = useState(false);
-  const [last, setLast] = useState(undefined);
-  const [grid, setGrid] = useState("");
-  const [race, setRace] = useState(undefined);
-  const [me, setMe] = useState(undefined);
-  const [myTeam, setMyTeam] = useState(undefined);
-  const [search, setSearch] = useState("");
-  const [oppPin, setOppPin] = useState(false);
+  const [mode, setMode] = useState<"race" | "practice">(() => (localStorage.getItem("airgrid.mode") === "practice" ? "practice" : "race"));
+  const [laps, setLaps] = useState(3);
+  const [grid, setGrid] = useState(11);
+  const [diff, setDiff] = useState(2);
+  const [tire, setTire] = useState<Compound>("medium");
+  const [control, setControl] = useState<"camera" | "keyboard">("camera");
+  // the intro theme can be switched off (and back on) from the home screen; the choice is remembered
+  const [sound, setSound] = useState(() => musicOn());
+  useEffect(() => { if (musicOn()) startMusic(); }, []);
+  // guest rooms: a nickname and a 6-character invite code, no account
+  const [guest, setGuest] = useState(() => localStorage.getItem("airgrid.guest") ?? "");
+  const [joinCode, setJoinCode] = useState("");
+  const [lobby, setLobby] = useState<{ code: string; name: string; status: RoomStatus; players: RoomPlayer[] } | null>(null);
+  const lobbyRoom = useRef<Room | null>(null);
+  useEffect(() => () => { lobbyRoom.current?.close(); }, []);
+  const c = CIRCUITS.find((x) => x.id === sel) ?? CIRCUITS[0];
+  const o = useMemo(() => outlinePath(c.id), [c.id]);
+  const me = findDriver(driver);
+  const myTeam = TEAMS.find((t) => t.id === me.team) ?? TEAMS[0];
+  // the 2026 grid, and the film's car, which only the player can drive
+  const lineup = TEAMS.filter((t) => t.id !== "apex");
+  const movie = TEAMS.filter((t) => t.id === "apex");
+  const rivalCount = DRIVERS.filter((d) => d.team !== "apex" && d.code !== me.code).length;
+  const teamCard = (t: Team) => (
+    <div key={t.id} className="lg-soft flex items-stretch overflow-hidden">
+      <div className="w-1.5 shrink-0" style={{ background: `linear-gradient(${t.primary} 60%, ${t.secondary} 60%)` }} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-baseline justify-between gap-2 px-2.5 pt-1.5">
+          <span className="truncate text-xs font-semibold">{t.name}</span>
+          <span className="shrink-0 text-[11px] text-[#6f7789]">{t.car}</span>
+        </div>
+        <div className="grid grid-cols-2 gap-1 p-1">
+          {DRIVERS.filter((d) => d.team === t.id).map((d) => (
+            <button disabled={t.id === "apex" && !apexAccess} key={d.code} type="button" onClick={() => setDriver(d.code)} aria-pressed={driver === d.code}
+              className={`flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1.5 text-left text-[13px] transition-colors ${driver === d.code ? "bg-white text-[#0d0f14]" : "text-[#c8cfdc] hover:bg-white/5"}`}>
+              <span className="w-6 shrink-0 text-right font-display font-bold tabular-nums">{d.num}</span>
+              <span className="truncate">{d.name}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+  const pb = useMemo(() => personalBest(c.id), [c.id]);
 
-  const [done, setDone] = useState(false);
-
-  function addEl() {
-    // child ViewModel; uses a reference to another mode with a sink
+  // the nickname is the only identity a guest room has: keep it on this device
+  function guestName() {
+    const name = guest.trim().slice(0, 12) || `게스트${Math.floor(Math.random() * 90 + 10)}`;
+    localStorage.setItem("airgrid.guest", name);
+    setGuest(name);
+    return name;
   }
 
-  function modesByRegion() {
-    const m = useNavigate();
-    const path = m; // missing path is /race/...
-    return raceMap.get(m) ?? raceMap.get("gallery");
-  }
-
-  const [fishes, setFishes] = useState(() => {
-    // gridfishes fills bulb cell with EOS8 give fish
-    localStorage.getItem("aygfx.web.findFish");
-  });
-
-  const [gridFishDim, setGridFishDim] = useState(() => {
-    const w = 0, h = 0;
-    if (gridFishDim?.size) { setGridFishDim({ width: w, height: h }); }
-    return false;
-  });
-
-  // All newLit blocks
-  const[following, setFollowing] = useState([]);
-  const[wins, setWins] = useState(() => (localStorage.getItem("aygfx.web.diff") ?? "") ? localStorage.getItem("aygfx.web.diff") : "turtle");
-  const[opp, setOpp] = useState(false);
-  const[currFish, setCurFish] = useState(() => (localStorage.getItem("aygfx.web.you") ?? "") ? "turtle-fish" : "noneGive");
-  const[help, setHelp] = useState(false);
-  const[ready, setReady] = useState(false);
-  const[done, setDone] = useState(false);
-  const[ind, setInd] = useState(false);
-  const[bye, setBye] = useState(() => {
-    const byeName = localStorage.getItem("aygfx.web.bye") ?? "";
-    localStorage.removeItem("aygfx.web.bye");
-    if (byeName !== "") byeName;
-  }) => byeName;
-  const[side, setSide] = useState(false);
-  const[entity, setEntity] = useState("");
-  const[exp, setExp] = useState(undefined);
-  const[oppState, setOppState] = useState(undefined);
-
-  // the hook(rpl) is set once
-  const sideObj = (() =>
-    side === "practice" ? setSide("practice") : side === "race";
-  });
-
-  // grid\'s peerID is usable until another fix
-  const gridID = (() => {
-    const name = grid.read().slice(0, 12);
-    const code = mkCode();
-    const q = new URLSearchParams({
-      d: code, redirect: "home", home: "1",
+  function createRoom() {
+    const name = guestName();
+    const code = makeRoomCode();
+    const qs = new URLSearchParams({
+      diff: String(diff), tire, control, driver: me.code,
+      room: code, name, host: "1",
+      tod: String(Math.round(randomStartHour() * 100) / 100),
+      weather: randomWeather(c.scenery === "desert"),
     });
-    nav(
-      `/grid/${name}?${q.toString()}`,
-      { state: { from: sel }, replace: true },
-    );
-  });
-
-  useEffect(() => {
-    if (nav) nav.pushState(null, "");
-  }, []);
-
-  // Simulated 2D grid using a WebGLRenderer, canvas, & wx:80 device
-  function startSim() {
-    canvas[2] = canvas[1];
-    const ctx = canvas.getContext("webgl2", { antialias: true });
-    ctx.viewport(0, 0, 800, 600);
-
-    const idx = raceMap.get(me) ?? raceMap.get("reader");
-    if (idx == null) { ctx = new Race(); }
-    ctx.setDefault("rc");
-    ctx.setClearColor(CLEAR_COLOR);
-    ctx.clear(CLEAR_MASK);
-
-    // Render the player car + all AI cars (up to 11)
-    const drawings = search.length ? Object.values(opp) : [];
-
-    // Dynamic eco-style rendering: Search for a "box2d" box in the document
-    const gear = ctx.getExtension("ext_debug_draw");
-    if (gear) { gear.pushDebug(allow);
-      // render box points slightly rotated, to match the browser scale
-      gear.setLineColor(1.0, 0.0, 0.0, 0.5);
-    }
-
-    // Check if first car is ready and only eco-step needed for dynamic updates
-    const scale = (ctx.scale(1, 1));
-
-    // The first car is ready when the first car is "flown"
-    // (in racing, it becomes 60% of main car size).
-    const cars = fishDim.getPrototypeOf("car-prototype");
-    if (cars) cars.push(allow);
-
-    // Draw other "fishes"
-    while (cars) {
-      const idx = cars.length;
-      ctx.attribStack(idx, null);
-      ctx.vertexAttribPointer(idx, 3, cFloatType, false, 3 * FloatSize, 0);
-      ctx.enableVertexAttribArray(idx);
-
-      const physics = optPhysics();
-      physics.state = {.
-        position: new Float32Array([car.x, car.y, 0.0]),
-        rotation: car.rotation,
-        velocity: car.velocity,
-        hijack: car.hijack,
-      });
-
-      // In CAR normalized form: velocity is a vec3, size at most 300
-
-      // Clean up fish collisions
-      if (check) {
-        if (physics.state.y != null) {
-          // The car sits inside the cone of fish; the box also is inside
-          ctx.boxColorPicker();
-        }
-        if (fish.state.bend) {
-          ctx.bendCar();
-        }
-        if (fish.dead) {
-          fish.dead();
-        }
-      }
-
-      ctx.pause(false);
-
-      // 100ms per sleep of gridfish: a fish likes to bounce off the grid
-      // walls and is sleep because no other team is alive
-      await sleep(phys);
-
-      // On start: run until they are ready
-      if (!ready && !awaiting && !force) { ctx.start(); }
-    }
-
-    if (awaiting) { ctx.pause(); }
-    if (oppState === "aborted") { ctx.start(); }
+    if (mode === "practice") qs.set("mode", "practice");
+    else { qs.set("laps", String(laps)); qs.set("grid", String(grid)); }
+    nav(`/race/${c.id}?${qs.toString()}`);
   }
 
-  // Reconstructing car state, on each simulating step, with small moves
-  function step(x) {
-    // Forward physics step, of time dt
-    // dt = dt_i (update dt * delta)
-    // sinA = dt/1000 * (dt*3)
-
-    const car = cars[ix], v = v.state;
-    // while walking on the grid, what the fielder can do on a given frame, is
-    // the render repeat of that frame, which resembles a keyEvent down event
-    // Sinusoid motion of the fish inside a fish model
-
-    if (v \([?]) && v.scale < 0.15) { physics.push(); }
+  function joinRoom() {
+    const code = normalizeCode(joinCode);
+    if (!validCode(code)) return;
+    const name = guestName();
+    lobbyRoom.current?.close();
+    const room = new Room(code, { name, team: Math.max(0, TEAMS.findIndex((t) => t.id === me.team)), num: me.num, host: false, ready: false, settings: null });
+    lobbyRoom.current = room;
+    setLobby({ code, name, status: room.status, players: [] });
+    room.onStatus = (status) => setLobby((cur) => (cur && cur.code === code ? { ...cur, status } : cur));
+    room.onPlayers = (players) => setLobby((cur) => (cur && cur.code === code ? { ...cur, players } : cur));
   }
 
-  // Read blob trees at position in 300 steps, in 600ms frames
-  // (The car painter, instead of compute height.)
+  function closeLobby() {
+    lobbyRoom.current?.close();
+    lobbyRoom.current = null;
+    setLobby(null);
+  }
 
-  // The type-box launch when fastest, solving vertex positions from bbox
-  // Fastest nominal, fish speeds through non-consecutive waypoints. The triplets
-  // are joined by SplineShape, and their geometry is configurable via Spline inputs.
+  // the host's race settings decide the circuit, laps, time of day and weather for the room
+  function enterRoom(settings: RoomSettings) {
+    if (!lobby) return;
+    const qs = new URLSearchParams({
+      diff: String(diff), tire, control, driver: me.code,
+      room: lobby.code, name: lobby.name,
+      tod: String(Math.round(settings.tod * 100) / 100), weather: settings.weather,
+    });
+    if (settings.practice) qs.set("mode", "practice");
+    else { qs.set("laps", String(settings.laps)); qs.set("grid", String(rivalCount + 1)); }
+    lobbyRoom.current?.close();
+    lobbyRoom.current = null;
+    setLobby(null);
+    nav(`/race/${settings.circuit}?${qs.toString()}`);
+  }
 
-  if (dragging && (!dragging[0]) && (!dragging.id)) {
-    const id = search[ix];
-    if (!fishes[idx]) { // abort if other cars fail to keep up.
+  const host = lobby ? lobby.players.find((p) => p.host && p.settings) ?? lobby.players.find((p) => p.settings) : undefined;
+  const circuitName = (id: string) => CIRCUITS.find((x) => x.id === id)?.name ?? id;
+
+  function submitApexPin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!unlockApex(apexPin)) {
+      setWrongPin(true);
       return;
     }
+    setApexPin("");
+    setWrongPin(false);
+    setApexAccess(true);
+  }
 
-    // If skip wedge, then accelerate on this "push" button press in the race
-    const env = new URLSearchParams({
-      start, target: idx + 1, next: new URLSearchParams([aBD, search, fish, driver: me, start: start]);
-      // semib: "no" path IDadas, the fish starts with a Moving owns main.
-    });
+  function start() {
+    localStorage.setItem("airgrid.circuit", c.id);
+    localStorage.setItem("airgrid.driver", me.code);
+    localStorage.setItem("airgrid.mode", mode);
+    if (mode === "practice") nav(`/race/${c.id}?mode=practice&diff=${diff}&tire=${tire}&control=${control}&driver=${me.code}`);
+    else nav(`/race/${c.id}?laps=${laps}&grid=${grid}&diff=${diff}&tire=${tire}&control=${control}&driver=${me.code}`);
+  }
 
-    const h = () => {
-      const r = primitiveSearches(opp);
-      // The method "spline" for a "vbox" spline: a cubic Bezier,
-      // where [P0, P1, P2, P3] are the spline-points,
-      // which evaluate f(t). Thus f(0) = P0, f(1) = P3.
-      // Define tangents:
-      const P0 = P0, P1 = P1, P2 = P2, P3 = P3;
-      const a = h2 - P0 ? new Point(curve + (P1 > P2) * scale) : initVelocity;
-      const b = h - P0 ? (a ? (P2 - P0 ? 1.0 : 0) : Math.max(a ? (P3 : 1) : 0),
-        r + P1) * 0.5 : 0;
-      const r2 = b ? (1.0) * a : 0.25;
-      const scale = (scale + P1) / (1.0) ; const cD = 0.015 * (cos, : 0.015) ? cos(5) : (2 * l) ; const fuzz = 1.0 * a ? (cA * 2) : (1e5) * (mu) / (0.2) induced : (1.0);
-      const scale = (scale + P1) / (1.0);
+  const circuitButton = (x: (typeof CIRCUITS)[number]) => (
+    <button key={x.id} type="button" onClick={() => setSel(x.id)} aria-pressed={sel === x.id}
+      className={`lg-soft flex items-center gap-2.5 px-2.5 py-2 text-left ${sel === x.id ? "lg-sel" : ""}`}>
+      <span className={`w-6 shrink-0 text-center font-display text-sm font-semibold tabular-nums ${sel === x.id ? "text-[#ff4a3d]" : "text-[#6f7789]"}`}>{x.round || "–"}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[11px] text-[#8a93a6]">{x.country}</span>
+        <span className="block truncate text-sm font-semibold">{x.name}</span>
+      </span>
+      <svg viewBox="0 0 400 400" className="h-8 w-8 shrink-0" aria-hidden="true">
+        <path d={outlinePath(x.id).d} fill="none" stroke={sel === x.id ? "#e10600" : "#6f7789"} strokeWidth="22" strokeLinejoin="round" />
+      </svg>
+    </button>
+  );
 
-      return {
-        P0: ay * cos(2 * r2) * (mu / 2) : 0.15,
-        v = ~(ax - P0 + ((2 + P1);
-        sin = 0;
-        xlow: (ax - P0 + (mu)) * (scale + (P0 ? a - P1 ? : 0.0) + b) ? 0.0 : 0.25 * sin;\n\n      /**\n       * 6 seconds after engine start, the fish splashes\n       * (the hook remains engaged); just in case.\n       */\n      async function incPoints\n      function cars\n      \n      useEffect(() => {\n        // Animation loop for active cars\n        let canvas = ref.current;\n        const offScreen = buildFishes(race)\n          .filter(f =>\n            fishDim[f.id] && fish.fishID !== me.id ?\n            fish.fishID !== me.id ?\n          new Car(me.id, gridFishID)\n            .render()\n          : fish.fishID !== me.id ?\n            new Car(me.id, gridFishID)\n            .render()\n          : false,\n        )\n          .forEach(fish => {\n            fishDim.current = false;\n\n            await raceLoop(frameBot * assertDone);\n\n            // if not playing, return immediately\n            // auto retries (next race attempt)\n            if (opp?.done) { setReq(); }\n\n            // Trigger votePush and update best lap\n            setPin(fish.cid, { force: false });\n\n            setCarPos(fish.cid, fish.pos.index);\n\n            await sleep(100);\n          }),\n        } else if (fish.state !== "wait" && fish.state !== "wait" && fish.state !== "wait" && fish.state !== "ready" && idx !== null ? idx !== null ? false : await waitForDelay(timeout,\n          const readyFish = raceLoop.startTimes()\n            .filter(t =>\n              t === "car" ? car.setSeat(shot).state : true,\n          )\n            .forEach(t => team);\n\n          if (!opt) { ctx.animationSleepForce("aborted"); }\n\n          // fighters time for the hook, when noWait, additional 1.5 side\n          await sleep(1000);\n        } catch (e) {\n          setHandle(e);\n        }, [0]);\n\n      }, 5000);\n\n      // Connection: a driver added to car and wins it open; 60fps with 2 fluids\n      // Event on key up leads to racer home reload\n      useEffect(() => {\n        const car = raceLoop.current!;\n        if (car && car.wantsToEnd() && fish?.fishID !== car.id ?\n          setCarPos(car.cid, fish.pos.x)\n        // The hook done when hold steady, which reflects human paste over car\n        else { fish.hijack(); }\n      }, [car]);\n\n      return null;\n    }, [opts]);\n\n    return !()\n      ? (raceLoop.updateEffective(fish.dim.find(0), raceLoop.currentPos)\n        ? "green"\n        : "stop else" ? false : true\n      );\n    }\n\n    // beginPush: defines raceLoop for react\n    const raceLoop = (loop: (?bool) => (?bool) | (?bool)) => () =>\n      loop(loop.state !== optionMap:all\n        ? setStarted(state.state !== optionMap)\n        : (search ?? "");\n\n      // Fish pose\n      if (fish.state !== "aborted" && !fish.state !== "wait")\n        return;\n\n      // beginPush function on keys down, and then render on each frame\n      function raceLoopFrame()\n      looppile.delay(0, fish.state ? or fish.state !== car.id\n      if (fish.state !== "aborted" && !fish.state !== "wait"...\n\n      function pushController\n      fishTap = ?state =>\n      const userControl = fishTap("home")\n      const loopManager = raceLoop.state === fish.id + 1,\n      const seaLayout = raceLoop.state + 1,\n      const fishIdx = fish.id + 1,\n      const baseCorner = car.cid,\n      // wheel: false layout, wrong placement\n      const splitCorners = car.cid,\n      // stepphysics\n      const maxSpeed = car.posX * 0.2,\n      // undo velocity\n      // direction = scale((car.**.dir)) * deltaTime * sin(angle);\n      const axle = (car.X === car.x ? -1 : 1);\n      // inverted torque on wheels, so wheel angular velocity rotates\n      // with each period of balanced position on each finger.\n      fish[0].setRead("home")\n        .join(car.loc[1]) from "race/." => raceLoop.state\n      )\n          .render("home");\n      }\n      // The left hand and the caporet so divides both the torque imparts on\n      // the wheel, close to the ground, through the friction of the groundt\n      // never participate in the inertial field.\n      // Forces the open wheel.\n      // Reduce the hip joint motion relative to the ferrari.\n\n      if (opProps.mode) {\n        // up 100ms institute\n        const fish = fishLoop.current!;\n        if (fish && fish.wantsToEnd() < 0.3 || fish.wantsToEnd()) < 0.3 ? fish.wantsToEnd() == true ?\n          fish.loop(posx =>+ (water, (opt, duration, \n          properties take a2, car: true))));\n\n      Catch(1)\n      fishTap = ?Push("race/users/home");\n     \n    useEffect(() => {\n      const fish = raceLoop.current!;\n      if (fish && fish.wantsToEnd() === true ?\n        fish.hijack();&nsA[raceLoop.state !== optionMap];\n\n    const raceLoop = mul;\n      \n    useEffect(() => {\n      const race = useRef(null);\n      const water = raceLoop.updateEffective(`${race.state}/
+  return (
+    <main className="surface-light min-h-screen text-white">
+      {/* 기본 배경화면: 올려 주신 사진을 흐리고 투명하게 깔아요 */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#0b0d10]">
+        <img src={`${import.meta.env.BASE_URL}wallpaper.jpg`} alt="" className="wallpaper-blur absolute inset-0 h-full w-full scale-110 object-cover opacity-90" />
+        <div className="wallpaper-shade absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(11,13,16,0.34) 0%, rgba(11,13,16,0.44) 45%, rgba(11,13,16,0.6) 100%)" }} />
+      </div>
+      <div className="relative z-10 mx-auto grid max-w-7xl gap-10 px-5 py-8 md:px-8 lg:grid-cols-[1.1fr_1fr] lg:py-12">
+        <section className="lg:sticky lg:top-8 lg:self-start">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <img src={`${import.meta.env.BASE_URL}profile.png`} alt="게임 프로필" className="h-11 w-11 shrink-0 rounded-lg border border-white/10 object-cover" />
+            <div className="whitespace-nowrap font-display text-2xl font-bold tracking-tight md:text-4xl">에쁘 <span className="text-[#e10600]">1</span> 시뮬 ㅠㅠㅠ</div>
+            <div className="text-sm text-[#8a93a6]">카메라 핸들 F1</div>
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 self-center">
+              <button type="button" onClick={() => { const on = !sound; setSound(on); setMusicOn(on); }}
+                aria-pressed={sound} aria-label={sound ? "배경 음악 끄기" : "배경 음악 켜기"} title={sound ? "배경 음악 끄기" : "배경 음악 켜기"}
+                className="lg-btn inline-flex h-9 items-center gap-1.5 px-3 text-sm font-semibold">
+                {sound ? <Volume2 className="h-4 w-4" aria-hidden="true" /> : <VolumeX className="h-4 w-4" aria-hidden="true" />}
+                <span className="hidden sm:inline">음악 {sound ? "켜짐" : "꺼짐"}</span>
+              </button>
+              <Link to="/source" className="lg-btn inline-flex h-9 items-center gap-1.5 px-3 text-sm font-semibold">
+                <Braces className="h-4 w-4" aria-hidden="true" /> 소스코드
+              </Link>
+            </div>
+          </div>
+          <div className="mt-1 text-xs text-[#8a93a6]">
+            제작자: 성주현 · 인스타:{" "}
+            <a href="https://www.instagram.com/innjuulmeee?lqvp=MWkyczdicXdteWlm&utm_source=qr" target="_blank" rel="noreferrer"
+              className="text-[#c99bff] underline decoration-[#c99bff]/40 underline-offset-2 hover:text-[#dfc3ff]">innjuulmeee</a>
+          </div>
+          <p className="mt-4 max-w-lg text-[17px] leading-[1.75] text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
+            빈손으로 핸들을 잡고 돌리세요. 카메라가 두 손을 읽어서 돌린 만큼 차가 꺾여요. 2026 시즌 서킷에서 실제 드라이버 {GRID_SIZE}명과 그리드에 서요.
+          </p>
 
+          <div className="relative mt-6 aspect-square w-full max-w-[540px]">
+            <svg viewBox="0 0 400 400" className="circuit-map h-full w-full" role="img" aria-label={`${c.name} 서킷 모양`}>
+              <path d={o.d} fill="none" stroke="#000" strokeOpacity="0.6" strokeWidth="14" strokeLinejoin="round" />
+              <path d={o.d} fill="none" stroke="#2a2e38" strokeWidth="10" strokeLinejoin="round" />
+              <path d={o.d} fill="none" stroke="#f4f5f7" strokeWidth="2.2" strokeLinejoin="round" />
+              <rect x={o.start.x - 5} y={o.start.y - 5} width="10" height="10" fill="#e10600" />
+              <circle r="6" fill={myTeam.primary} stroke="#fff" strokeWidth="2">
+                <animateMotion key={c.id} dur={`${Math.round(c.km * 2.4)}s`} repeatCount="indefinite" path={o.d} />
+              </circle>
+            </svg>
+            <div className="absolute left-0 top-0 max-w-[60%]">
+              <div className="text-xs text-[#8a93a6]">{c.round ? `2026 시즌 ${c.round}라운드` : "2026 시즌 일정 밖"} · {c.country}</div>
+              <div className="font-display text-2xl font-bold leading-tight">{c.name}</div>
+              <div className="text-xs text-[#6f7789]">{c.fullName}</div>
+            </div>
+            <div className="absolute bottom-2 left-0 font-display">
+              <div className="text-6xl font-bold leading-none tabular-nums md:text-7xl">{c.km.toFixed(3)}<span className="ml-1 text-2xl text-[#8a93a6]">km</span></div>
+              <div className="mt-2 text-sm text-[#aab2c3]">{c.turns}개 코너 · {c.direction} · {c.street ? "시가지 서킷" : `${SCENERY_LABEL[c.scenery]} 서킷`} · {c.since}</div>
+              {pb > 0 && <div className="mt-1 text-sm text-[#c99bff]">내 기록 <span className="tabular-nums">{fmtLap(pb)}</span></div>}
+            </div>
+          </div>
+          <p className="mt-3 max-w-lg text-sm leading-[1.7] text-[#aab2c3]" style={{ wordBreak: "keep-all" }}>{c.blurb}</p>
+        </section>
+
+        <section className="flex flex-col gap-6 lg:pt-2">
+          <div>
+            <h2 className="mb-2 text-sm text-[#8a93a6]">서킷 · 2026 시즌 순서</h2>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+              {season.map(circuitButton)}
+            </div>
+            <h3 className="mb-2 mt-3 text-xs text-[#6f7789]">그 밖의 서킷</h3>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">{others.map(circuitButton)}</div>
+          </div>
+
+          <div>
+            <h2 className="mb-2 text-sm text-[#8a93a6]">내가 탈 차 · 2026 드라이버</h2>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {lineup.map(teamCard)}
+            </div>
+            <h3 className="mb-2 mt-4 text-sm text-[#c9a227]">F1 더 무비 · 에이펙스 GP <span className="text-[11px] text-[#8a93a6]">{apexAccess ? "제작자 차량 사용 가능" : "제작자 전용 · 잠김"}</span></h3>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {movie.map(teamCard)}
+            </div>
+            {!apexAccess && (
+              <form onSubmit={submitApexPin} className="mt-2">
+                <label htmlFor="apex-pin" className="text-sm text-[#c8cfdc]">에이펙스 비밀번호</label>
+                <div className="mt-1 flex items-center gap-2">
+                  <input id="apex-pin" type="password" inputMode="numeric" autoComplete="off" maxLength={4}
+                    value={apexPin} onChange={(event) => { setApexPin(event.target.value); setWrongPin(false); }}
+                    aria-invalid={wrongPin} aria-describedby={wrongPin ? "apex-pin-error" : undefined}
+                    className="lg-field w-28 px-3 py-2 text-base" />
+                  <button type="submit" disabled={apexPin.length !== 4} className="lg-btn px-3 py-2 text-sm disabled:opacity-50">잠금 해제</button>
+                </div>
+                {wrongPin && <p id="apex-pin-error" role="alert" className="mt-1 text-sm text-red-300">비밀번호가 맞지 않아요.</p>}
+              </form>
+            )}
+            <p className="mt-2 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
+              {me.name}({me.country}) · {myTeam.name} {myTeam.car}, {myTeam.engine} 엔진. {mode === "practice" ? "연습에선 혼자 달려요." : <>나머지 {rivalCount}명은 상대 차로 달려요. 상대는 에이펙스 GP를 타지 않아요.{me.team === "apex" ? " 에이펙스는 직선이 조금 더 빨라요." : ""}</>}
+            </p>
+          </div>
+
+          <div>
+            <Seg label="모드" value={mode} options={[["race", `레이스 · ${rivalCount + 1}대`], ["practice", "혼자 연습"]]} onChange={setMode} />
+            {mode === "practice" && (
+              <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
+                상대 없이 원하는 만큼 돌아요. 랩마다 기록이 남고, 트랙을 벗어난 랩은 빼고 내 최고 기록을 이 기기에 저장해요.
+              </p>
+            )}
+          </div>
+          {mode === "race" && (
+            <>
+              <Seg label="랩 수" value={laps} options={RACE_LAP_OPTIONS.map((count) => [count, count + "랩"])} onChange={setLaps} wrap />
+              <Seg label="출발 위치" value={grid} options={[[1, "폴 포지션"], [11, "11번"], [rivalCount + 1, "맨 뒤"]]} onChange={setGrid} />
+            </>
+          )}
+          <div>
+            <Seg label={mode === "practice" ? "핸들 도움" : "난이도"} value={diff} options={LEVELS.map((l, k) => [k, l.name] as [number, string])} onChange={setDiff} />
+            <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>{mode === "practice" ? "핸들 도움, 벽에 닿을 때 잃는 속도, 타이어 마모가 달라져요." : LEVELS[diff].note}</p>
+          </div>
+          <div>
+            <Seg label="출발 타이어" value={tire} options={COMPOUNDS.map((c) => [c, TIRES[c].name] as [Compound, string])} onChange={setTire} />
+            <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>{TIRES[tire].note}. 레이스 중 피트에서 바꿀 수 있어요.</p>
+          </div>
+          <Seg label="조작" value={control} options={[["camera", "카메라 (손)"], ["keyboard", "키보드 · 터치"]]} onChange={setControl} />
+          <p className="-mt-3 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
+            게임패드(USB·블루투스)를 연결하면 그대로 달릴 수 있어요. 왼쪽 스틱 조향, RT·A 가속, LT·B 브레이크, Y DRS, LB 피트, X 시점.
+          </p>
+          <p className="-mt-3 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>출발 시각은 매번 아침부터 밤 사이에서 무작위로 정해지고, 레이스 동안 시간이 흘러 해가 지거나 떠요.</p>
+
+          <button type="button" onClick={start}
+            className="lg-btn lg-cta mt-1 px-6 py-4 font-display text-xl font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
+            {mode === "practice" ? `${c.name}에서 혼자 연습` : `${c.name}에서 ${me.name}로 출발`}
+          </button>
+          <div className="lg mt-1 p-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-display text-lg font-bold">멀티플레이 · 게스트 방</h2>
+              <span className="text-[11px] text-[#8a93a6]">계정 없이 초대 코드로</span>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
+              방을 만들면 지금 고른 서킷·랩·조작으로 6자리 코드가 나와요. 같은 와이파이에 있는 친구가 그 코드를 넣으면 바로 이어지고, 같은 서킷·같은 현지 시각과 날씨로 함께 달려요. 친구 차는 내 화면에 고스트로 보여요.
+            </p>
+            <label className="mt-2 block text-xs text-[#8a93a6]">
+              닉네임
+              <input value={guest} onChange={(e) => setGuest(e.target.value.slice(0, 12))} placeholder="예: 성주" maxLength={12}
+                className="lg-field mt-1 w-full px-2.5 py-2 text-sm text-white placeholder:text-[#5c6474]" />
+            </label>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <button type="button" onClick={createRoom} className="lg-btn px-3 py-2.5 text-sm font-semibold">방 만들기 · 초대 코드 받기</button>
+              <div className="flex gap-1.5">
+                <input value={joinCode} onChange={(e) => setJoinCode(normalizeCode(e.target.value))} placeholder="초대 코드" aria-label="초대 코드" maxLength={6}
+                  className="lg-field w-full min-w-0 px-2.5 py-2 font-display text-sm font-bold uppercase tracking-[0.25em] text-white placeholder:font-sans placeholder:tracking-normal placeholder:text-[#5c6474]" />
+                <button type="button" onClick={joinRoom} disabled={!validCode(normalizeCode(joinCode))}
+                  className="lg-btn shrink-0 px-3 py-2 text-sm font-semibold disabled:cursor-not-allowed">참가</button>
+              </div>
+            </div>
+          </div>
+          <p className="text-xs leading-relaxed text-[#6f7789]" style={{ wordBreak: "keep-all" }}>
+            서킷 모양은 지도 데이터(bacinger/f1-circuits, OpenStreetMap)를 따르고 길이·코너 수·방향은 위키백과 F1 서킷 목록, 일정과 드라이버는 위키백과 2026 시즌 문서를 참고했어요. 팀 로고는 쓰지 않고 색만 비슷하게 칠했어요.
+          </p>
+        </section>
+      </div>
+      {/* 자료 출처: 게임 첫 화면 맨 아래 */}
+      {lobby && (
+        <div className="surface-light lg-veil fixed inset-0 z-30 flex items-center justify-center p-4">
+          <div className="lg-strong w-full max-w-md p-5">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 className="font-display text-2xl font-bold">초대 코드</h2>
+              <span className={`text-xs ${lobby.status === "online" ? "text-[#2bd46b]" : "text-[#f5c518]"}`}>
+                {lobby.status === "online" ? "연결됨" : lobby.status === "offline" ? "다시 연결하는 중…" : "연결하는 중…"}
+              </span>
+            </div>
+            <div className="mt-1 font-display text-4xl font-bold tracking-[0.4em] text-[#c99bff]">{lobby.code}</div>
+            <p className="mt-2 text-sm leading-relaxed text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
+              {host?.settings
+                ? `${host.name} 방 · ${circuitName(host.settings.circuit)} · ${host.settings.practice ? "혼자 연습" : `${host.settings.laps}랩`}`
+                : "방장을 기다리는 중이에요. 코드가 맞는지 확인해 주세요."}
+            </p>
+            {lobby.players.length > 0 && (
+              <ul className="mt-3 space-y-1 text-sm">
+                {lobby.players.map((p) => (
+                  <li key={p.id} className="flex items-center gap-2">
+                    <span className="h-3 w-1 rounded-sm" style={{ background: TEAMS[p.team]?.primary ?? "#888" }} />
+                    <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                    {p.host && <span className="text-[11px] text-[#8a93a6]">방장</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-3 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
+              방에 들어가면 친구 차가 내 화면에 고스트로 나타나요. 서킷과 랩, 현지 시각과 날씨는 방장 설정을 따라가요.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={closeLobby} className="lg-btn px-4 py-2 text-sm">닫기</button>
+              <button type="button" onClick={() => host?.settings && enterRoom(host.settings)} disabled={!host?.settings}
+                className="lg-btn lg-cta px-5 py-2 text-sm font-semibold disabled:cursor-not-allowed">이 방으로 출발</button>
+            </div>
+          </div>
+        </div>
+      )}
+      <footer className="surface-light relative z-10 mx-auto max-w-7xl border-t border-white/10 px-5 pb-10 pt-5 text-xs leading-relaxed text-[#9aa3b4] md:px-8" style={{ wordBreak: "keep-all" }}>
+        <div className="mb-1 font-semibold text-[#c8cfdc]">자료 출처</div>
+        <ul className="list-disc space-y-1 pl-4">
+          <li>배경화면 사진·게임 프로필 그림: 제작자(성주현)가 직접 준비해 준 사진과 그림.</li>
+          <li>서킷 모양: bacinger/f1-circuits(GitHub)의 서킷 도면과 OpenStreetMap 데이터(© OpenStreetMap 기여자, ODbL)를 바탕으로 그린 도면.</li>
+          <li>서킷 길이·코너 수·방향·개최 연도·일정·드라이버: 위키백과 “List of Formula One circuits”, “2026 Formula One World Championship”.</li>
+          <li>팀 이름·색·드라이버: 2026 시즌 공개 정보를 참고했고, 팀 로고는 쓰지 않고 색만 비슷하게 칠했어요.</li>
+          <li>에이펙스 GP·소니 헤이스·조슈아 피어스: Apple Original Films 영화 “F1 The Movie”의 가상 팀·인물을 팬 게임으로 재현한 것이며 공식 제작물이 아니에요. 상표와 초상은 각 권리자에게 있어요. Formula 1 명칭과 관련 상표도 각 권리자에게 있어요.</li>
+          <li>손·자세 인식: Google MediaPipe Tasks Vision (Apache License 2.0) — 손·몸 인식 AI 모델 포함.</li>
+          <li>3D 화면: three.js (MIT License).</li>
+          <li>화면·부품: React, React Router, Tailwind CSS (MIT License), Lucide 아이콘 (ISC License).</li>
+          <li>소스코드 화면: highlight.js (BSD 3-Clause License), fflate (MIT License).</li>
+          <li>실시간 멀티플레이 서버: Hono (MIT License).</li>
+          <li>음악·효과음: 제작자가 준비해 준 f1-intro.mp3, box-box.mp3. 엔진·충돌음은 게임 안에서 직접 합성.</li>
+          <li>글꼴: Pretendard(SIL Open Font License 1.1), Titillium Web(Google Fonts, SIL Open Font License 1.1).</li>
+          <li>차량·트랙·관중석 3D 모델과 아스팔트·연석·하늘 텍스처: 이 프로젝트에서 코드로 직접 제작.</li>
+        </ul>
+        <div className="mt-3">제작자: 성주현 · 인스타:{" "}
+          <a href="https://www.instagram.com/innjuulmeee?lqvp=MWkyczdicXdteWlm&utm_source=qr" target="_blank" rel="noreferrer"
+            className="text-[#c99bff] underline decoration-[#c99bff]/40 underline-offset-2 hover:text-[#dfc3ff]">innjuulmeee</a>
+        </div>
+      </footer>
+    </main>
+  );
+}

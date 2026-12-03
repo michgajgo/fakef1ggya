@@ -12,3 +12,11 @@ export const parseLevel = (v: string | null): Level => {
   const n = Number(v ?? 2);
   return (n >= 0 && n <= 3 ? Math.round(n) : 2) as Level;
 };
+
+export const RACE_LAP_OPTIONS = [1, 3, 4, 5, 6, 7, 10, 20] as const;
+const MAX_RACE_LAPS = Math.max(...RACE_LAP_OPTIONS);
+
+export function parseRaceLaps(value: unknown) {
+  const laps = Math.floor(Number(value ?? 3));
+  return Number.isFinite(laps) && laps !== 0 ? Math.max(1, Math.min(MAX_RACE_LAPS, laps)) : 3;
+}

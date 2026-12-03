@@ -5,6 +5,8 @@
 // The room carries no game rules: each browser still runs its own race, and the other players
 // are drawn as ghost cars on the same track.
 
+import { parseRaceLaps } from "../game/settings";
+
 export type RoomSettings = {
   circuit: string;
   laps: number;
@@ -69,7 +71,7 @@ function readSettings(value: unknown): RoomSettings | null {
   const tod = Number(g.tod);
   return {
     circuit: g.circuit.slice(0, 40),
-    laps: num(g.laps, 1, 10, 3),
+    laps: parseRaceLaps(g.laps),
     practice: g.practice === true,
     tod: Number.isFinite(tod) ? Math.max(0, Math.min(24, tod)) : 12,
     weather: typeof g.weather === "string" ? g.weather.slice(0, 16) : "clear",
