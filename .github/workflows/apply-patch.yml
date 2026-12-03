@@ -1,0 +1,29 @@
+name: Apply patch
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: patch tarball url
+        required: true
+      sha:
+        description: sha256 of the tarball
+        required: true
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply
+        run: |
+          set -euo pipefail
+          curl -fsSL "${{ inputs.url }}" -o /tmp/patch.tar.gz
+          echo "${{ inputs.sha }}  /tmp/patch.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/patch.tar.gz -C .
+          git rm -q .github/workflows/apply-patch.yml
+          git config user.name "airgrid-bot"
+          git config user.email "airgrid-bot@users.noreply.github.com"
+          git add -A src
+          git commit -m "Open the race on the T-cam view by default"
+          git push origin HEAD:main
