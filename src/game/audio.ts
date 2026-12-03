@@ -222,15 +222,28 @@ export class EngineAudio {
     setTimeout(() => { try { grind.disconnect(); grindF.disconnect(); grindG.disconnect(); rev.disconnect(); revF.disconnect(); revG.disconnect(); } catch { /* gone */ } }, 2200);
   }
 
+  // A gear change is marked by a short, soft ignition blip and nothing else. The exhaust gain is
+  // left running: ducking it for 0.11 s made the engine sound stop and start on every upshift.
   shift() {
-    const t = this.ctx.currentTime;
-    const g = this.eng.gain;
-    // hold the level that is actually playing, then duck: cancelScheduledValues alone leaves
-    // the last setTarget sliding, which clicked on every upshift
-    if (typeof g.cancelAndHoldAtTime === "function") g.cancelAndHoldAtTime(t);
-    else g.cancelScheduledValues(t);
-    g.setTargetAtTime(0.035, t, 0.012);
-    this.cutUntil = t + 0.11;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+    o.type = "square";
+    o.frequency.setValueAtTime(104, t);
+    o.frequency.exponentialRampToValueAtTime(54, t + 0.07);
+    f.type = "lowpass"; f.frequency.value = 850;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.07, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+    o.connect(f).connect(g).connect(this.master);
+    o.start(t); o.stop(t + 0.12);
+    o.onended = () => { o.disconnect(); f.disconnect(); g.disconnect(); };
+    this.cutUntil = 0;
+  }
+
+  // the recorded "박스 박스" radio call, for the weather, pit-box, tyre and damage calls
+  boxBox() {
+    if (this.muted) return;
+    playBoxBox(false);
   }
 
   thud(power: number) {

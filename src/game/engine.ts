@@ -306,6 +306,8 @@ export class Race {
   private displayT = 0;
   private radioT = -99;
   private wearSaid = false;
+  // the whole car is nearly written off: the engineer's "box box" call has been made once
+  private dmgBoxSaid = false;
   private reversing = false;
   private latBuf: number[] = [];
   private lastRender = 0;
@@ -737,11 +739,13 @@ export class Race {
       this.weatherStage = 1;
       this.weather = "rain";
       this.radio("비가 오기 시작했어요. 노면이 젖으면 인터미디어트를 준비하세요.", 0);
+      this.audio?.boxBox();
     }
     if (this.weatherStage < 2 && this.raceTime >= rainStops) {
       this.weatherStage = 2;
       this.weather = "overcast";
       this.radio("비가 그쳤어요. 노면이 마를 때까지 빗길 타이어를 유지하세요.", 0);
+      this.audio?.boxBox();
     }
     const targetRain = this.weatherStage === 1 || (initialRain && this.weatherStage === 0) ? 1 : 0;
     this.rainRate += (targetRain - this.rainRate) * (1 - Math.exp(-dt / 7));
@@ -749,6 +753,7 @@ export class Race {
     if (this.weatherStage === 2 && this.surfaceWater < 0.20) {
       this.weatherStage = 3;
       this.radio("노면이 말랐어요. 슬릭 타이어로 돌아갈 타이밍이에요.", 0);
+      this.audio?.boxBox();
     }
   }
 
@@ -775,6 +780,7 @@ export class Race {
     if (!this.rainSaid && this.phase === "racing" && this.raceTime > 3.5 && this.startsWet) {
       this.rainSaid = true;
       this.radio("비 때문에 노면이 미끄러워요. 평소보다 일찍 브레이크 밟아요.", 0);
+      this.audio?.boxBox();
     }
 
     for (const c of this.cars) {
@@ -920,7 +926,10 @@ export class Race {
         c.d = P.side * P.dBox;
         c.pit = "box";
         c.pitT = 0;
-        if (c.player) this.say(`${TEAMS[c.team].name} 박스 · ${c.repair.length ? "파손 수리 중" : "타이어 교체 중"}`);
+        if (c.player) {
+          this.say(`${TEAMS[c.team].name} 박스 · ${c.repair.length ? "파손 수리 중" : "타이어 교체 중"}`);
+          this.audio?.boxBox();
+        }
       }
     }
     c.psi += (Math.atan2((c.d - c.dPrev) / dt, Math.max(c.v, 2)) - c.psi) * Math.min(1, dt * 8);
@@ -996,9 +1005,16 @@ export class Race {
         if (ds > 4 && ds < 40 && Math.abs(o.d - c.d) < 1.8) this.tow = Math.max(this.tow, 1 - ds / 40);
       }
     }
-    if (!this.wearSaid && c.wear > 0.8 && !this.pitRequest) {
+    if (!this.wearSaid && c.wear > 0.82 && !this.pitRequest) {
       this.wearSaid = true;
-      this.radio("타이어가 거의 다 닳았어요. 박스 박스라고 하면 들어와요.", 0);
+      this.radio("타이어 성능이 17% 남았어요. 박스 박스라고 하면 들어와요.", 0);
+      this.audio?.boxBox();
+    }
+    // the car is 90% damaged: the engineer calls the driver in, with the recorded radio call
+    if (!this.dmgBoxSaid && c.dmg.fl + c.dmg.fr + c.dmg.rw >= 0.9 && c.pit === "none" && !c.finished) {
+      this.dmgBoxSaid = true;
+      this.radio("차가 거의 다 망가졌어요. 박스 박스, 지금 들어와요.", 0);
+      this.audio?.boxBox();
     }
     const kT = tr.sample(tr.kappa, c.s);
     const { i } = tr.idx(c.s);
@@ -1062,22 +1078,22 @@ export class Race {
     const kMax = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * lateralLimit) / v2);
     const turnIn = Math.min(1, Math.abs(steer) / 0.55);
     if (this.input.steerAssist && !this.autopilot && c.v > 1 && !off) {
+      // The assist no longer turns the car through a corner. It used to add the curvature of the
+      // road ahead to the wheel, so the car steered itself into every bend even with the hands
+      // still; now the driver does all the turning and the assist only keeps the car from drifting
+      // off its lane on a straight, with the wheel centred. On a bend it does nothing at all.
       const handFade = 1 - Math.min(1, Math.abs(steer) / 0.45);
-      // Match the car's lane curvature when the wheel is centred. The racing line can
-      // bend across the road even on a straight and would pull the car from side to side.
       const laneScale = Math.max(0.2, 1 - kT * c.d);
       const laneK = kT / laneScale;
       const aheadK = tr.sample(tr.kappa, c.s + c.v * 0.14 / laneScale);
-      const previewK = aheadK / Math.max(0.2, 1 - aheadK * c.d);
-      let assistedK = previewK * handFade * (this.noHold ? this.level.assist : 1);
-      if (!this.noHold && handFade > 0 && Math.abs(c.psi) < 1.2) {
+      if (!this.noHold && handFade > 0 && Math.abs(c.psi) < 1.2 && Math.abs(kT) < 1 / 350 && Math.abs(aheadK) < 1 / 280) {
         const edge = Math.max(0, Math.abs(c.d) - (tr.hw - 1.3));
         const headingGoal = -Math.sign(c.d) * Math.min(0.09, edge * 0.04);
         const headingRate = (c.kYaw - laneK) * c.v;
         const correction = ((c.psi - headingGoal) * 2.1 + headingRate * 0.42) / Math.max(6, c.v);
-        assistedK -= Math.max(-0.6 * kMax, Math.min(0.6 * kMax, correction * this.level.hold)) * handFade;
+        const assistedK = Math.max(-0.6 * kMax, Math.min(0.6 * kMax, correction * this.level.hold)) * handFade;
+        steer = Math.max(-1, Math.min(1, steer - assistedK / kMax));
       }
-      steer = Math.max(-1, Math.min(1, steer - assistedK / kMax));
     }
     c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (18 + 5 * turnIn)));
     const kCmd = -c.steer * kMax;
@@ -1538,11 +1554,15 @@ export class Race {
     this.sparks.update(dt);
     this.debris.update(dt);
     this.crew.update(dt, this.player.pit === "box", this.player.repair.length > 0);
-    for (const o of p.rig.driver) o.visible = this.cameraMode !== "cockpit" || this.orbit;
-    // The halo is its own mesh so the cockpit view can leave it out: from the driver's eye its
-    // central pillar and hoop sit straight across the middle of the screen and hide the road.
-    // (The line that did this was lost when the onboard views were re-framed.)
-    p.rig.halo.visible = this.cameraMode !== "cockpit" || this.orbit;
+    // Both onboard views sit at or above the driver's eye, so the helmet is never in shot: it
+    // used to fill the bottom of the T-cam picture as a huge dome.
+    for (const o of p.rig.driver) o.visible = (this.cameraMode !== "cockpit" && this.cameraMode !== "tcam") || this.orbit;
+    // The halo is still left out of both onboard views: at this scale its hoop reads as a huge
+    // black ring across the picture rather than a thin bar, and it hid the circuit behind it.
+    p.rig.halo.visible = this.cameraMode !== "cockpit" && this.cameraMode !== "tcam" || this.orbit;
+    // The T-cam sits on top of the airbox, where a real broadcast camera never sees the wheel:
+    // hiding it leaves the nose, the front tyres and the circuit instead of a black arc.
+    p.rig.wheel.visible = this.cameraMode !== "tcam" || this.orbit;
     if (this.orbit) {
       const qa = new URLSearchParams(location.search).get("ang");
       this.orbitA = qa ? Number(qa) : this.orbitA + dt * 0.25;
@@ -1569,14 +1589,17 @@ export class Race {
     } else {
       // Both mounts follow the road grade. Suspension motion stays on the visible car.
       const roof = this.cameraMode === "tcam";
-      // cockpit: sit a little higher and look further ahead and less at the tarmac, so the corners,
-      // the cars beside you and the scenery above the barriers are in frame around the wheel
-      const eye = root.localToWorld(this.tmpEye.set(0, roof ? 1.29 : 0.985, roof ? -0.34 : 0.16));
-      const target = root.localToWorld(this.tmpLook.set(0, roof ? -0.48 : -0.72, roof ? 7.2 : 6.8));
+      // T-cam: mounted above the airbox instead of just behind the driver's helmet, and looking a
+      // little further down the road. The nose and front tyres stay in frame, the car no longer
+      // fills the picture and more of the circuit is in view.
+      // cockpit: the real onboard - the eye sits well back from the wheel at helmet height, so the
+      // wheel reads at its true size with both front tyres at the bottom corners.
+      const eye = root.localToWorld(this.tmpEye.set(0, roof ? 1.46 : 1.0, roof ? -0.46 : -0.06));
+      const target = root.localToWorld(this.tmpLook.set(0, roof ? -0.5 : -0.5, roof ? 8.0 : 8.6));
       cam.position.copy(eye);
       cam.lookAt(target);
       cam.near = roof ? 0.09 : 0.035;
-      cam.fov += ((roof ? 60 : 86) + Math.min(3, Math.abs(p.v) * 0.035) - cam.fov) * (1 - Math.exp(-dt * 5));
+      cam.fov += ((roof ? 58 : 76) + Math.min(3, Math.abs(p.v) * 0.035) - cam.fov) * (1 - Math.exp(-dt * 5));
       this.camInit = false;
       if (p.rig.display && performance.now() - this.displayT > 66) {
         this.displayT = performance.now();
@@ -1590,6 +1613,8 @@ export class Race {
     // rain landing on the tarmac around the car
     this.splash.update(dt, root.position.x, root.position.y, root.position.z, this.sky.rain);
     this.world.update(root.position);
+    // the yellow racing line on the tarmac belongs to the time trial: one visibility flag, no cost
+    this.world.guide.visible = this.tt;
     // a strike lifts the exposure for a few frames, so the light reaches the car, the barriers
     // and the rear-view mirror too, not only the sky
     this.renderer.toneMappingExposure = this.sky.exposure * (1 + this.flash * 0.35);

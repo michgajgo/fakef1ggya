@@ -20,6 +20,8 @@ const SCENERY: Record<Scenery, SceneryCfg> = {
 export type World = {
   sun: THREE.DirectionalLight;
   startLights: THREE.MeshStandardMaterial[];
+  // time trial only: the yellow line on the tarmac that shows the racing line
+  guide: THREE.Mesh;
   update(focus: THREE.Vector3): void;
   setSky(sky: SkyState, wetness: number): void;
   // 0 none .. 1 a full lightning strike: lights the sky dome and the cloud deck
@@ -244,6 +246,29 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     addQuad(lines, P(i, a, 0.025), P(i + 1, a, 0.025), P(i, b, 0.025), P(i + 1, b, 0.025), [[0, 0], [0, 1], [1, 0], [1, 1]]);
   }
   toMesh(lines, lineMat);
+
+  // Time trial guide: the racing line painted on the tarmac in yellow, like the tutorial line in
+  // the official game. It follows the same racing line the AI and the assists use (a wide entry,
+  // the apex, a wide exit), is wider and softer round the edge, and stays hidden until a time
+  // trial turns it on. One flat strip: no extra light, no extra pass.
+  const guideMat = keep(new THREE.MeshBasicMaterial({ color: 0xffcf24, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false }));
+  guideMat.polygonOffset = true; guideMat.polygonOffsetFactor = -5; guideMat.polygonOffsetUnits = -20;
+  const guideCoreMat = keep(new THREE.MeshBasicMaterial({ color: 0xffe04a, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }));
+  guideCoreMat.polygonOffset = true; guideCoreMat.polygonOffsetFactor = -6; guideCoreMat.polygonOffsetUnits = -24;
+  const guideWide: Strip = { pos: [], uv: [] }, guideCore: Strip = { pos: [], uv: [] };
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const a = track.raceD[i], b = track.raceD[j];
+    addQuad(guideWide, P(i, a - 0.72, 0.045), P(j, b - 0.72, 0.045), P(i, a + 0.72, 0.045), P(j, b + 0.72, 0.045), [[0, 0], [0, 1], [1, 0], [1, 1]]);
+    addQuad(guideCore, P(i, a - 0.18, 0.05), P(j, b - 0.18, 0.05), P(i, a + 0.18, 0.05), P(j, b + 0.18, 0.05), [[0, 0], [0, 1], [1, 0], [1, 1]]);
+  }
+  const guide = toMesh(guideWide, guideMat, false);
+  guide.name = "Time trial racing guide";
+  const guideCoreMesh = toMesh(guideCore, guideCoreMat, false);
+  guideCoreMesh.name = "Time trial racing guide core";
+  guide.add(guideCoreMesh);
+  guideCoreMesh.position.y = 0;
+  guide.visible = false;
 
   // kerbs in corners, red/white blocks
   const kerbMat = offsetMat(wet(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 })), 3);
@@ -956,6 +981,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   return {
     sun,
     startLights,
+    guide,
     setSky(k, wetness) {
       renderer.toneMappingExposure = k.exposure;
       scene.environmentIntensity = k.env;

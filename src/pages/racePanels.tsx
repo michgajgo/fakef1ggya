@@ -316,7 +316,7 @@ export function RacePanels() {
                 </fieldset>
                 <label className="flex items-start gap-2">
                   <input type="checkbox" checked={assist} onChange={(e) => setAssist(e.target.checked)} className="mt-1 h-4 w-4 accent-[#e10600]" />
-                  <span style={{ wordBreak: "keep-all" }}>주행 보조: 자동 가속·감속, 코너에서 핸들 일부를 대신 돌려 줘요</span>
+                  <span style={{ wordBreak: "keep-all" }}>주행 보조: 자동 가속·감속과 직선 차로 유지. 코너 조향은 직접 해요</span>
                 </label>
                 <div>
                   <label className={`flex items-start gap-2 ${radioStatus === "unsupported" ? "opacity-60" : ""}`}>
@@ -402,8 +402,8 @@ export function RacePanels() {
 
       {/* touch controls */}
       {phase === "racing" && !camReady && (
-        <div className="absolute inset-x-0 bottom-32 hidden items-end justify-between px-3 max-md:flex pointer-coarse:flex [@media(max-height:640px)]:bottom-6 [@media(max-height:640px)]:px-6">
-          <div className="flex gap-3">
+        <div className="absolute inset-x-0 bottom-32 flex items-end justify-between px-3 md:pr-4 [@media(max-height:640px)]:bottom-6 [@media(max-height:640px)]:px-6">
+          <div className="flex gap-3 md:pl-44">
             {([["ArrowLeft", "◀", "왼쪽"], ["ArrowRight", "▶", "오른쪽"]] as const).map(([code, label, aria]) => (
               <button key={code} aria-label={aria} className="h-16 min-w-16 select-none rounded-full bg-white/15 px-4 text-lg font-bold backdrop-blur active:bg-white/30"
                 onTouchStart={(e) => { e.preventDefault(); keys.current[code] = true; }} onTouchEnd={() => { keys.current[code] = false; }} onTouchCancel={() => { keys.current[code] = false; }}>
@@ -413,13 +413,19 @@ export function RacePanels() {
           </div>
           {/* brake sits under DRS on the right thumb, where the other driving buttons are */}
           <div className="flex flex-col items-center gap-2">
-            <button type="button" onClick={toggleDrs} aria-pressed={touchDrs} aria-label="DRS 열기 또는 닫기"
-              className={`h-16 min-w-16 select-none rounded-full px-4 text-base font-bold backdrop-blur ${touchDrs ? "bg-[#2bd46b]/80 text-[#06210f]" : hud?.drs.available ? "bg-[#f5c518]/70 text-[#241d00]" : "bg-white/15"}`}>
-              DRS
+            {/* the accelerator the touch layout never had: without it a tablet on 키보드 · 터치
+                could not pull away at all, which is what looked like "the car will not drive" */}
+            <button aria-label="가속" className="h-16 min-w-16 select-none rounded-full bg-[#2bd46b]/40 px-4 text-base font-bold text-[#06210f] backdrop-blur active:bg-[#2bd46b]/70"
+              onTouchStart={(e) => { e.preventDefault(); keys.current.ArrowUp = true; }} onTouchEnd={() => { keys.current.ArrowUp = false; }} onTouchCancel={() => { keys.current.ArrowUp = false; }}>
+              가속
             </button>
             <button aria-label="브레이크 (멈춘 뒤 계속 누르면 후진)" className="h-16 min-w-16 select-none rounded-full bg-white/15 px-4 text-base font-bold backdrop-blur active:bg-white/30"
               onTouchStart={(e) => { e.preventDefault(); keys.current.ArrowDown = true; }} onTouchEnd={() => { keys.current.ArrowDown = false; }} onTouchCancel={() => { keys.current.ArrowDown = false; }}>
               브레이크
+            </button>
+            <button type="button" onClick={toggleDrs} aria-pressed={touchDrs} aria-label="DRS 열기 또는 닫기"
+              className={`h-14 min-w-16 select-none rounded-full px-4 text-sm font-bold backdrop-blur ${touchDrs ? "bg-[#2bd46b]/80 text-[#06210f]" : hud?.drs.available ? "bg-[#f5c518]/70 text-[#241d00]" : "bg-white/15"}`}>
+              DRS
             </button>
           </div>
         </div>
