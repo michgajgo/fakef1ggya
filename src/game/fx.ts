@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Track } from "./track";
 import { rippleTexture } from "./textures";
 
@@ -100,20 +101,38 @@ export class Crew {
     this.group.position.set(p.x, p.y, p.z);
     this.group.rotation.y = Math.atan2(p.hx, p.hz);
     const suit = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
-    const helmet = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.35, metalness: 0.2 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x1a1b1f, roughness: 0.8 });
     const rubber = new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.95 });
     const sign = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.45, side: THREE.DoubleSide, emissive: 0x333333 });
-    this.mats.push(suit, helmet, dark, rubber, sign);
-    const body = new THREE.CapsuleGeometry(0.22, 0.75, 4, 8);
-    const head = new THREE.SphereGeometry(0.17, 12, 8);
+    const uniform = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68 });
+    this.mats.push(suit, uniform, dark, rubber, sign);
+    // Rigid uniform pieces share a single draw per mechanic. Arms retain their pivots.
+    const parts: THREE.BufferGeometry[] = [];
+    const part = (geo: THREE.BufferGeometry, tint: THREE.ColorRepresentation) => {
+      const count = geo.getAttribute("position").count;
+      const colors = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+      const c = new THREE.Color(tint);
+      for (let i = 0; i < count; i++) colors.setXYZ(i, c.r, c.g, c.b);
+      geo.setAttribute("color", colors);
+      parts.push(geo);
+    };
+    part(new THREE.CylinderGeometry(0.205, 0.17, 0.55, 8).scale(1, 1, 0.8).translate(0, 0.81, 0), color);
+    part(new THREE.CylinderGeometry(0.18, 0.18, 0.07, 8).scale(1, 1, 0.82).translate(0, 0.60, 0), 0x292d32);
+    for (const x of [-0.11, 0.11]) {
+      part(new THREE.CylinderGeometry(0.093, 0.075, 0.51, 7).translate(x, 0.33, 0), color);
+      part(new THREE.BoxGeometry(0.16, 0.12, 0.24).translate(x, 0.07, 0.035), 0x202429);
+    }
+    part(new THREE.SphereGeometry(0.178, 12, 8).translate(0, 1.25, 0), 0xf4eee3);
+    part(new THREE.SphereGeometry(0.184, 8, 3, Math.PI * 0.15, Math.PI * 0.7, 1.13, 0.7).translate(0, 1.25, 0), 0x1a3542);
+    const body = mergeGeometries(parts)!;
+    for (const piece of parts) piece.dispose();
     const arm = new THREE.CapsuleGeometry(0.07, 0.46, 3, 6);
     const gun = new THREE.BoxGeometry(0.14, 0.14, 0.34);
     const jackBar = new THREE.BoxGeometry(0.7, 0.09, 0.12);
     const pole = new THREE.CylinderGeometry(0.035, 0.035, 1.1, 6);
     const disc = new THREE.CircleGeometry(0.26, 18);
     const tyreGeo = new THREE.TorusGeometry(0.33, 0.12, 8, 16);
-    this.geos.push(body, head, arm, gun, jackBar, pole, disc, tyreGeo);
+    this.geos.push(body, arm, gun, jackBar, pole, disc, tyreGeo);
     const wingGeo = new THREE.BoxGeometry(1.9, 0.05, 0.42);
     this.geos.push(wingGeo);
 
@@ -130,9 +149,8 @@ export class Crew {
     });
     const person = (kind: Kind, rest: THREE.Vector3, work: THREE.Vector3, carry: boolean) => {
       const m = new THREE.Group();
-      const b = new THREE.Mesh(body, suit); b.position.y = 0.6; b.castShadow = true;
-      const h = new THREE.Mesh(head, helmet); h.position.y = 1.25;
-      m.add(b, h);
+      const b = new THREE.Mesh(body, uniform); b.castShadow = true;
+      m.add(b);
       const arms = makeArms(m);
       let g: THREE.Mesh | null = null, j: THREE.Mesh | null = null, lolli: THREE.Group | null = null, tyre: THREE.Mesh | null = null;
       if (kind === "wheel") {
@@ -170,22 +188,21 @@ export class Crew {
     const out = side; // +x of the group points to the track's left normal
     const wheels = [[0.95, 1.8], [-0.95, 1.8], [0.95, -1.8], [-0.95, -1.8]];
     wheels.forEach(([x, z], k) => {
-      person("wheel", new THREE.Vector3(out * 2.6, 0, z * 0.9), new THREE.Vector3(x * 1.55, 0, z), k > 1);
+      person("wheel", new THREE.Vector3(out * (k % 2 ? 2.28 : 1.65), 0, z * (k % 2 ? 1.16 : 0.8)), new THREE.Vector3(x * 1.55, 0, z), k > 1);
     });
     person("jack", new THREE.Vector3(out * 2.6, 0, 3.2), new THREE.Vector3(0, 0, 3.4), false);
     person("jack", new THREE.Vector3(out * 2.6, 0, -3.2), new THREE.Vector3(0, 0, -3.3), false);
-    person("lollipop", new THREE.Vector3(out * 3.7, 0, 4.2), new THREE.Vector3(-0.9, 0, 3.7), false);
+    person("lollipop", new THREE.Vector3(out * 2.2, 0, 4.8), new THREE.Vector3(-0.9, 0, 3.7), false);
 
     this.spare = new THREE.Mesh(wingGeo, dark);
     this.spare.castShadow = true;
     this.group.add(this.spare);
     for (const x of [1.05, -1.05]) {
       const g = new THREE.Group();
-      const b = new THREE.Mesh(body, suit); b.position.y = 0.6; b.castShadow = true;
-      const h = new THREE.Mesh(head, helmet); h.position.y = 1.25;
-      g.add(b, h);
+      const b = new THREE.Mesh(body, uniform); b.castShadow = true;
+      g.add(b);
       const arms = makeArms(g);
-      const rest = new THREE.Vector3(out * 3.4 + x * 0.4, 0, 2.2);
+      const rest = new THREE.Vector3(out * 2.1, 0, 5.9 + x * 0.4);
       const work = new THREE.Vector3(x, 0, 3.0);
       g.position.copy(rest);
       g.visible = false;

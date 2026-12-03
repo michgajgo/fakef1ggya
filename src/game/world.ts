@@ -445,8 +445,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   {
     const side = pit.side;
     const iA = Math.floor((pit.sIn - 6) / track.step), iB = Math.ceil((pit.sOut + 6) / track.step);
-    const laneTex = asphalt;
-    const laneMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: laneTex, roughness: 0.82, color: 0xc4c7ce })), 2);
+    const laneTex = keep(T.pitApronTexture());
+    const laneMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: laneTex, roughness: 0.86 })), 2);
     const lane: Strip = { pos: [], uv: [] }, lines2: Strip = { pos: [], uv: [] };
     const pitWall: Strip = { pos: [], uv: [], col: [] }, pitTop: Strip = { pos: [], uv: [] };
     const iWa = Math.round(pit.wallA / track.step), iWb = Math.round(pit.wallB / track.step);
@@ -465,7 +465,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         addQuad(pitTop, a(i, w0, H), a(i + 1, w0, H), a(i, w1, H), a(i + 1, w1, H), [[0, 0], [0, 1], [1, 0], [1, 1]]);
       }
     }
-    toMesh(lane, laneMat);
+    toMesh(lane, laneMat).name = "Pit service apron";
     toMesh(lines2, lineMat);
     const pwMat = keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.77 }));
     toMesh(pitWall, pwMat).castShadow = true;
@@ -556,6 +556,17 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         boxAt(s - gap * 0.22, side * (pit.dWall + 1.07), 1.9, 0.14, 3.8, 0.14, 0x323b42),
         boxAt(s - gap * 0.22, side * (pit.dWall + 1.1), 3.8, 0.25, 0.87, 2.4, team.primary),
       ];
+      // Garage-side service booms, drop hoses and pit-wall timing consoles.
+      const service = s + Math.min(6.4, gap * 0.3);
+      pieces.push(
+        boxAt(service, side * (edge - 1.55), 3.28, 3.4, 0.22, 0.24, team.primary),
+        boxAt(service, side * (edge - 3.12), 2.86, 0.055, 0.78, 0.055, 0x24282a),
+        boxAt(service + 0.8, side * (edge - 0.95), 0.45, 0.72, 0.86, 1.5, 0x363a3c),
+        boxAt(service + 0.8, side * (edge - 0.95), 0.91, 0.8, 0.08, 1.58, team.primary),
+        boxAt(service, side * (pit.dWall + 0.37), 1.38, 0.56, 0.12, 2.2, 0x363c40),
+        boxAt(service, side * (pit.dWall + 0.31), 1.72, 0.12, 0.58, 1.54, 0x232a2d),
+        boxAt(service, side * (pit.dWall + 0.39), 1.73, 0.035, 0.39, 1.34, 0x527d87),
+      );
       roofBays.push(...pieces);
       if (bay % 3 === 2 || bay === pit.boxes.length - 1) {
         batchBoxes("Pit facade and garage equipment", circuitMetal, roofBays);

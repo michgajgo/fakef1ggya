@@ -383,6 +383,44 @@ export function seatTexture() {
 }
 
 // One texture per lighting state for a garage bay, lounge glazing and roof panels.
+// One repeating surface covers the driving lane, painted divider and garage apron.
+export function pitApronTexture() {
+  const [c, g] = canvas(512, 512);
+  const rand = rng(371);
+  g.fillStyle = "#555257";
+  g.fillRect(0, 0, 512, 512);
+  g.fillStyle = "#aca297";
+  g.fillRect(310, 0, 202, 512);
+  g.fillStyle = "#e7c052";
+  g.fillRect(283, 0, 41, 512);
+  g.fillStyle = "#286451";
+  g.fillRect(287, 0, 33, 512);
+  for (const y of [70, 198, 326, 454]) {
+    g.fillStyle = "#d9b960";
+    g.beginPath();
+    g.moveTo(292, y + 9); g.lineTo(303, y); g.lineTo(315, y + 9);
+    g.lineTo(315, y + 13); g.lineTo(303, y + 5); g.lineTo(292, y + 13);
+    g.fill();
+  }
+  for (const x of [151, 220]) {
+    const rubber = g.createLinearGradient(x - 17, 0, x + 17, 0);
+    rubber.addColorStop(0, "transparent"); rubber.addColorStop(0.5, "#17171b32"); rubber.addColorStop(1, "transparent");
+    g.fillStyle = rubber; g.fillRect(x - 17, 0, 34, 512);
+  }
+  g.fillStyle = "#534e494d";
+  g.fillRect(324, 255, 188, 2);
+  for (let y = 0; y < 512; y += 8) {
+    g.fillStyle = "#403d39"; g.fillRect(492, y, 10, 4);
+  }
+  const pixels = g.getImageData(0, 0, 512, 512);
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const grain = (rand() - 0.5) * 23;
+    for (let k = 0; k < 3; k++) pixels.data[i + k] += grain;
+  }
+  g.putImageData(pixels, 0, 0);
+  return tex(c);
+}
+
 export function pitFacadeTexture(lit = false) {
   const [c, g] = canvas(512, 256);
   const random = rng(41);
