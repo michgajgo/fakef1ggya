@@ -36,6 +36,8 @@ export type VisionState = {
   wheel: { x: number; y: number; r: number } | null; // mirrored 0..1 (r in height units)
   zoom: Rect | null; // mirrored 0..1: the part of the picture searched for hands when the player sits far away
   quality: Quality;
+  // degrees the hands turn in a corner, learned while driving: what the driver really uses
+  turn: number;
   mode: "worker" | "main";
 };
 
@@ -87,12 +89,17 @@ export type Sensitivity = keyof typeof SENSITIVITY;
 export class Vision {
   state: VisionState = {
     ready: false, hands: 0, source: "none", steer: 0, rawAngle: 0, angle: 0, center: 0, lean: 0, grip: 1, gesture: "none", drs: false, brake: false,
-    fps: 0, latency: 0, lostFor: 0, points: [], shoulders: null, wheel: null, zoom: null, mode: "worker",
+    fps: 0, latency: 0, lostFor: 0, points: [], shoulders: null, wheel: null, zoom: null, mode: "worker", turn: 0,
     quality: { light: "ok", distance: null, twoHands: 0 },
   };
   video: HTMLVideoElement;
   maxAngle: number = SENSITIVITY.normal; // degrees of wheel rotation for full lock
   center = 0;
+  // Corner turn span, learned from the driver: how far the hands actually turn in a corner.
+  // A driver who turns the wheel only a little gets full lock sooner, so the corner bite
+  // arrives without a quarter turn that a hand at arm's length cannot do comfortably.
+  private usedTurn = 0;
+  private turnN = 0;
   // shoulder tilt when the wheel was calibrated, so posture alone never steers the car
   private leanBase = 0;
   // "fast" while the start lights count down: whatever the hands hold then is straight ahead
@@ -295,12 +302,21 @@ export class Vision {
   // a dim room or a window behind the player: brighten the picture before the tracker sees it
   private boosted(v: HTMLVideoElement): HTMLVideoElement | HTMLCanvasElement {
     const light = this.state.quality.light;
-    if (light === "ok" || !v.videoWidth) return v;
+    if (!v.videoWidth) return v;
+    // hands lost: the next frame has to find them again, so make them stand out more until
+    // they are back. A stronger lift still looks normal to the tracker, and in a lit room it
+    // only kicks in while the hands are actually missing.
+    const lost = this.state.hands === 0 && this.state.lostFor > 250;
+    if (light === "ok" && !lost) return v;
     const cv = (this.boostCv ??= document.createElement("canvas"));
     if (cv.width !== v.videoWidth || cv.height !== v.videoHeight) { cv.width = v.videoWidth; cv.height = v.videoHeight; }
     const g = cv.getContext("2d")!;
-    // a window behind the player leaves the hands in shadow: lift the mid-tones hard there
-    g.filter = light === "dark" ? `brightness(${this.lum < 30 ? 2.15 : 1.65}) contrast(1.14)` : "brightness(1.55) contrast(1.02)";
+    if (light === "dark") {
+      // a window behind the player leaves the hands in shadow: lift the mid-tones hard there
+      g.filter = `brightness(${(this.lum < 30 ? 2.15 : 1.65) * (lost ? 1.28 : 1)}) contrast(${lost ? 1.22 : 1.14})`;
+    } else {
+      g.filter = lost ? `brightness(${light === "backlit" ? 1.75 : 1.15}) contrast(1.1)` : "brightness(1.55) contrast(1.02)";
+    }
     g.drawImage(v, 0, 0);
     return cv;
   }
@@ -559,8 +575,19 @@ export class Vision {
       // straight ahead and tiny turns at the edge of the neutral zone.
       this.wheelCentered = Math.abs(a) <= dead + (this.wheelCentered ? 0.8 : 0);
       a = this.wheelCentered ? 0 : Math.sign(a) * Math.max(0, Math.abs(a) - dead);
+      // Learn the corner turn: the peak rotation the hands really use, slowly decaying so one
+      // long straight does not forget every corner. Only the hands teach it. The wheel then
+      // reaches full lock at about the turn the driver actually makes (+ a margin), never wider
+      // than the chosen sensitivity and never narrower than 13°, so cornering asks for a turn
+      // the hands can perform instead of a quarter turn that loses tracking.
+      if (s.source === "hands") {
+        this.turnN++;
+        this.usedTurn = Math.max(this.usedTurn * Math.exp(-dt * 0.025), Math.min(90, Math.abs(a)));
+        s.turn = this.usedTurn;
+      }
+      const span = this.span();
       // Scale the turn outside neutral so the selected angle reaches full steering.
-      const turn = clamp(Math.abs(a) / (this.maxAngle - dead - play), 0, 1);
+      const turn = clamp(Math.abs(a) / (span - dead - play), 0, 1);
       // Strengthen deliberate mid-corner input while preserving fine centre control and full lock.
       s.steer = Math.sign(a) * (turn + 0.55 * turn * turn * (1 - turn));
     } else {
@@ -569,6 +596,15 @@ export class Vision {
       if (s.lostFor > 300) s.steer *= Math.exp(-dt * 5);
       if (s.lostFor > 400) { this.angleF.reset(); this.af1 = this.af2 = null; this.prevRaw = null; this.rawHist.length = 0; this.srcOff = 0; this.srcPrev = "none"; }
     }
+  }
+
+  // the rotation that reaches full lock: the learned corner turn plus a margin, bounded by the
+  // selected sensitivity; the learning needs a few corners to be trusted
+  private span() {
+    if (this.turnN < 30 || this.usedTurn < 5) return this.maxAngle;
+    // never narrower than 11° or than 45% of the chosen sensitivity: "민감하게" and "둔하게"
+    // stay meaningfully different even after the learning settles
+    return clamp(this.usedTurn * 1.12 + 1.5, Math.max(11, this.maxAngle * 0.45), this.maxAngle);
   }
 
   // hands sorted by x give angles in -90..90: keep turning past a quarter turn continuous

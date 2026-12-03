@@ -20,7 +20,7 @@ export type RaceViewState = {
   diff: Level;
   radioStatus: VoiceStatus;
   radioMode: RadioMode;
-  vis: Pick<VisionState, "hands" | "source" | "gesture" | "drs" | "fps" | "lostFor" | "quality">;
+  vis: Pick<VisionState, "hands" | "source" | "gesture" | "drs" | "fps" | "lostFor" | "turn" | "quality">;
   roomPlayers: RoomPlayer[];
   roomStatus: RoomStatus;
   pit: Hud["pit"] | undefined;

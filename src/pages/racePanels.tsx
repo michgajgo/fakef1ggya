@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, type TouchEvent } from "react";
 import { RaceCtx } from "./raceCtx";
 import CameraView from "../components/CameraView";
 import { PART_NAMES, fmtTime } from "../game/engine";
@@ -10,7 +10,9 @@ import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, MicIcon, PracticeResul
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RacePanels() {
   const c = useContext(RaceCtx);
-  const { LEVELS, WEATHER, afterPose, allReady, assist, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather } = c;
+  const { LEVELS, WEATHER, afterPose, allReady, assist, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather } = c;
+  // a finger on any screen button is touch driving: from then on the car accelerates itself
+  const touched = (e: TouchEvent) => { e.preventDefault(); touchDrive.current = true; };
   // On a phone (or on a keyboard without a camera) DRS is a button rather than a hand signal.
   // It writes its own flag, not the D key, because D also steers the car right.
   const [touchDrs, setTouchDrs] = useState(false);
@@ -231,7 +233,7 @@ export function RacePanels() {
                   <div className="rounded bg-black/40 p-4 text-sm leading-[1.8] text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
                     <div><b className="text-white">← →</b> 조향 · <b className="text-white">↑</b> 가속 · <b className="text-white">↓ / 스페이스</b> 브레이크 (멈춘 뒤 계속 누르면 후진)</div>
                     <div><b className="text-white">P</b> 피트 인 · <b className="text-white">V</b> 무전 · <b className="text-white">D</b> DRS · <b className="text-white">C</b> 시점 · <b className="text-white">R</b> 트랙 복귀 · <b className="text-white">M</b> 소리</div>
-                    <div className="mt-2 text-[#8a93a6]">휴대폰에서는 화면 아래 버튼으로 조종해요. 키보드·터치에서는 가속도 핸들도 직접 하며, 손을 떼면 차는 알아서 달리지 않아요.</div>
+                    <div className="mt-2 text-[#8a93a6]">휴대폰·태블릿에서는 화면 아래 버튼으로 조종하고 가속은 자동이에요. 브레이크를 누르면 서고, 멈춘 뒤 계속 누르면 후진해요. 키보드로는 가속도 직접 하며, 손을 떼면 차는 알아서 달리지 않아요.</div>
                   </div>
                 ) : cam === "on" && visionRef.current ? (
                   <div>
@@ -241,6 +243,7 @@ export function RacePanels() {
                         {vis.hands === 2 ? "두 손을 잡았어요" : vis.source === "one-hand" ? "한 손만 보여요" : vis.source === "body" ? "몸으로 조종해요" : "두 주먹을 가슴 앞으로 들어 주세요"}
                       </span>
                       {setupTip(vis.quality) && <span className="text-[#f5c518]" style={{ wordBreak: "keep-all" }}>{setupTip(vis.quality)}</span>}
+                      <span className="tabular-nums text-[#8a93a6]" aria-label="학습한 코너 회전">코너 회전 {vis.turn > 0.5 ? `${Math.round(vis.turn)}°` : "학습 중"}</span>
                       <span className="ml-auto tabular-nums text-[#8a93a6]">인식 {vis.fps}/초</span>
                     </div>
                     <div className="mt-2 flex items-center gap-2 text-sm">
@@ -276,6 +279,7 @@ export function RacePanels() {
                     <summary className="cursor-pointer font-semibold text-white">카메라로 조종하는 방법</summary>
                     <ul className="mt-2 list-disc space-y-1.5 pl-5 leading-[1.7]" style={{ wordBreak: "keep-all" }}>
                       <li>두 주먹을 <b className="text-white">가슴 앞, 어깨 너비</b>로 들고 진짜 핸들처럼 <b className="text-white">돌려요</b>. 손을 앞뒤로 움직여도 돌린 각도만 읽어요.</li>
+                      <li>코너에서 손을 <b className="text-white">얼마나 돌리는지 학습해서</b> 그 각도에 맞춰 핸들이 끝까지 돌아가요. 학습한 코너 회전은 인식 줄에 각도로 보여요.</li>
                       <li><b className="text-white">손바닥을 펴고 손가락을 위로</b> 하면 DRS가 열려요. 어느 위치든 상관없고, 두 손 중 한 손만 펴도 돼요. 다시 주먹을 쥐면 닫혀요.</li>
                       <li><b className="text-white">손등이 카메라를 향하게 손가락을 아래로</b> 내리면 그동안 브레이크가 잡혀요. 다시 주먹을 쥐면 바로 풀려요.</li>
                       <li>DRS는 직선 구간(DRS 존)에서 앞차와 1초 안쪽일 때만 열리고, 첫 랩·비 오는 날은 막혀요. 브레이크를 잡으면 DRS는 닫혀요. 후진은 키보드(↓)로 해요.</li>
@@ -405,26 +409,26 @@ export function RacePanels() {
         <div className="absolute inset-x-0 bottom-32 flex items-end justify-between px-3 md:pr-4 [@media(max-height:640px)]:bottom-6 [@media(max-height:640px)]:px-6">
           <div className="flex gap-3 md:pl-44">
             {([["ArrowLeft", "◀", "왼쪽"], ["ArrowRight", "▶", "오른쪽"]] as const).map(([code, label, aria]) => (
-              <button key={code} aria-label={aria} className="h-16 min-w-16 select-none rounded-full bg-white/15 px-4 text-lg font-bold backdrop-blur active:bg-white/30"
-                onTouchStart={(e) => { e.preventDefault(); keys.current[code] = true; }} onTouchEnd={() => { keys.current[code] = false; }} onTouchCancel={() => { keys.current[code] = false; }}>
+              <button key={code} aria-label={aria} className="h-24 min-w-24 select-none rounded-full bg-white/15 px-5 text-2xl font-bold backdrop-blur active:bg-white/30"
+                onTouchStart={(e) => { touched(e); keys.current[code] = true; }} onTouchEnd={() => { keys.current[code] = false; }} onTouchCancel={() => { keys.current[code] = false; }}>
                 {label}
               </button>
             ))}
           </div>
           {/* brake sits under DRS on the right thumb, where the other driving buttons are */}
-          <div className="flex flex-col items-center gap-2">
-            {/* the accelerator the touch layout never had: without it a tablet on 키보드 · 터치
-                could not pull away at all, which is what looked like "the car will not drive" */}
-            <button aria-label="가속" className="h-16 min-w-16 select-none rounded-full bg-[#2bd46b]/40 px-4 text-base font-bold text-[#06210f] backdrop-blur active:bg-[#2bd46b]/70"
-              onTouchStart={(e) => { e.preventDefault(); keys.current.ArrowUp = true; }} onTouchEnd={() => { keys.current.ArrowUp = false; }} onTouchCancel={() => { keys.current.ArrowUp = false; }}>
+          <div className="flex flex-col items-center gap-3">
+            {/* the car accelerates itself on a touch screen; this button is only a full-throttle
+                override for a driver who wants it */}
+            <button aria-label="가속" className="h-24 min-w-24 select-none rounded-full bg-[#2bd46b]/40 px-5 text-lg font-bold text-[#06210f] backdrop-blur active:bg-[#2bd46b]/70"
+              onTouchStart={(e) => { touched(e); keys.current.ArrowUp = true; }} onTouchEnd={() => { keys.current.ArrowUp = false; }} onTouchCancel={() => { keys.current.ArrowUp = false; }}>
               가속
             </button>
-            <button aria-label="브레이크 (멈춘 뒤 계속 누르면 후진)" className="h-16 min-w-16 select-none rounded-full bg-white/15 px-4 text-base font-bold backdrop-blur active:bg-white/30"
-              onTouchStart={(e) => { e.preventDefault(); keys.current.ArrowDown = true; }} onTouchEnd={() => { keys.current.ArrowDown = false; }} onTouchCancel={() => { keys.current.ArrowDown = false; }}>
+            <button aria-label="브레이크 (멈춘 뒤 계속 누르면 후진)" className="h-24 min-w-24 select-none rounded-full bg-white/15 px-5 text-lg font-bold backdrop-blur active:bg-white/30"
+              onTouchStart={(e) => { touched(e); keys.current.ArrowDown = true; }} onTouchEnd={() => { keys.current.ArrowDown = false; }} onTouchCancel={() => { keys.current.ArrowDown = false; }}>
               브레이크
             </button>
-            <button type="button" onClick={toggleDrs} aria-pressed={touchDrs} aria-label="DRS 열기 또는 닫기"
-              className={`h-14 min-w-16 select-none rounded-full px-4 text-sm font-bold backdrop-blur ${touchDrs ? "bg-[#2bd46b]/80 text-[#06210f]" : hud?.drs.available ? "bg-[#f5c518]/70 text-[#241d00]" : "bg-white/15"}`}>
+            <button type="button" onClick={toggleDrs} onTouchStart={() => { touchDrive.current = true; }} aria-pressed={touchDrs} aria-label="DRS 열기 또는 닫기"
+              className={`h-20 min-w-24 select-none rounded-full px-5 text-base font-bold backdrop-blur ${touchDrs ? "bg-[#2bd46b]/80 text-[#06210f]" : hud?.drs.available ? "bg-[#f5c518]/70 text-[#241d00]" : "bg-white/15"}`}>
               DRS
             </button>
           </div>

@@ -66,12 +66,16 @@ export default function RacePage() {
   const keys = useRef<Record<string, boolean>>({});
   // the wheel as the car sees it: one smoothed value, so it behaves the same at 30 fps as at 120
   const wheel = useRef({ s: 0 });
+  // Touch driving: a finger on the screen buttons drives the car, and there the throttle is
+  // automatic (there is no pedal to hold). A coarse pointer starts in that mode, and touching
+  // any drive button switches to it as well.
+  const touchDrive = useRef(typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches);
   const [hud, setHud] = useState<Hud | null>(null);
   const [cam, setCam] = useState<CamStatus>("off");
   const [camMsg, setCamMsg] = useState("");
   const [loading, setLoading] = useState(true);
   const [muted, setMuted] = useState(false);
-  const [vis, setVis] = useState<Pick<VisionState, "hands" | "source" | "gesture" | "drs" | "fps" | "lostFor" | "quality">>({ hands: 0, source: "none", gesture: "none", drs: false, fps: 0, lostFor: 0, quality: { light: "ok", distance: null, twoHands: 0 } });
+  const [vis, setVis] = useState<Pick<VisionState, "hands" | "source" | "gesture" | "drs" | "fps" | "lostFor" | "turn" | "quality">>({ hands: 0, source: "none", gesture: "none", drs: false, fps: 0, lostFor: 0, turn: 0, quality: { light: "ok", distance: null, twoHands: 0 } });
   const [runKey, setRunKey] = useState(0);
   const [assist, setAssist] = useState(true);
   // team radio: say "박스 박스" to pit, "취소" to stay out; the engineer answers out loud
@@ -273,8 +277,11 @@ export default function RacePage() {
       const manual = control === "keyboard";
       // With the camera there is no pedal to press, so the car always keeps its automatic
       // throttle: the assist box then only changes how much steering help the hands get. Unchecking
-      // it used to leave a camera driver with a car that could not move at all.
-      let steer = kSteer, throttle = gas ? 1 : 0, brake = brk ? 1 : 0, auto = !manual && !gas, reverse = revHold > 0.45;
+      // it used to leave a camera driver with a car that could not move at all. A touch screen is
+      // the same: the screen buttons steer and brake, the car drives itself, so a tablet never
+      // sits on the grid because there is no accelerator to hold.
+      const touch = touchDrive.current;
+      let steer = kSteer, throttle = gas ? 1 : 0, brake = brk ? 1 : 0, auto = !gas && (!manual || touch), reverse = revHold > 0.45;
       // Blend the tracker samples into a smooth wheel movement. Clearly tracked
       // two-handed turns respond faster while small corrections keep the same damping.
       if (v?.ready && Number.isFinite(v.steer)) {
@@ -308,7 +315,7 @@ export default function RacePage() {
           // the driver's own pedal (keys, touch or pad) is never overruled.
           if (r.playerSpeed > 2.5 && !gas && !padLive) { auto = false; throttle = 0; brake = Math.max(brake, 0.25); }
         }
-      } else if (!v?.ready && control === "keyboard" && !assist) {
+      } else if (!v?.ready && control === "keyboard" && !assist && !touch) {
         auto = false;
       }
       if (reverse) auto = false;
@@ -347,10 +354,10 @@ export default function RacePage() {
       // times a second: a full re-render of the HUD is what makes a fast frame look jerky
       if (v?.ready && now - visT > 180) {
         visT = now;
-        const key = `${v.hands}|${v.source}|${v.gesture}|${v.drs}|${v.lostFor > 700}|${v.quality.light}|${v.quality.distance}|${Math.round(v.quality.twoHands * 4)}|${Math.round(v.fps / 5)}`;
+        const key = `${v.hands}|${v.source}|${v.gesture}|${v.drs}|${v.lostFor > 700}|${v.quality.light}|${v.quality.distance}|${Math.round(v.quality.twoHands * 4)}|${Math.round(v.fps / 5)}|${Math.round(v.turn)}`;
         if (key !== visKey) {
           visKey = key;
-          setVis({ hands: v.hands, source: v.source, gesture: v.gesture, drs: v.drs, fps: v.fps, lostFor: v.lostFor, quality: { ...v.quality } });
+          setVis({ hands: v.hands, source: v.source, gesture: v.gesture, drs: v.drs, fps: v.fps, lostFor: v.lostFor, turn: v.turn, quality: { ...v.quality } });
         }
       }
     };
@@ -652,7 +659,7 @@ export default function RacePage() {
   }, []);
   const uiScale = vp.w ? Math.max(0.72, Math.min(1, vp.w / 1700, vp.h / 1000)) : 1;
 
-  const view = { COMPOUNDS, LEVELS, WEATHER, afterPose, allReady, assist, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, toggleReady, uiScale, vis, visionRef, voiceCheck, voiceTest, vp, weather };
+  const view = { COMPOUNDS, LEVELS, WEATHER, afterPose, allReady, assist, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, vis, visionRef, voiceCheck, voiceTest, vp, weather };
   return (
     <RaceCtx.Provider value={view}>
       <RaceView />
