@@ -186,9 +186,9 @@ export default function Home() {
 
   return (
     <main className="surface-light min-h-screen text-white">
-      {/* 기본 배경화면: 올려 주신 사진을 흐리고 투명하게 깔아요 */}
+      {/* 기본 배경화면: APXGP 사진 */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#0b0d10]">
-        <img src={`${import.meta.env.BASE_URL}wallpaper.jpg`} alt="" className="wallpaper-blur absolute inset-0 h-full w-full scale-110 object-cover opacity-90" />
+        <img src={`${import.meta.env.BASE_URL}wallpaper-apxgp.webp`} alt="" className="wallpaper-image absolute inset-0 h-full w-full object-cover object-center opacity-90" />
         <div className="wallpaper-shade absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(11,13,16,0.34) 0%, rgba(11,13,16,0.44) 45%, rgba(11,13,16,0.6) 100%)" }} />
       </div>
       <div className="relative z-10 mx-auto grid max-w-7xl gap-10 px-5 py-8 md:px-8 lg:grid-cols-[1.1fr_1fr] lg:py-12">
