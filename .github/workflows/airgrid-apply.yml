@@ -1,0 +1,25 @@
+name: airgrid-apply
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply the graphics patch
+        run: |
+          set -e
+          cat .github/airgrid-fix/c*.txt | gzip -dc > /tmp/airgrid.patch
+          wc -c /tmp/airgrid.patch
+          echo "cf5b0d2f3cd485d3be2460abd6804caccdc8f3d3  /tmp/airgrid.patch" | sha1sum -c -
+          git apply --check /tmp/airgrid.patch
+          git apply /tmp/airgrid.patch
+          git config user.name airgrid
+          git config user.email airgrid@local
+          git add src
+          git commit -m "Fix the touch throttle and self-steering, sharpen the cockpit and T-cam, add the time-trial racing line"
+          git rm -r --ignore-unmatch .github/airgrid-fix
+          git rm --ignore-unmatch .github/workflows/airgrid-apply.yml
+          git commit -m "Remove the one-off patch carrier"
+          git push origin HEAD:main
