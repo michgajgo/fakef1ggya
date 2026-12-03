@@ -1,0 +1,28 @@
+name: Apply grid spacing
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: patch
+        run: |
+          sed -i 's/const s0 = -12 - slot \* 8, d0 = slot % 2 ? -2.6 : 2.6;/const s0 = -12 - slot * 10, d0 = slot % 2 ? -3.0 : 3.0;/' src/game/engine.ts
+          sed -i 's/const p = track.pos(-12 - k \* 8, k % 2 ? -2.6 : 2.6);/const p = track.pos(-12 - k * 10, k % 2 ? -3.0 : 3.0);/' src/game/world.ts
+          grep -n 'slot \* 10' src/game/engine.ts
+          grep -n 'k \* 10' src/game/world.ts
+      - name: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add src/game/engine.ts src/game/world.ts
+          git commit -m "Widen the starting-grid spacing between cars"
+          git push
+      - name: cleanup
+        run: |
+          rm -f .github/workflows/apply-grid.yml
+          git add -A
+          git commit -m "Remove temporary apply workflow" || true
+          git push || true
