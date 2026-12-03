@@ -43,7 +43,9 @@ export class EngineAudio {
     // (the crackle between notes), and the difference in latency is not audible in the car
     const ctx = (this.ctx = new AudioContext());
     this.master = ctx.createGain();
-    this.master.gain.value = 0.6;
+    // the mix sits close to full scale: the old 0.6 (and the 0.55 set by level()) left the car
+    // so quiet on a phone speaker that it sounded like the race had no sound at all
+    this.master.gain.value = 0.9;
     // A gentle glue, not a wall. The old -12 dB / 8:1 limiter was working on almost every
     // sample, which pumped the mix and took the edge off the exhaust. This catches the peaks
     // where several sounds land together; a soft ceiling catches whatever is left.
@@ -154,21 +156,54 @@ export class EngineAudio {
     this.rasp.frequency.setTargetAtTime(380 + f * 1.7, t, 0.05);
     // a gear change owns the gain for a moment, so the cut is heard instead of being
     // overwritten by the next frame's target and smeared into a wobble
-    if (t >= this.cutUntil) this.eng.gain.setTargetAtTime(0.09 + throttle * 0.17, t, 0.05);
+    // the exhaust is the sound of the game: idle is clearly audible and full throttle is loud
+    if (t >= this.cutUntil) this.eng.gain.setTargetAtTime(0.2 + throttle * 0.34, t, 0.05);
     this.windF.frequency.setTargetAtTime(300 + speed * 12, t, 0.1);
-    this.wind.gain.setTargetAtTime(Math.min(0.22, (speed / 95) ** 2 * 0.22), t, 0.1);
-    this.hiss.gain.setTargetAtTime(Math.min(0.03, Math.max(0, speed - 40) / 300), t, 0.15);
+    this.wind.gain.setTargetAtTime(Math.min(0.3, (speed / 95) ** 2 * 0.3), t, 0.1);
+    this.hiss.gain.setTargetAtTime(Math.min(0.05, Math.max(0, speed - 40) / 240), t, 0.15);
     // tyre scrub: a band that rises with the slide, so a lock-up is a squeal and a small slip is a hiss
     // a wide, soft band: a narrow high-Q peak here squealed like an electrical hiss when the
     // tyres slid a little on every corner
     this.scrubF.frequency.setTargetAtTime(1200 + Math.min(1, slip) * 1500, t, 0.08);
-    this.scrub.gain.setTargetAtTime(Math.min(0.12, slip * 0.16), t, 0.05);
-    this.crowd.gain.setTargetAtTime(crowd * 0.12, t, 0.3);
+    this.scrub.gain.setTargetAtTime(Math.min(0.2, slip * 0.26), t, 0.05);
+    this.crowd.gain.setTargetAtTime(crowd * 0.14, t, 0.3);
     // turbo: spools in above ~7000 rpm and only sings while the throttle is down
     const spool = Math.max(0, Math.min(1, (rpm - 7000) / 5500));
     this.turbo.frequency.setTargetAtTime(1500 + spool * 4200, t, 0.12);
     this.turboF.frequency.setTargetAtTime(1500 + spool * 4200, t, 0.12);
-    this.turboG.gain.setTargetAtTime(spool * throttle * 0.045, t, 0.1);
+    this.turboG.gain.setTargetAtTime(spool * throttle * 0.07, t, 0.1);
+  }
+
+  // Ignition: the starter turns the engine over, then it catches with a short rev before the
+  // idle settles. Played once when the sound is first unlocked, so the grid is not silent.
+  startup() {
+    const ctx = this.ctx, t = ctx.currentTime;
+    // starter motor: a low, dry grind
+    const grind = ctx.createOscillator();
+    grind.type = "sawtooth";
+    const grindF = ctx.createBiquadFilter(); grindF.type = "lowpass"; grindF.frequency.value = 900;
+    const grindG = ctx.createGain();
+    grind.frequency.setValueAtTime(48, t);
+    grind.frequency.linearRampToValueAtTime(80, t + 0.35);
+    grindG.gain.setValueAtTime(0.0001, t);
+    grindG.gain.linearRampToValueAtTime(0.22, t + 0.08);
+    grindG.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+    grind.connect(grindF).connect(grindG).connect(this.master);
+    grind.start(t); grind.stop(t + 0.6);
+    // it catches: a short blip of revs, then it drops to idle under the normal engine tone
+    const rev = ctx.createOscillator();
+    rev.type = "sawtooth";
+    const revF = ctx.createBiquadFilter(); revF.type = "lowpass"; revF.frequency.value = 1800;
+    const revG = ctx.createGain();
+    rev.frequency.setValueAtTime(180, t + 0.4);
+    rev.frequency.exponentialRampToValueAtTime(560, t + 0.62);
+    rev.frequency.exponentialRampToValueAtTime(320, t + 1.25);
+    revG.gain.setValueAtTime(0.0001, t + 0.4);
+    revG.gain.linearRampToValueAtTime(0.3, t + 0.52);
+    revG.gain.exponentialRampToValueAtTime(0.0001, t + 1.3);
+    rev.connect(revF).connect(revG).connect(this.master);
+    rev.start(t + 0.4); rev.stop(t + 1.35);
+    setTimeout(() => { try { grind.disconnect(); grindF.disconnect(); grindG.disconnect(); rev.disconnect(); revF.disconnect(); revG.disconnect(); } catch { /* gone */ } }, 2200);
   }
 
   shift() {
@@ -245,7 +280,7 @@ export class EngineAudio {
     setTimeout(() => { try { g.disconnect(); f.disconnect(); } catch { /* already gone */ } }, 600);
   }
 
-  private level() { this.master.gain.setTargetAtTime(this.muted ? 0 : this.ducked ? 0.28 : 0.55, this.ctx.currentTime, this.ducked ? 0.08 : 0.25); }
+  private level() { this.master.gain.setTargetAtTime(this.muted ? 0 : this.ducked ? 0.4 : 0.85, this.ctx.currentTime, this.ducked ? 0.08 : 0.25); }
 
   close() { this.wantRun = false; this.ctx.close(); }
 }
@@ -259,7 +294,10 @@ let musicWanted = false;
 let gestureArmed = false;
 // bumped every time the theme is started or faded, so an older fade/ramp stops touching the volume
 let musicEpoch = 0;
-const MUSIC_PREF = "airgrid.music";
+// v2: a stale "off" from an earlier visit kept the theme silent for good, which is exactly what
+// "there is no sound when the game starts" looks like. The key moved so everyone hears it again.
+const MUSIC_PREF = "airgrid.music2";
+const GESTURES = ["pointerdown", "touchstart", "keydown"];
 
 // the home screen's speaker button: remembered on this device
 export function musicOn() {
@@ -288,11 +326,16 @@ export function startMusic() {
   musicWanted = true;
   musicEpoch++;
   playMusic();
-  // browsers only allow sound after a tap or a key: the first one anywhere starts it
+  // Browsers only allow sound after a tap or a key. Keep listening until the theme is actually
+  // playing: the first gesture often lands while the clip is still downloading, and the old
+  // one-shot listener was then gone for good, which left the site silent for that visit.
   if (!gestureArmed) {
     gestureArmed = true;
-    const once = () => playMusic();
-    for (const ev of ["pointerdown", "touchstart", "keydown"]) window.addEventListener(ev, once, { passive: true });
+    const unlock = () => {
+      playMusic();
+      if (music && !music.paused) for (const ev of GESTURES) window.removeEventListener(ev, unlock);
+    };
+    for (const ev of GESTURES) window.addEventListener(ev, unlock, { passive: true });
     // coming back to the tab is a chance to start a clip that a policy blocked earlier
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") playMusic(); });
     window.addEventListener("pageshow", () => playMusic());
@@ -315,7 +358,7 @@ function fadeIn(a: HTMLAudioElement, epoch: number) {
   const up = () => {
     if (!a || !musicWanted || epoch !== musicEpoch) return;
     const k = Math.min(1, (performance.now() - t0) / 1200);
-    a.volume = v0 + (0.55 - v0) * k;
+    a.volume = v0 + (0.8 - v0) * k;
     if (k < 1) requestAnimationFrame(up);
   };
   up();

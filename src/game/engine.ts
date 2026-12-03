@@ -474,7 +474,12 @@ export class Race {
   }
 
   enableAudio() {
-    if (!this.audio) { this.audio = new EngineAudio(); this.audio.setRain(WEATHER[this.weather].rain); }
+    if (!this.audio) {
+      this.audio = new EngineAudio();
+      this.audio.setRain(WEATHER[this.weather].rain);
+      // the grid used to be silent until the lights: start the car as soon as sound is unlocked
+      this.audio.startup();
+    }
     this.audio.resume();
   }
 
