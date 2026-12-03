@@ -1,0 +1,24 @@
+name: Apply engine fix
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply the cockpit and mirror patch
+        run: git apply --verbose .github/airgrid-fix/engine.patch
+      - name: Commit the change
+        run: |
+          git config user.name "airgrid-fix"
+          git config user.email "airgrid-fix@users.noreply.github.com"
+          git add src/game/engine.ts
+          git commit -m "Hide the halo in the cockpit view, widen the driver's eye view, shrink the rear-view mirror"
+          git push origin HEAD:main

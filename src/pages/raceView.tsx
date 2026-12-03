@@ -85,9 +85,10 @@ export function RaceView() {
       )}
 
       {/* rear-view mirror: the 3D canvas draws the road behind into the same rectangle, this is
-          only the housing around it. Both use 30% of the width at 1.2% from the top. */}
+          only the housing around it. Both use 22% of the width at 1.2% from the top (the mirror
+          was 30%: smaller now, so it covers less of the road ahead). */}
       {hud && (hud.camera === "tcam" || hud.camera === "cockpit") && (
-        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2" style={{ top: "1.2%", width: "30%" }} aria-hidden="true">
+        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2" style={{ top: "1.2%", width: "22%" }} aria-hidden="true">
           <div className="w-full rounded-[9px] border border-white/30 shadow-[0_8px_26px_rgba(0,0,0,0.6)] ring-1 ring-black/60" style={{ aspectRatio: "3.4 / 1" }} />
         </div>
       )}

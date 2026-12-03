@@ -280,26 +280,33 @@ export default function RacePage() {
         const step = Math.max(0.03, dt * (firmTurn ? 7.5 : 5.5));
         st.s = want === 0 && Math.abs(next) < 0.004 ? 0 : Math.max(st.s - step, Math.min(st.s + step, next));
       }
+      // the pad only takes over when it is actually being used, so a resting controller never
+      // fights the hands or the keys
+      const pad = padRead();
+      const padLive = !!pad && (Math.abs(pad.steer) > 0.02 || pad.throttle > 0.02 || pad.brake > 0.02);
       if (v?.ready && !left && !right) {
         steer = Math.max(-1, Math.min(1, wheel.current.s));
         // An open hand with the fingers down (the back of the hand toward the camera) is the
         // brake, and it stays on for as long as the hand is held like that.
         if (v.brake) { brake = 1; throttle = 0; auto = false; }
-        else if (v.source === "none" && v.lostFor > 700) { auto = false; throttle = 0; brake = Math.max(brake, 0.25); }
+        else if (v.source === "none" && v.lostFor > 700) {
+          // The hands were out of view. This used to cut the throttle and add a quarter of brake
+          // at ANY speed, so with the camera on but no hands recognised the car could not pull
+          // away from the grid at all - not even with the accelerator held down. A car that is
+          // already rolling still coasts down; a car that is standing still may always go, and
+          // the driver's own pedal (keys, touch or pad) is never overruled.
+          if (r.playerSpeed > 2.5 && !gas && !padLive) { auto = false; throttle = 0; brake = Math.max(brake, 0.25); }
+        }
       } else if (!v?.ready && control === "keyboard" && !assist) {
         auto = false;
       }
       if (reverse) auto = false;
-      // the pad only takes over when it is actually being used, so a resting controller never
-      // fights the hands or the keys
-      const pad = padRead();
       if (pad) {
         if (pad.pit && !padPrev.pit) { const reply = r.requestPit(); if (reply && radioOnRef.current) radioRef.current?.say(reply, mutedRef.current); }
         if (pad.camera && !padPrev.camera) r.toggleCamera();
         if (pad.reset && !padPrev.reset) r.resetCar();
         padPrev.pit = pad.pit; padPrev.camera = pad.camera; padPrev.reset = pad.reset;
       }
-      const padLive = !!pad && (Math.abs(pad.steer) > 0.02 || pad.throttle > 0.02 || pad.brake > 0.02);
       if (pad) {
         if (padLive) {
           steer = pad.steer;
