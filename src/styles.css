@@ -618,7 +618,7 @@ html[data-theme="light"] body { background: #eef1f5; color: #15181d; }
 }
 
 /* 라이트 모드에서 사진을 살짝 어둡게 하고 밝은 그라데이션을 유지한다. */
-[data-theme="light"] .surface-light .wallpaper-image { opacity: 0.44; filter: saturate(0.9) brightness(0.93); }
+[data-theme="light"] .surface-light .wallpaper-image { opacity: 0.45; filter: saturate(0.9) brightness(0.87); }
 [data-theme="light"] .surface-light .wallpaper-shade { background: linear-gradient(180deg, rgb(238 241 245 / 0.5), rgb(238 241 245 / 0.84)) !important; }
 [data-theme="light"] .surface-light [class~="bg-[#0b0d10]"] { background-color: #e7ebf1; }
 /* 첫 화면 서킷 그림: 밝은 바탕에서도 선이 보이게 */
