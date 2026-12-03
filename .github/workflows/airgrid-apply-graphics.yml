@@ -1,0 +1,22 @@
+name: Apply graphics update
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply patch
+        run: |
+          set -e
+          base64 -d .github/airgrid-fix/graphics.b64 | gunzip > /tmp/g.patch
+          head -5 /tmp/g.patch
+          git apply --unidiff-zero --stat /tmp/g.patch
+          git apply --unidiff-zero /tmp/g.patch
+          git config user.name "michgajgo"
+          git config user.email "sjh09621@gmail.com"
+          git add -A src
+          git commit -m "Add time trial mode, night and rain lighting, and a 120 fps quality option"
+          git push origin HEAD:main
