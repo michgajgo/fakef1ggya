@@ -281,10 +281,12 @@ export default function RacePage() {
         const st = wheel.current;
         const want = Math.max(-1, Math.min(1, v.steer));
         const firmTurn = v.source === "hands" && Math.abs(want) > 0.15;
-        const follow = 1 - Math.exp(-dt * (firmTurn ? 31 : 24));
+        // the hands turn the wheel at the speed they turn: fast enough that the on-screen wheel
+        // and the car answer the same movement in the same frame, still damped against jitter
+        const follow = 1 - Math.exp(-dt * (firmTurn ? 46 : 34));
         const next = st.s + (want - st.s) * follow;
         // a single glitched reading cannot swing the whole wheel in one frame
-        const step = Math.max(0.03, dt * (firmTurn ? 7.5 : 5.5));
+        const step = Math.max(0.05, dt * (firmTurn ? 16 : 11));
         st.s = want === 0 && Math.abs(next) < 0.004 ? 0 : Math.max(st.s - step, Math.min(st.s + step, next));
       }
       // the pad only takes over when it is actually being used, so a resting controller never
@@ -417,6 +419,20 @@ export default function RacePage() {
     // between the button and the first metre. The camera still comes on (the hands need it), but
     // the car goes now, so a camera or microphone that misbehaves can never block a practice run.
     if (practice) {
+      // The time trial gets the same camera pose check as a race, so the hands are recognised and
+      // calibrated before the first metre. Plain practice still goes at once, so a camera that
+      // misbehaves can never block a run.
+      if (tt && control === "camera") {
+        if (cam === "loading") return;
+        // a broken camera must not lock the time trial: fall back to the keys and go
+        if (cam !== "on" && !(await startCamera())) { begin(); return; }
+        poseHold.current = 0;
+        poseDone.current = false;
+        setPoseProgress(0);
+        setCheck("pose");
+        return;
+      }
+      if (tt) { begin(); return; }
       if (control === "camera" && cam !== "on") void startCamera();
       begin();
       return;
@@ -435,7 +451,8 @@ export default function RacePage() {
   }
 
   function afterPose() {
-    if (radioOnRef.current && radioRef.current!.status !== "unsupported") setCheck("voice");
+    // a time trial is a free run: the pose check is enough, there is no radio test before it
+    if (!tt && radioOnRef.current && radioRef.current!.status !== "unsupported") setCheck("voice");
     else { setCheck(null); beginRef.current(); }
   }
 

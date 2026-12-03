@@ -258,7 +258,6 @@ export class Race {
   private humanBuf: { t: number; u: number }[] = [];
   private humanT = 0;
   private humanOut = 0;
-  private noHold = /hold=0/.test(location.search);
   // ?hgain: how hard the pretend driver turns for a heading error, ?hlag: how late it sees the car
   private humanCfg = (() => { const q = new URLSearchParams(location.search); return { gain: Number(q.get("hgain") ?? 0.3), lag: Number(q.get("hlag") ?? 0.3) }; })();
   private level = LEVELS[2];
@@ -676,6 +675,18 @@ export class Race {
     this.skyT = this.hour;
     skyAt(this.hour, this.skyHeading, this.sky);
     applyWeather(this.sky, this.weather, this.rainRate);
+    // A late session in the rain used to go almost black: under floodlights the rain, the spray
+    // and the grey tarmac all swallowed the light. Lift the ambient, the fog distance and the
+    // exposure as it gets darker and wetter, so the braking points stay readable at night.
+    if (this.sky.dark > 0.28 && (this.rainRate > 0.18 || this.wetness > 0.22)) {
+      const lift = Math.min(1, this.sky.dark) * Math.min(1, 0.45 + this.wetness * 0.55);
+      this.sky.hemiI *= 1 + 0.55 * lift;
+      this.sky.sunI *= 1 + 0.22 * lift;
+      this.sky.env *= 1 + 0.3 * lift;
+      this.sky.fogFar *= 1 + 0.4 * lift;
+      this.sky.fogNear *= 1 + 0.25 * lift;
+      this.sky.exposure *= 1 + 0.16 * lift;
+    }
     this.world.setSky(this.sky, this.wetness);
     this.audio?.setRain(this.rainRate);
     const k = this.sky;
@@ -739,13 +750,13 @@ export class Race {
       this.weatherStage = 1;
       this.weather = "rain";
       this.radio("비가 오기 시작했어요. 노면이 젖으면 인터미디어트를 준비하세요.", 0);
-      this.audio?.boxBox();
+      this.audio?.weatherRadio();
     }
     if (this.weatherStage < 2 && this.raceTime >= rainStops) {
       this.weatherStage = 2;
       this.weather = "overcast";
       this.radio("비가 그쳤어요. 노면이 마를 때까지 빗길 타이어를 유지하세요.", 0);
-      this.audio?.boxBox();
+      this.audio?.weatherRadio();
     }
     const targetRain = this.weatherStage === 1 || (initialRain && this.weatherStage === 0) ? 1 : 0;
     this.rainRate += (targetRain - this.rainRate) * (1 - Math.exp(-dt / 7));
@@ -753,7 +764,7 @@ export class Race {
     if (this.weatherStage === 2 && this.surfaceWater < 0.20) {
       this.weatherStage = 3;
       this.radio("노면이 말랐어요. 슬릭 타이어로 돌아갈 타이밍이에요.", 0);
-      this.audio?.boxBox();
+      this.audio?.weatherRadio();
     }
   }
 
@@ -780,7 +791,7 @@ export class Race {
     if (!this.rainSaid && this.phase === "racing" && this.raceTime > 3.5 && this.startsWet) {
       this.rainSaid = true;
       this.radio("비 때문에 노면이 미끄러워요. 평소보다 일찍 브레이크 밟아요.", 0);
-      this.audio?.boxBox();
+      this.audio?.weatherRadio();
     }
 
     for (const c of this.cars) {
@@ -896,6 +907,7 @@ export class Race {
           this.say(`${TIRES[c.compound].name}${c.repair.length ? " · 수리" : ""} 완료 · 출발!`);
           this.radio(c.repair.length ? "새 윙 달았어요. 가, 가, 가!" : "타이어 끝, 가, 가!", 0);
           this.wearSaid = false;
+          this.dmgBoxSaid = false;
         }
         c.repair = [];
         c.pit = "out"; c.pitT = 0;
@@ -928,7 +940,6 @@ export class Race {
         c.pitT = 0;
         if (c.player) {
           this.say(`${TEAMS[c.team].name} 박스 · ${c.repair.length ? "파손 수리 중" : "타이어 교체 중"}`);
-          this.audio?.boxBox();
         }
       }
     }
@@ -1008,13 +1019,13 @@ export class Race {
     if (!this.wearSaid && c.wear > 0.82 && !this.pitRequest) {
       this.wearSaid = true;
       this.radio("타이어 성능이 17% 남았어요. 박스 박스라고 하면 들어와요.", 0);
-      this.audio?.boxBox();
     }
     // the car is 90% damaged: the engineer calls the driver in, with the recorded radio call
     if (!this.dmgBoxSaid && c.dmg.fl + c.dmg.fr + c.dmg.rw >= 0.9 && c.pit === "none" && !c.finished) {
       this.dmgBoxSaid = true;
-      this.radio("차가 거의 다 망가졌어요. 박스 박스, 지금 들어와요.", 0);
-      this.audio?.boxBox();
+      this.radio("차가 거의 다 망가졌어요. 자동으로 박스로 들어갑니다.", 0);
+      // a car this badly damaged is called in by the team: the stop is automatic, no voice needed
+      this.pitRequest = true;
     }
     const kT = tr.sample(tr.kappa, c.s);
     const { i } = tr.idx(c.s);
@@ -1077,24 +1088,9 @@ export class Race {
     const lateralLimit = playerLateralLimit(c.v);
     const kMax = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * lateralLimit) / v2);
     const turnIn = Math.min(1, Math.abs(steer) / 0.55);
-    if (this.input.steerAssist && !this.autopilot && c.v > 1 && !off) {
-      // The assist no longer turns the car through a corner. It used to add the curvature of the
-      // road ahead to the wheel, so the car steered itself into every bend even with the hands
-      // still; now the driver does all the turning and the assist only keeps the car from drifting
-      // off its lane on a straight, with the wheel centred. On a bend it does nothing at all.
-      const handFade = 1 - Math.min(1, Math.abs(steer) / 0.45);
-      const laneScale = Math.max(0.2, 1 - kT * c.d);
-      const laneK = kT / laneScale;
-      const aheadK = tr.sample(tr.kappa, c.s + c.v * 0.14 / laneScale);
-      if (!this.noHold && handFade > 0 && Math.abs(c.psi) < 1.2 && Math.abs(kT) < 1 / 350 && Math.abs(aheadK) < 1 / 280) {
-        const edge = Math.max(0, Math.abs(c.d) - (tr.hw - 1.3));
-        const headingGoal = -Math.sign(c.d) * Math.min(0.09, edge * 0.04);
-        const headingRate = (c.kYaw - laneK) * c.v;
-        const correction = ((c.psi - headingGoal) * 2.1 + headingRate * 0.42) / Math.max(6, c.v);
-        const assistedK = Math.max(-0.6 * kMax, Math.min(0.6 * kMax, correction * this.level.hold)) * handFade;
-        steer = Math.max(-1, Math.min(1, steer - assistedK / kMax));
-      }
-    }
+    // The lane-keeping term that used to sit here fed the car's own yaw back into the steering.
+    // With the hands still it added more lock the more the car turned, so the car span on its own
+    // in a straight line. Nothing steers the car now but the driver.
     c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (18 + 5 * turnIn)));
     const kCmd = -c.steer * kMax;
     // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a little
@@ -1483,7 +1479,11 @@ export class Race {
         }
       }
       const lm = c.rig.light.material as THREE.MeshStandardMaterial;
-      lm.emissiveIntensity = c.brake > 0.3 ? 4 : wet ? (Math.floor(this.tSec * 4 + c.idx * 0.37) % 2 ? 4.5 : 0.5) : 0.4 + this.sky.dark * 0.8;
+      // the rear rain light: a fast, bright red blink while the track is wet and the car is
+      // throwing spray, so a following car can see it through the cloud (F1 rule, and the picture
+      // in the reference shot). It stays solid and dim in the dry.
+      const blink = Math.floor(this.tSec * 6 + c.idx * 0.37) % 2;
+      lm.emissiveIntensity = c.brake > 0.3 ? 5 : wet ? (blink ? 9 : 0.15) : 0.5 + this.sky.dark * 1.1;
     }
   }
 

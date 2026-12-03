@@ -240,10 +240,16 @@ export class EngineAudio {
     this.cutUntil = 0;
   }
 
-  // the recorded "박스 박스" radio call, for the weather, pit-box, tyre and damage calls
+  // the recorded "박스 박스" radio call. It belongs to the driver's own voice command only
   boxBox() {
     if (this.muted) return;
     playBoxBox(false);
+  }
+
+  // the engineer's radio sting that plays with a weather alert
+  weatherRadio() {
+    if (this.muted) return;
+    playWeatherRadio();
   }
 
   thud(power: number) {
@@ -431,10 +437,17 @@ export function stopMusic(fadeMs = 2600) {
 }
 
 let boxClip: HTMLAudioElement | null = null;
+let weatherClip: HTMLAudioElement | null = null;
 
 // the driver said "박스 박스": play the real radio call once
 export function playBoxBox(muted: boolean) {
   if (muted) return;
   if (!boxClip) { boxClip = new Audio(`${BASE}box-box.mp3`); boxClip.preload = "auto"; boxClip.volume = 0.9; }
   try { boxClip.currentTime = 0; void boxClip.play().catch(() => { /* not ready yet */ }); } catch { /* ignore */ }
+}
+
+// the engineer's radio call that goes out with a weather alert
+export function playWeatherRadio() {
+  if (!weatherClip) { weatherClip = new Audio(`${BASE}weather-radio.mp3`); weatherClip.preload = "auto"; weatherClip.volume = 0.85; }
+  try { weatherClip.currentTime = 0; void weatherClip.play().catch(() => { /* not ready yet */ }); } catch { /* ignore */ }
 }

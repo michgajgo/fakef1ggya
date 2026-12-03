@@ -1003,14 +1003,15 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       cloudBase.copy(k.cloud);
       const shown = Math.round(puffs.length * (0.25 + 0.75 * k.cover)), grow = 1 + 0.6 * Math.max(0, (k.cover - 0.6) / 0.4);
       puffs.forEach(([sp, w], i) => { sp.visible = i < shown; sp.scale.set(w * grow, w * 0.42 * grow, 1); });
-      // Wet tarmac stays dark and matte: a glossy finish here reflects the bright studio
-      // environment and washes the road out to grey, which loses the night. The darker surface
-      // plus the spray and splashes off the tyres is what reads as rain, at no extra cost.
+      // Wet tarmac: darker, but glossy enough to mirror the sky and the floodlights. The sheen
+      // comes from the environment map already on the scene, so it costs one uniform per material
+      // and no extra render pass. A dry road keeps its matte finish.
+      const wetK = Math.max(0, Math.min(1, wetness * 1.35));
       for (const [m, r, c] of wets) {
-        m.roughness = r;
-        m.metalness = Math.min(m.metalness, 0.05);
-        m.envMapIntensity = 0.5 + 0.3 * k.dark;
-        m.color.copy(c).multiplyScalar(1 - 0.58 * wetness);
+        m.roughness = r * (1 - 0.72 * wetK) + 0.05 * wetK;
+        m.metalness = Math.min(1, 0.05 + 0.5 * wetK);
+        m.envMapIntensity = 0.5 + 0.3 * k.dark + 1.5 * wetK;
+        m.color.copy(c).multiplyScalar(1 - 0.5 * wetness);
       }
       // far ridges fade into the horizon colour, darker at night
       farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark);

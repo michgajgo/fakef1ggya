@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useCallback } from "react";
 import { Link } from "react-router";
 import { RaceCtx } from "./raceCtx";
 import { RacePanels } from "./racePanels";
@@ -11,7 +11,9 @@ import { SECTOR_BG, SectorTimes, LapList, gearLabel, towerRows, cleanBest } from
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RaceView() {
   const c = useContext(RaceCtx);
-  const { canvasRef, control, grid, hud, inRoom, laps, loading, me, meta, miniRef, muted, myTeam, newPb, pb, phase, player, practice, raceRef, setMuted, startHour, tt, uiScale, visionRef, vp, weather } = c;
+  const { canvasRef, grid, hud, inRoom, laps, loading, me, meta, miniRef, muted, myTeam, newPb, pb, phase, player, practice, raceRef, setMuted, startHour, tt, uiScale, vp, weather } = c;
+  // the wheel reads the live input every frame, so it turns exactly when the hands do
+  const liveWheel = useCallback(() => (raceRef.current?.input.steer ?? 0) * 80, [raceRef]);
   // time trial: the live gap to the player's own best lap. Plus is slower, minus is faster.
   const ttDelta: number | null = hud?.tt ? hud.delta ?? null : null;
   const ttText = ttDelta === null ? "--.---" : `${ttDelta > 0.0005 ? "+" : ttDelta < -0.0005 ? "−" : ""}${Math.abs(ttDelta).toFixed(3)}`;
@@ -153,7 +155,9 @@ export function RaceView() {
           <div className="text-[11px] text-[#aab2c3]">km/h</div>
         </div>
         <div className="flex flex-col items-center">
-          <SteeringWheel angle={((control === "camera" && visionRef.current?.state.ready ? hud?.hands : hud?.steer) ?? 0) * 80} rpm={hud?.rpm ?? 4000} gear={gearLabel(hud?.gear ?? 0)} className="w-[132px] sm:w-[168px] md:w-[196px] [@media(max-height:640px)]:w-[132px]" />
+          {/* the wheel on screen follows the driver's input directly, so a hand movement and the
+              displayed wheel move together instead of the wheel lagging behind the car */}
+          <SteeringWheel live={liveWheel} angle={(hud?.hands ?? hud?.steer ?? 0) * 80} rpm={hud?.rpm ?? 4000} gear={gearLabel(hud?.gear ?? 0)} className="w-[132px] sm:w-[168px] md:w-[196px] [@media(max-height:640px)]:w-[132px]" />
           <div className="mt-1 flex w-32 gap-1 sm:w-40">
             <div className="h-1.5 flex-1 overflow-hidden rounded bg-white/15"><div className="h-full bg-[#2bd46b]" style={{ width: `${(hud?.throttle ?? 0) * 100}%` }} /></div>
             <div className="h-1.5 flex-1 overflow-hidden rounded bg-white/15"><div className="h-full bg-[#e10600]" style={{ width: `${(hud?.brake ?? 0) * 100}%` }} /></div>

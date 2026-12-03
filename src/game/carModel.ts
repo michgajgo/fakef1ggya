@@ -382,7 +382,9 @@ export function carGeometry(): CarGeometry {
   visor.scale(1, 1.02, 1.12); visor.translate(0, 0.865, 0.12);
   const helmetStripe = new THREE.SphereGeometry(0.1375, 28, 4, 0, Math.PI * 2, Math.PI * 0.22, Math.PI * 0.08);
   helmetStripe.scale(1, 1.02, 1.12); helmetStripe.translate(0, 0.865, 0.12);
-  const light = box(0.11, 0.05, 0.02, 0, 0.43, -2.735);
+  // rear rain light: wider and taller than the old pinhole so the red blink is visible through
+  // the spray from a following car
+  const light = box(0.26, 0.075, 0.035, 0, 0.435, -2.738);
   // T-cam pod on top of the airbox
   const tcam = merge([box(0.045, 0.03, 0.14, 0, 1.075, -0.18), box(0.012, 0.04, 0.03, 0, 1.05, -0.18), box(0.12, 0.008, 0.035, 0, 1.075, -0.24)]);
 
