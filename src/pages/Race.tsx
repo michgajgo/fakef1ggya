@@ -264,7 +264,10 @@ export default function RacePage() {
       checkTick.current(dt);
       // holding the brake at a standstill selects reverse, like a road car's automatic
       revHold = brk && !gas && r.playerSpeed < 0.4 ? revHold + dt : brk && revHold > 0.45 ? revHold : 0;
-      let steer = kSteer, throttle = gas ? 1 : 0, brake = brk ? 1 : 0, auto = assist && !gas, reverse = revHold > 0.45;
+      // On keys and touch the car is driven, not driven for you: no automatic throttle and no
+      // automatic steering, even with the assist setting on. That assist only helps the hands.
+      const manual = control === "keyboard";
+      let steer = kSteer, throttle = gas ? 1 : 0, brake = brk ? 1 : 0, auto = assist && !manual && !gas, reverse = revHold > 0.45;
       // Blend the tracker samples into a smooth wheel movement. Clearly tracked
       // two-handed turns respond faster while small corrections keep the same damping.
       if (v?.ready && Number.isFinite(v.steer)) {
@@ -318,7 +321,7 @@ export default function RacePage() {
       r.input.brake = brake;
       r.input.reverse = reverse;
       r.input.auto = auto;
-      r.input.steerAssist = assist && !(v?.ready && v.source === "none" && v.lostFor > 700);
+      r.input.steerAssist = assist && !manual && !(v?.ready && v.source === "none" && v.lostFor > 700);
       // DRS is held while the open hand is up, and the engine decides whether it may open.
       // The touch button writes its own flag, so a tap never steers the car (K is steering too).
       r.input.drs = !!(v?.ready && v.drs) || !!k.DRS || (control === "keyboard" && !!k.KeyD) || !!pad?.drs;

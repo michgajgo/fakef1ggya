@@ -180,8 +180,11 @@ export const RW_PIVOT = V(0, 0.45, -2.45);
 // the DRS flap hinges on its own leading edge, above the main plane
 export const REAR_FLAP_PIVOT = V(0, 0.9, -2.44);
 
-type Parts = Record<"paint" | "carbon" | "dark" | "metal" | "glass", G[]>;
-const bag = (): Parts => ({ paint: [], carbon: [], dark: [], metal: [], glass: [] });
+// The halo is kept out of the carbon bag: it is its own mesh so the cockpit view can leave it
+// out. Seen from the driver's eye it is a tube 8 cm overhead — three times the width of the whole
+// screen — and it used to cover the wheel and half the road.
+type Parts = Record<"paint" | "carbon" | "dark" | "metal" | "glass" | "halo", G[]>;
+const bag = (): Parts => ({ paint: [], carbon: [], dark: [], metal: [], glass: [], halo: [] });
 
 export type CarGeometry = {
   body: Record<keyof Parts, G>;
@@ -322,8 +325,8 @@ export function carGeometry(): CarGeometry {
     b.dark.push(loft([{ z: 0.0, w: 0.2, h: 0.12, y: 0.8, p: 3 }, { z: -0.1, w: 0.22, h: 0.14, y: 0.8, p: 3 }, { z: -0.16, w: 0.2, h: 0.1, y: 0.8, p: 3 }], 18));
   }
   // halo: titanium hoop with its central pillar
-  b.carbon.push(tube([V(-0.29, 0.78, -0.18), V(-0.3, 0.9, 0.05), V(-0.2, 0.96, 0.33), V(0, 0.975, 0.42), V(0.2, 0.96, 0.33), V(0.3, 0.9, 0.05), V(0.29, 0.78, -0.18)], 0.03, 40, 12));
-  b.carbon.push(tube([V(0, 0.72, 0.74), V(0, 0.84, 0.62), V(0, 0.95, 0.47)], 0.032, 12, 10));
+  b.halo.push(tube([V(-0.29, 0.78, -0.18), V(-0.3, 0.9, 0.05), V(-0.2, 0.96, 0.33), V(0, 0.975, 0.42), V(0.2, 0.96, 0.33), V(0.3, 0.9, 0.05), V(0.29, 0.78, -0.18)], 0.03, 40, 12));
+  b.halo.push(tube([V(0, 0.72, 0.74), V(0, 0.84, 0.62), V(0, 0.95, 0.47)], 0.032, 12, 10));
   // mirrors on the sidepod shoulders
   for (const sx of [1, -1]) {
     b.carbon.push(arm(V(0.36 * sx, 0.62, 0.5), V(0.56 * sx, 0.72, 0.46), 0.018));
@@ -434,7 +437,7 @@ export function carGeometry(): CarGeometry {
 
   const rear = rearWing();
   cached = {
-    body: { paint: merge(b.paint), carbon: merge(b.carbon), dark: merge(b.dark), metal: merge(b.metal), glass: merge(b.glass) },
+    body: { paint: merge(b.paint), carbon: merge(b.carbon), dark: merge(b.dark), metal: merge(b.metal), glass: merge(b.glass), halo: merge(b.halo) },
     wingL: frontWingHalf(1),
     wingR: frontWingHalf(-1),
     rear: { carbon: rear.carbon, paint: rear.paint },
@@ -634,6 +637,7 @@ export type CarRig = {
   steer: THREE.Group[];
   light: THREE.Mesh;
   band: THREE.MeshStandardMaterial;
+  halo: THREE.Mesh; // hidden in the cockpit view, where it would sit across the whole screen
   wingL: THREE.Group;
   wingR: THREE.Group;
   rearWing: THREE.Group;
@@ -696,6 +700,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   add(body, g.body.dark, m.dark, false);
   add(body, g.body.metal, m.metal, false);
   add(body, g.body.glass, m.glass, false);
+  const halo = add(body, g.body.halo, m.carbon, false);
   const driver = [add(body, g.helmet, helmet), add(body, g.visor, m.visor, false), add(body, g.helmetStripe, stripe, false)];
   add(body, g.tcam, second ? new THREE.MeshStandardMaterial({ color: 0xf5e400, roughness: 0.4, emissive: 0x2a2600 }) : m.dark, false);
 
@@ -758,7 +763,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     wheels.push(spinW);
     if (w.front) steer.push(pivot);
   });
-  return { root, body, wheels, steer, light, band, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow };
+  return { root, body, wheels, steer, light, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow };
 }
 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.

@@ -39,11 +39,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // materials whose glow follows the time of day: [material, glow at night]
   const glows: [THREE.MeshStandardMaterial, number, number][] = [];
   const glow = <M extends THREE.MeshStandardMaterial>(m: M, night: number, day = 0) => (glows.push([m, night, day]), m);
-  // surfaces that turn dark and glossy when it rains: [material, dry roughness, dry colour]
+  // surfaces that turn darker when it rains: [material, dry roughness, dry colour]
   const wets: [THREE.MeshStandardMaterial, number, THREE.Color][] = [];
-  // the smears the floodlights leave on the wet road (assigned below)
-  let streakMat: THREE.MeshBasicMaterial | null = null;
-  let smears: THREE.InstancedMesh | null = null;
   // the crowd along the barriers (assigned below, animated in update)
   let fans: { x: number; y: number; z: number; yaw: number; ph: number; sc: number }[] = [];
   let fanBody: THREE.InstancedMesh | null = null;
@@ -147,8 +144,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // road surface with rubbered-in racing line (vertex colours)
   const asphalt = keep(T.asphaltTexture());
   const asphaltN = keep(T.asphaltNormalTexture());
-  const puddles = keep(T.puddleTexture());
-  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.95, 0.95), vertexColors: true, roughness: 0.86, roughnessMap: puddles, metalness: 0.02, color: 0xc2c7cf })), 2);
+  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.95, 0.95), vertexColors: true, roughness: 0.86, metalness: 0.02, color: 0xc2c7cf })), 2);
   const road: Strip = { pos: [], uv: [], col: [] };
   const lanes = 8;
   for (let i = 0; i < n; i++) {
@@ -167,24 +163,10 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         [rub(i, d1), rub(i + 1, d1), rub(i, d0), rub(i + 1, d0)]);
     }
   }
-  const roadMesh = toMesh(road, roadMat);
-  // Wet-road sheen: an additive sheet lying just over the asphalt. Black adds nothing, so only
-  // the light a wet road would throw back shows up, and it grows with the rain: lamps and the
-  // sky smear along the surface instead of sitting on it as a flat mirror.
-  const sheenTex = keep(T.wetSheenTexture());
-  sheenTex.repeat.set(0.5, 0.4);
-  const sheenMat = keep(new THREE.MeshBasicMaterial({
-    map: sheenTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
-    depthWrite: false, color: 0xd8dae0, toneMapped: false,
-  }));
-  const sheen = new THREE.Mesh(roadMesh.geometry, sheenMat);
-  sheen.position.y = 0.03;
-  sheen.renderOrder = 1;
-  sheen.frustumCulled = false;
-  // a full-track additive pass is not free: in the dry it is switched off entirely rather than
-  // drawn at zero opacity, which was costing a whole extra copy of the road every frame
-  sheen.visible = false;
-  scene.add(sheen);
+  toMesh(road, roadMat);
+  // Rain no longer adds a reflective sheet over the road: the additive sheen and the lamp smears
+  // were a second full copy of the track every frame plus a per-lamp sprite, and the rain already
+  // reads from the spray off the tyres.
 
   // run-off between the kerb and the wall
   const runoffTex = keep(cfg.ground === "city" ? T.concreteTexture("#4a4d55") : asphalt);
@@ -561,7 +543,6 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // ---------- floodlight poles, lit as it gets dark
   {
     const poles: THREE.Matrix4[] = [], heads: THREE.Matrix4[] = [];
-    const sm: { x: number; y: number; z: number; yaw: number }[] = [];
     const tmp = new THREE.Object3D();
     const gapI = Math.round(cfg.lampGap / track.step);
     for (let i = 0; i < n; i += gapI) {
@@ -573,41 +554,15 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       if (onTrack(x, z, track, 2.6)) continue;
       tmp.position.set(x, y + 7, z); tmp.rotation.set(0, 0, 0); tmp.scale.set(1, 1, 1); tmp.updateMatrix();
       poles.push(tmp.matrix.clone());
-      const [hx, hy, hz] = P(i, side * (w - 2.4), 0);
+      const [hx, , hz] = P(i, side * (w - 2.4), 0);
       tmp.position.set(hx, y + 14, hz); tmp.updateMatrix();
       heads.push(tmp.matrix.clone());
-      // the lamp's own reflection stretches down the road from the foot of the pole
-      const [ax, , az] = P(i + 3, side * (w - 2.2), 0);
-      sm.push({ x: hx, y: hy, z: hz, yaw: Math.atan2(ax - hx, az - hz) });
     }
     const poleM = new THREE.InstancedMesh(keep(new THREE.CylinderGeometry(0.12, 0.18, 14, 6)), steel, poles.length);
     poles.forEach((m, k) => poleM.setMatrixAt(k, m));
     const headM = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1.6, 0.35, 1.1)), glow(keep(new THREE.MeshStandardMaterial({ color: 0xd8dade, emissive: 0xfff4dd, emissiveIntensity: 0 })), 3.2), heads.length);
     heads.forEach((m, k) => headM.setMatrixAt(k, m));
     scene.add(poleM, headM);
-    // Wet-road reflections of those lamps: a long additive smear on the tarmac under each one.
-    // Black adds nothing, so only the light a real wet road would throw back shows up.
-    streakMat = keep(new THREE.MeshBasicMaterial({
-      map: keep(T.wetStreakTexture()), transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
-      depthWrite: false, toneMapped: false, color: 0xffd9ae, side: THREE.DoubleSide,
-    }));
-    const smearM = new THREE.InstancedMesh(keep(new THREE.PlaneGeometry(3.2, 24)), streakMat, sm.length);
-    const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
-    const about = new THREE.Quaternion();
-    const o = new THREE.Object3D();
-    sm.forEach((s2, k) => {
-      o.position.set(s2.x, s2.y + 0.045, s2.z);
-      about.setFromAxisAngle(new THREE.Vector3(0, 1, 0), s2.yaw);
-      o.quaternion.copy(about).multiply(flat);
-      o.scale.set(1, 1, 1);
-      o.updateMatrix();
-      smearM.setMatrixAt(k, o.matrix);
-    });
-    smearM.frustumCulled = false;
-    smearM.renderOrder = 2;
-    smearM.visible = false; // dry tarmac reflects nothing: do not pay for it
-    smears = smearM;
-    scene.add(smearM);
   }
 
   // ---------- trees
@@ -805,26 +760,15 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       cloudBase.copy(k.cloud);
       const shown = Math.round(puffs.length * (0.25 + 0.75 * k.cover)), grow = 1 + 0.6 * Math.max(0, (k.cover - 0.6) / 0.4);
       puffs.forEach(([sp, w], i) => { sp.visible = i < shown; sp.scale.set(w * grow, w * 0.42 * grow, 1); });
-      // Wet tarmac: almost black, but glossy enough that the floodlights draw long smears down
-      // it. The darkness is what keeps it from washing out: the reflections sit on black rather
-      // than on a surface that turns into one white sheet.
+      // Wet tarmac is only darker now: no glossy roughness and no extra reflection pass, which
+      // is what made a rainy race the heaviest scene on a tablet. The spray and splashes off the
+      // tyres carry the rain instead.
       for (const [m, r, c] of wets) {
-        // water is not a metal: the shine of a wet road is a thin film of water, so the paint
-        // stays dark and the reflection grows at glancing angles instead of turning the whole
-        // surface into a grey mirror of the sky
-        m.roughness = r - (r - 0.34) * k.rain;
-        m.metalness += (0.05 - m.metalness) * k.rain;
-        m.envMapIntensity = 0.5 + 0.3 * k.dark + 0.55 * k.rain;
+        m.roughness = r;
+        m.metalness = Math.min(m.metalness, 0.05);
+        m.envMapIntensity = 0.5 + 0.3 * k.dark;
         m.color.copy(c).multiplyScalar(1 - 0.72 * k.rain);
       }
-      // a faint veil over the tarmac, just enough to read as water lying on it. In the dry the
-      // whole overlay is switched off instead of being drawn at zero opacity.
-      const wetNow = k.rain > 0.02;
-      sheen.visible = wetNow;
-      sheenMat.opacity = 0.08 * k.rain * (0.45 + 0.55 * k.lamps) * (0.8 + 0.2 * (1 - k.dark));
-      // the lamp smears are the bright part of a wet road at night
-      if (streakMat) streakMat.opacity = 0.34 * k.rain * (0.2 + 0.8 * k.lamps) * (0.4 + 0.6 * k.dark);
-      if (smears) smears.visible = wetNow;
       // far ridges fade into the horizon colour, darker at night
       farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark);
     },

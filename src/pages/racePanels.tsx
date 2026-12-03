@@ -221,7 +221,7 @@ export function RacePanels() {
                   <div className="rounded bg-black/40 p-4 text-sm leading-[1.8] text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
                     <div><b className="text-white">← →</b> 조향 · <b className="text-white">↑</b> 가속 · <b className="text-white">↓ / 스페이스</b> 브레이크 (멈춘 뒤 계속 누르면 후진)</div>
                     <div><b className="text-white">P</b> 피트 인 · <b className="text-white">V</b> 무전 · <b className="text-white">D</b> DRS · <b className="text-white">C</b> 시점 · <b className="text-white">R</b> 트랙 복귀 · <b className="text-white">M</b> 소리</div>
-                    <div className="mt-2 text-[#8a93a6]">휴대폰에서는 화면 아래 버튼으로 조종해요. 주행 보조를 켜면 가속은 알아서 해요.</div>
+                    <div className="mt-2 text-[#8a93a6]">휴대폰에서는 화면 아래 버튼으로 조종해요. 키보드·터치에서는 가속도 핸들도 직접 하며, 손을 떼면 차는 알아서 달리지 않아요.</div>
                   </div>
                 ) : cam === "on" && visionRef.current ? (
                   <div>

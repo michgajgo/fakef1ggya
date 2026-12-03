@@ -1372,6 +1372,9 @@ export class Race {
     this.debris.update(dt);
     this.crew.update(dt, this.player.pit === "box", this.player.repair.length > 0);
     for (const o of p.rig.driver) o.visible = this.cameraMode !== "cockpit" || this.orbit;
+    // From the driver's eye the halo hoop is an arm's width from the lens and fills the top of the
+    // frame; the real onboard cameras sit at its edge, so the game's cockpit view leaves it out.
+    p.rig.halo.visible = this.cameraMode !== "cockpit" || this.orbit;
     if (this.orbit) {
       const qa = new URLSearchParams(location.search).get("ang");
       this.orbitA = qa ? Number(qa) : this.orbitA + dt * 0.25;
@@ -1419,8 +1422,10 @@ export class Race {
       // eye was above the helmet, so the halo all but disappeared and the view read as a nose cam.
       const body = p.rig.body;
       root.updateMatrixWorld(true);
-      const eye = body.localToWorld(this.tmpEye.set(0, 0.88, 0.09));
-      const look = body.localToWorld(this.tmpLook.set(0, 0.37, 22));
+      // Slightly higher and further forward than the old eye: the cockpit rim and the wheel now
+      // sit at the bottom of the frame instead of around it.
+      const eye = body.localToWorld(this.tmpEye.set(0, 0.93, 0.16));
+      const look = body.localToWorld(this.tmpLook.set(0, 0.5, 24));
       cam.position.copy(eye).add(jitter.multiplyScalar(0.15));
       cam.lookAt(look);
       cam.near = 0.1;
