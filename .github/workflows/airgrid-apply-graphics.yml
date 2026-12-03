@@ -8,11 +8,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Apply patch
         run: |
           set -e
-          base64 -d .github/airgrid-fix/graphics.b64 | gunzip > /tmp/g.patch
-          head -5 /tmp/g.patch
+          cd .github/airgrid-fix
+          cat g.part1 g.part2 g.part3 g.part4 | tr -d '\r\n' > /tmp/g.b64
+          base64 -d /tmp/g.b64 | gunzip > /tmp/g.patch
+          echo "patch sha: $(sha1sum /tmp/g.patch | cut -d' ' -f1)"
+          test "$(sha1sum /tmp/g.patch | cut -d' ' -f1)" = "93a35ac91b1ab8658aeed208e7dca04a4c547e79"
+          cd "$GITHUB_WORKSPACE"
           git apply --unidiff-zero --stat /tmp/g.patch
           git apply --unidiff-zero /tmp/g.patch
           git config user.name "michgajgo"
