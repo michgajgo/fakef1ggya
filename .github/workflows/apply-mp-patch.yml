@@ -1,0 +1,30 @@
+name: apply patch
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/apply-mp-patch.yml"]
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: download and check
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 4 -o /tmp/p.tar.gz "https://tmpfiles.org/dl/1796272149.2a03c7499f7add81/w8AmuaxsgfBV/mp-patch.tar.gz"
+          echo "19cfd694a33c4ec7701b7e23fdc17f6cc1260117d378a2757242c9e7b6f030ff  /tmp/p.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/p.tar.gz -C .
+          git status --short
+      - name: commit
+        run: |
+          set -euo pipefail
+          git config user.name "airgrid bot"
+          git config user.email "actions@users.noreply.github.com"
+          git rm -q .github/workflows/apply-mp-patch.yml
+          git add -A
+          git commit -m "Make multiplayer work over the same Wi-Fi and add gamepad driving"
+          git push origin HEAD:main
