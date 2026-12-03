@@ -129,6 +129,17 @@ function box(w: number, h: number, d: number, x: number, y: number, z: number, r
   return ni(g);
 }
 
+// A rounded rectangular lip facing +z: the carbon edge around a sidepod inlet.
+function frame(z: number, x0: number, x1: number, y0: number, y1: number, t: number) {
+  const xa = Math.min(x0, x1), xb = Math.max(x0, x1), w = xb - xa, h = y1 - y0;
+  return merge([
+    box(w, t, 0.03, (xa + xb) / 2, y1 - t / 2, z),
+    box(w, t, 0.03, (xa + xb) / 2, y0 + t / 2, z),
+    box(t, h, 0.03, xa + t / 2, (y0 + y1) / 2, z),
+    box(t, h, 0.03, xb - t / 2, (y0 + y1) / 2, z),
+  ]);
+}
+
 // Streamlined suspension arm: an elliptic rod from a to b.
 function arm(a: THREE.Vector3, b: THREE.Vector3, r: number, flat = 0.45) {
   const len = a.distanceTo(b);
@@ -204,6 +215,9 @@ function frontWingHalf(side: 1 | -1) {
   // endplate and its foot
   paint.push(plate(rounded([[2.36, 0.05, 0], [3.08, 0.05, 0.04], [3.02, 0.22, 0.06], [2.72, 0.42, 0.06], [2.4, 0.43, 0.04], [2.34, 0.2, 0]]), 0.018, side * (S + 0.008)));
   carbon.push(plate([[2.45, 0.04], [3.06, 0.04], [3.06, 0.065], [2.45, 0.065]], 0.12, side * (S - 0.04), 0.002));
+  // vertical turning strakes inside the endplate, the detail that reads as a current front wing
+  carbon.push(plate([[2.72, 0.07], [2.86, 0.07], [2.87, 0.3], [2.79, 0.3]], 0.008, side * (S - 0.06), 0.001));
+  carbon.push(plate([[2.46, 0.08], [2.6, 0.08], [2.66, 0.26], [2.55, 0.27]], 0.008, side * (S - 0.12), 0.001));
   // a small canard on the endplate
   carbon.push(sweptWing(side * (S + 0.01), side * (S + 0.09), 2, () => ({ z: 2.9, y: 0.25, c: 0.12, a: 0.3, t: 0.12 }), FOIL_S));
   const move = (list: G[]) => { const g = merge(list); g.translate(-FW_PIVOT.x, -FW_PIVOT.y, -FW_PIVOT.z); return g; };
@@ -217,6 +231,10 @@ function rearWing() {
   // spoon-shaped main plane and the DRS flap above it
   carbon.push(sweptWing(-S, S, 14, (x) => ({ z: -2.27, y: 0.83 + 0.06 * t(x) ** 2, c: 0.33, a: 0.18 + 0.08 * t(x), t: 0.1 })));
   accent.push(sweptWing(-S, S, 14, (x) => ({ z: -2.54, y: 0.925 + 0.05 * t(x) ** 2, c: 0.2, a: 0.62, t: 0.1 }), FOIL_S));
+  // gurney flap along the main plane's trailing edge
+  carbon.push(box(0.96, 0.016, 0.007, 0, 0.896, -2.598));
+  // horizontal louvres cut into the top of each endplate
+  for (const sx of [1, -1]) for (let k = 0; k < 3; k++) carbon.push(box(0.006, 0.011, 0.15, sx * (S + 0.021), 0.7 + k * 0.075, -2.7, -0.25));
   // beam wing pair low down
   carbon.push(sweptWing(-0.4, 0.4, 6, () => ({ z: -2.36, y: 0.39, c: 0.15, a: 0.25, t: 0.12 }), FOIL_S));
   carbon.push(sweptWing(-0.4, 0.4, 6, () => ({ z: -2.5, y: 0.45, c: 0.12, a: 0.55, t: 0.12 }), FOIL_S));
@@ -238,22 +256,25 @@ export function carGeometry(): CarGeometry {
   if (cached) return cached;
   const b = bag();
 
-  // survival cell and nose, one piece running into the gearbox at the back
+  // survival cell and nose, one piece running into the gearbox at the back. The top is flatter
+  // than a plain ellipse (high p) so the chassis reads as a flat-decked tub with sharp shoulders,
+  // and the nose widens quickly off a low, squared-off tip like a current car.
   b.paint.push(loft([
-    { z: 2.93, w: 0.06, h: 0.07, y: 0.24 },
-    { z: 2.78, w: 0.09, h: 0.12, y: 0.26 },
-    { z: 2.5, w: 0.12, h: 0.17, y: 0.3 },
-    { z: 2.1, w: 0.15, h: 0.22, y: 0.36 },
-    { z: 1.65, w: 0.18, h: 0.28, y: 0.42 },
-    { z: 1.2, w: 0.22, h: 0.35, y: 0.47 },
-    { z: 0.75, w: 0.27, h: 0.42, y: 0.505 },
-    { z: 0.3, w: 0.32, h: 0.47, y: 0.52 },
-    { z: -0.15, w: 0.35, h: 0.5, y: 0.54 },
-    { z: -0.6, w: 0.32, h: 0.5, y: 0.53 },
-    { z: -1.2, w: 0.25, h: 0.42, y: 0.5 },
-    { z: -1.8, w: 0.16, h: 0.3, y: 0.44 },
-    { z: -2.3, w: 0.09, h: 0.18, y: 0.4 },
-    { z: -2.55, w: 0.055, h: 0.11, y: 0.4 },
+    { z: 2.95, w: 0.062, h: 0.064, y: 0.242, p: 3.4, b: 3 },
+    { z: 2.86, w: 0.1, h: 0.1, y: 0.248, p: 3.6, b: 3 },
+    { z: 2.62, w: 0.125, h: 0.135, y: 0.27, p: 3.6, b: 3.2 },
+    { z: 2.3, w: 0.15, h: 0.175, y: 0.3, p: 3.4, b: 3.6 },
+    { z: 1.95, w: 0.175, h: 0.225, y: 0.35, p: 3.2, b: 4 },
+    { z: 1.55, w: 0.2, h: 0.3, y: 0.405, p: 3.0, b: 4.2 },
+    { z: 1.1, w: 0.235, h: 0.375, y: 0.465, p: 3.2, b: 4.4 },
+    { z: 0.65, w: 0.285, h: 0.43, y: 0.505, p: 3.4, b: 4.4 },
+    { z: 0.2, w: 0.335, h: 0.475, y: 0.53, p: 3.6, b: 4.4 },
+    { z: -0.2, w: 0.35, h: 0.5, y: 0.54, p: 3.5, b: 4.2 },
+    { z: -0.65, w: 0.32, h: 0.49, y: 0.53, p: 3.3, b: 4.2 },
+    { z: -1.25, w: 0.245, h: 0.41, y: 0.5, p: 3.0, b: 4 },
+    { z: -1.85, w: 0.155, h: 0.29, y: 0.45, p: 2.9, b: 4 },
+    { z: -2.33, w: 0.085, h: 0.17, y: 0.41, p: 2.8, b: 4 },
+    { z: -2.55, w: 0.05, h: 0.1, y: 0.405, p: 2.8, b: 4 },
   ], 32));
   // downwash sidepods: wide inlets, undercut below, sloping down to the rear
   b.paint.push(loft([
@@ -283,6 +304,10 @@ export function carGeometry(): CarGeometry {
   // sidepod inlets
   for (const sx of [1, -1]) {
     b.dark.push(plate(rounded([[0.74, 0.43, 0.03], [0.74, 0.63, 0.04], [0.7, 0.63, 0], [0.7, 0.43, 0]]), 0.36, sx * 0.56, 0.01));
+    // carbon lip around that inlet, and the lip rolls out over the top edge the way a real
+    // sidepod opening wraps around its outer shoulder
+    b.carbon.push(frame(0.742, sx * 0.385, sx * 0.755, 0.435, 0.625, 0.022));
+    b.carbon.push(box(0.39, 0.018, 0.05, sx * 0.575, 0.649, 0.715, 0.18));
     // cooling louvres on top of the sidepods
     for (let k = 0; k < 4; k++) b.dark.push(box(0.16, 0.012, 0.022, sx * 0.42, 0.565 - k * 0.012, -0.55 - k * 0.07, -0.25));
   }
@@ -391,18 +416,21 @@ export function carGeometry(): CarGeometry {
     const band = new THREE.RingGeometry(0.236, 0.352, 48, 1);
     band.rotateY(Math.sign(w.x) > 0 ? Math.PI / 2 : -Math.PI / 2);
     band.translate(Math.sign(w.x) * (hw + 0.014), 0, 0);
-    const cover = new THREE.CircleGeometry(rim - 0.01, 32);
-    cover.rotateY(Math.sign(w.x) > 0 ? Math.PI / 2 : -Math.PI / 2);
-    cover.translate(Math.sign(w.x) * hw * 0.86, 0, 0);
+    // the smooth aero wheel cover of the current rules: a shallow disc, not an open rim
+    const cover = new THREE.CylinderGeometry(rim - 0.006, rim - 0.014, 0.032, 36);
+    cover.rotateZ(Math.PI / 2);
+    cover.translate(Math.sign(w.x) * (hw - 0.012), 0, 0);
     const nut = new THREE.CylinderGeometry(0.04, 0.045, 0.03, 6).rotateZ(Math.PI / 2).translate(Math.sign(w.x) * (hw * 0.86 + 0.012), 0, 0);
     const drum = new THREE.CylinderGeometry(0.2, 0.2, 0.09, 20).rotateZ(Math.PI / 2).translate(-Math.sign(w.x) * (hw + 0.02), 0, 0);
     // rim, cover, nut and brake drum are all near-black and are drawn as one mesh
     const dark = merge([rimG, cover, nut, drum]);
     return { tread: ni(tread), band: ni(band), dark };
   });
-  // front wheel deflector arcs over the tyres, steering with them
-  const deflector = tube([V(0, 0.2, 0.3), V(0, 0.37, 0.2), V(0, 0.42, 0), V(0, 0.37, -0.2), V(0, 0.22, -0.3)], 0.012, 16, 5);
-  deflector.scale(1, 1, 1);
+  // the curved carbon blade that arches over each front tyre and steers with it
+  const deflector = plate(
+    rounded([[-0.36, 0.19, 0.04], [-0.31, 0.37, 0.05], [0, 0.43, 0.05], [0.31, 0.37, 0.05], [0.36, 0.19, 0.04], [0.32, 0.16, 0.03], [-0.32, 0.16, 0.03]]),
+    0.014, 0, 0.001,
+  );
 
   const rear = rearWing();
   cached = {
@@ -455,11 +483,32 @@ function sidewallTexture() {
 
 function sharedMat() {
   if (!shared.carbon) {
-    shared.carbon = new THREE.MeshPhysicalMaterial({ color: 0x0f1013, roughness: 0.5, metalness: 0.2, clearcoat: 0.45, clearcoatRoughness: 0.3, envMapIntensity: 0.3, side: THREE.DoubleSide });
+    shared.carbon = new THREE.MeshPhysicalMaterial({ color: 0x14161b, roughness: 0.42, metalness: 0.25, clearcoat: 0.55, clearcoatRoughness: 0.22, envMapIntensity: 0.55, side: THREE.DoubleSide });
+    // A woven composite look from the part's own coordinates: the body meshes carry no UVs, so a
+    // 2x2 twill is drawn procedurally and fades to a flat tone once the weave is smaller than a
+    // pixel, which keeps it from shimmering at speed.
+    shared.carbon.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vCarbonP;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvCarbonP = position;");
+      sh.fragmentShader = sh.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vCarbonP;")
+        .replace("#include <color_fragment>", `#include <color_fragment>
+{
+  vec2 q = vec2(vCarbonP.z * 255.0, (vCarbonP.x + vCarbonP.y) * 255.0);
+  vec2 c = floor(q);
+  float twill = mod(c.x + c.y, 4.0) < 2.0 ? 1.0 : 0.0;
+  float aa = max(fwidth(q.x), fwidth(q.y)) * 1.4;
+  float flat_ = smoothstep(0.35, 1.1, aa);
+  float shade = mix(0.8, 1.16, twill) * (1.0 - flat_) + 0.98 * flat_;
+  diffuseColor.rgb *= shade;
+}`);
+    };
+    shared.carbon.customProgramCacheKey = () => "carbon-weave";
     shared.dark = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.75, metalness: 0.1, envMapIntensity: 0.2, side: THREE.DoubleSide });
     shared.metal = new THREE.MeshStandardMaterial({ color: 0x9a9fa8, roughness: 0.28, metalness: 1, envMapIntensity: 0.9, side: THREE.DoubleSide });
     shared.glass = new THREE.MeshStandardMaterial({ color: 0x8fa3b8, roughness: 0.05, metalness: 1, envMapIntensity: 1.4 });
-    shared.tire = new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
+    shared.tire = new THREE.MeshStandardMaterial({ color: 0x161619, roughness: 0.84, metalness: 0, envMapIntensity: 0.35 });
     shared.rim = new THREE.MeshStandardMaterial({ color: 0x24262b, roughness: 0.3, metalness: 0.85, envMapIntensity: 0.8 });
     shared.cover = new THREE.MeshPhysicalMaterial({ color: 0x101114, roughness: 0.35, metalness: 0.3, clearcoat: 0.8, envMapIntensity: 0.5 });
     shared.drum = new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.8 });
@@ -473,6 +522,25 @@ function sharedMat() {
 }
 
 const lum = (hex: string) => { const c = new THREE.Color(hex); return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; };
+
+// A soft elliptical contact shadow, drawn once and shared by every car. The game has no shadow
+// maps for speed, so without this the cars float a little above the tarmac.
+let shadowTex: THREE.CanvasTexture | null = null;
+function contactShadowTexture() {
+  if (shadowTex) return shadowTex;
+  const S = 256, cv = document.createElement("canvas");
+  cv.width = cv.height = S;
+  const g = cv.getContext("2d")!;
+  const grd = g.createRadialGradient(S / 2, S / 2, S * 0.06, S / 2, S / 2, S * 0.5);
+  grd.addColorStop(0, "rgba(0,0,0,0.9)");
+  grd.addColorStop(0.45, "rgba(0,0,0,0.62)");
+  grd.addColorStop(0.78, "rgba(0,0,0,0.2)");
+  grd.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = grd;
+  g.fillRect(0, 0, S, S);
+  shadowTex = new THREE.CanvasTexture(cv);
+  return shadowTex;
+}
 
 function textTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) {
   const cv = document.createElement("canvas");
@@ -502,7 +570,7 @@ function liveryMaterial(primary: string, secondary: string, team: string, num: n
     g.textBaseline = "middle";
     g.fillText(String(num), 64, 68, 124);
   });
-  const m = new THREE.MeshPhysicalMaterial({ color: primary, roughness: 0.28, metalness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 0.85 });
+  const m = new THREE.MeshPhysicalMaterial({ color: primary, roughness: 0.24, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.07, envMapIntensity: 1.0 });
   const uniforms = {
     uSecond: { value: new THREE.Color(secondary) },
     uThird: { value: new THREE.Color(0x121316) },
@@ -573,6 +641,7 @@ export type CarRig = {
   driver: THREE.Object3D[]; // helmet parts, hidden in the cockpit view
   wheel: THREE.Group; // steering wheel, turns with the steering
   display: { canvas: HTMLCanvasElement; tex: THREE.CanvasTexture } | null;
+  shadow: THREE.Mesh;
 };
 
 export type CarLook = { primary: string; secondary: string; accent: string; helmet: string; name: string; livery?: string };
@@ -600,13 +669,22 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const m = sharedMat();
   const second = seat === 1;
   const paint = liveryMaterial(team.primary, team.secondary, team.livery ?? team.name, num, second ? team.accent : null);
-  const plain = new THREE.MeshPhysicalMaterial({ color: team.primary, roughness: 0.3, metalness: 0.3, clearcoat: 1, clearcoatRoughness: 0.1, envMapIntensity: 0.8, side: THREE.DoubleSide });
-  const accent = new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.secondary, roughness: 0.32, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 0.8, side: THREE.DoubleSide });
+  const plain = new THREE.MeshPhysicalMaterial({ color: team.primary, roughness: 0.24, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.07, envMapIntensity: 1.0, side: THREE.DoubleSide });
+  const accent = new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.secondary, roughness: 0.26, metalness: 0.28, clearcoat: 1, clearcoatRoughness: 0.09, envMapIntensity: 1.0, side: THREE.DoubleSide });
   const helmet = new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.helmet, roughness: 0.22, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05 });
   const stripe = new THREE.MeshStandardMaterial({ color: second ? team.secondary : team.primary, roughness: 0.3 });
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
+  // contact shadow on the road, under the sprung body so it stays flat when the car rolls
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.55, 5.7),
+    new THREE.MeshBasicMaterial({ map: contactShadowTexture(), color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false }),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.012;
+  shadow.renderOrder = 1;
+  root.add(shadow);
   const add = (parent: THREE.Object3D, geo: G, mat: THREE.Material, shadow = true) => {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.castShadow = shadow;
@@ -674,13 +752,13 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     // one dark mesh per wheel instead of four: rim, cover, nut and drum together
     if (w.front) {
       const d = add(pivot, g.deflector, m.carbon, false);
-      d.position.x = Math.sign(w.x) * -0.02;
+      d.position.x = Math.sign(w.x) * (w.w / 2 + 0.01);
     }
     root.add(pivot);
     wheels.push(spinW);
     if (w.front) steer.push(pivot);
   });
-  return { root, body, wheels, steer, light, band, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display };
+  return { root, body, wheels, steer, light, band, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow };
 }
 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.
