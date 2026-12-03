@@ -176,9 +176,9 @@ export class Race {
   private lapSectors: number[] = [];
   // what the race engineer says over the radio (spoken when team radio is on)
   onRadio?: (text: string) => void;
-  // the game opens on the chase view: behind and above the car, where the road ahead reads best.
-  // C cycles to the near chase, the cockpit and the broadcast T-cam from there.
-  cameraMode: CamMode = "chase";
+  // the game opens on the broadcast T-cam: mounted on the airbox, nose and front tyres in frame.
+  // C cycles to the chase, near chase and cockpit views from there.
+  cameraMode: CamMode = "tcam";
   audio: EngineAudio | null = null;
 
   private renderer: THREE.WebGLRenderer;
