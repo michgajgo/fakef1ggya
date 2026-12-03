@@ -1,0 +1,30 @@
+name: Apply car patch
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+      sha:
+        required: true
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch, verify and unpack
+        run: |
+          curl -fsSL "${{ inputs.url }}" -o /tmp/patch.tar.gz
+          echo "${{ inputs.sha }}  /tmp/patch.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/patch.tar.gz -C .
+      - name: Commit and remove this workflow
+        run: |
+          git config user.name "airgrid-patch"
+          git config user.email "noreply@users.noreply.github.com"
+          git rm --quiet .github/workflows/apply-car-patch.yml
+          git add -A
+          git commit -m "Rebuild the F1 car model to look like a real car"
+          git push
