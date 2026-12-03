@@ -60,6 +60,16 @@ export function parseWeather(v: string | null): Weather | null {
   return v && (WEATHERS as string[]).includes(v) ? (v as Weather) : null;
 }
 
+// How thick the mist is while it rains: one race can be clear in the rain, the next hazier, the
+// next properly foggy. Rolled when the rain arrives (not every frame), so the fog never flickers
+// during a shower. 0 = no fog, 1 = thick fog with the far side of the circuit swallowed.
+export function randomMist() {
+  const r = Math.random();
+  if (r < 0.3) return 0;
+  if (r < 0.7) return 0.55;
+  return 1;
+}
+
 // sun height in degrees: rises around 6:10, sets around 18:50, 64° at noon
 export function sunElevation(h: number) {
   return 64 * Math.sin((Math.PI * (h - 6.2)) / 12.6);
@@ -122,7 +132,7 @@ function greyOut(c: THREE.Color, amount: number, dim: number) {
 }
 
 // clouds and rain on top of the time of day: greyer sky, softer sun, closer haze
-export function applyWeather(out: SkyState, w: Weather, rain = WEATHER[w].rain) {
+export function applyWeather(out: SkyState, w: Weather, rain = WEATHER[w].rain, mist = 0) {
   const cover = w === "rain" || w === "overcast" ? 1 : WEATHER[w].cover;
   out.cover = cover; out.rain = rain;
   const heavy = Math.max(0, (cover - 0.6) / 0.4) * (0.75 + 0.25 * rain);
@@ -144,11 +154,20 @@ export function applyWeather(out: SkyState, w: Weather, rain = WEATHER[w].rain) 
     out.env *= 1 - 0.15 * heavy;
     out.cloudA = Math.min(1, out.cloudA + 0.1 * heavy);
     out.exposure *= 1 + 0.06 * heavy;
-    out.fogNear *= 1 - (0.35 + 0.45 * rain) * heavy;
-    out.fogFar *= 1 - (0.3 + 0.3 * rain) * heavy;
+    // the rain itself only closes the view a little: how thick the fog gets is rolled per race
+    // below, so a wet session can be clear, hazy or properly fogged in
+    out.fogNear *= 1 - (0.2 + 0.15 * rain) * heavy;
+    out.fogFar *= 1 - (0.15 + 0.2 * rain) * heavy;
     // the circuit lights come on early under a dark sky
     out.lamps = Math.max(out.lamps, (0.3 + 0.35 * rain) * heavy);
     out.dark = Math.max(out.dark, (0.12 + 0.18 * rain) * heavy);
+  }
+  // Rain mist, on top of the sky haze: from none to a bank thick enough to hide the next corner.
+  // Only while it actually rains, so a dry race never picks up fog it did not have.
+  if (rain > 0.02 && mist > 0) {
+    const m = mist * Math.min(1, 0.4 + 0.6 * rain);
+    out.fogNear = Math.max(60, out.fogNear * (1 - 0.5 * m));
+    out.fogFar = Math.max(300, out.fogFar * (1 - 0.62 * m));
   }
   return out;
 }

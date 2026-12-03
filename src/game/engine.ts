@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { DRIVERS, TEAMS, findCircuit, findDriver, seatOf, teamIndex, type CircuitMeta } from "./circuits";
 import { PHYS, RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, type RawTrack } from "./track";
-import { CLOCK_SPEED, WEATHER, applyWeather, fmtClock, makeSky, skyAt, type Weather } from "./sky";
+import { CLOCK_SPEED, WEATHER, applyWeather, fmtClock, makeSky, randomMist, skyAt, type Weather } from "./sky";
 import { buildCar, drawDisplay, type CarRig } from "./carModel";
 import { buildWorld, type World } from "./world";
 import { EngineAudio } from "./audio";
@@ -59,6 +59,8 @@ type Car = {
   nextDefense: number;
   seat: number; // 1 = the team's second driver (accent livery)
   laneOff: number;
+  targetV: number; // smoothed speed the driver is aiming at, so lane traffic never flaps the pedals
+  latV: number; // smoothed sideways speed, so the body turns instead of twitching
   react: number;
   lapStart: number;
   lastLap: number;
@@ -161,14 +163,16 @@ export function fmtTime(t: number) {
   return `${m}:${s.toFixed(3).padStart(6, "0")}`;
 }
 
-const STEER_BITE = 1.6;
+const STEER_BITE = 1.72;
 const MAX_STEER_CURVATURE = 0.185; // about a 5.4 m radius at low speed
 
 function playerLateralLimit(speed: number) {
-  // Give the player more front-end grip in slower corners, tapering the gain
-  // as speed rises so small corrections still feel controlled on fast straights.
-  const highSpeed = Math.max(0, Math.min(1, (speed - 32) / 48));
-  return latLimit(speed) * (1.18 - highSpeed * 0.10);
+  // Give the player more front-end grip through the corners: the biggest gain in the slow ones
+  // (hairpins, chicanes) and a smaller one in the medium-speed bends, tapering back as speed
+  // rises so small corrections still feel controlled on fast straights.
+  const slow = 1 - Math.max(0, Math.min(1, (speed - 18) / 32));
+  const highSpeed = Math.max(0, Math.min(1, (speed - 55) / 35));
+  return latLimit(speed) * (1.24 + 0.12 * slow - 0.10 * highSpeed);
 }
 const SPRAY_C = new THREE.Color(), SPRAY_W = new THREE.Color(0.9, 0.92, 0.95);
 // Apex GP (F1 The Movie) puts a little more straight-line speed on the car than the rest of the grid
@@ -264,7 +268,8 @@ export class Race {
   private pitRequest = false;
   private pitNext: Compound = "medium";
   private sparks: Sparks;
-  private contactT = -9;
+  // when each pair of cars last touched: one contact must land one impulse, not one per step
+  private contactPairT = new Map<string, number>();
   private camYaw = 0;
   private tSec = 0;
   // picture quality: the scene is drawn at a fixed line count whatever the window size, so the
@@ -290,6 +295,8 @@ export class Race {
   private spray: Spray;
   private splash: Splash;
   private weather: Weather = "clear";
+  // how thick the fog is while it rains: rolled per race (and again when a new shower starts)
+  private mist = randomMist();
   private rainRate = 0;
   private surfaceWater = 0;
   private weatherStage = 0;
@@ -423,7 +430,7 @@ export class Race {
         idx: slot, code: drv.code, name: drv.name, team, seat: seatOf(drv), player: isPlayer,
         s: s0, d: d0, v: 0, psi: 0, steer: 0, throttle: 0, brake: 0, drs: false,
         style: (["attack", "defend", "balanced"] as const)[drv.num % 3], moveUntil: 0, nextDefense: 0,
-        skill: isPlayer ? 1 : skills[ai], laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), react: 0.15 + Math.random() * 0.35,
+        skill: isPlayer ? 1 : skills[ai], laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), targetV: 0, latV: 0, react: 0.15 + Math.random() * 0.35,
         lapStart: 0, lastLap: 0, bestLap: Infinity, laps: 0, sectorStart: 0, sector: 0, sectors: ["none", "none", "none"], bestSectors: [Infinity, Infinity, Infinity], sectorTimes: [0, 0, 0],
         finished: 0, rig, wheelRot: 0, dPrev: 0, bump: 0, started: false,
         compound: isPlayer ? this.opts.tire : this.aiStartTire(), wear: 0, pit: "none", pitT: 0, pitBox: this.track.pit.boxes[team], pitNext: "medium", pitWant: false, stops: 0,
@@ -674,7 +681,7 @@ export class Race {
   private updateSky() {
     this.skyT = this.hour;
     skyAt(this.hour, this.skyHeading, this.sky);
-    applyWeather(this.sky, this.weather, this.rainRate);
+    applyWeather(this.sky, this.weather, this.rainRate, this.mist);
     // A late session in the rain used to go almost black: under floodlights the rain, the spray
     // and the grey tarmac all swallowed the light. Lift the ambient, the fog distance and the
     // exposure as it gets darker and wetter, so the braking points stay readable at night.
@@ -700,6 +707,7 @@ export class Race {
     this.weather = w;
     this.startsWet = w === "rain";
     this.rainRate = this.surfaceWater = WEATHER[w].rain;
+    this.mist = randomMist();
     this.pitNext = this.wetness > 0.22 ? this.tireFor(Infinity) : this.player.compound === "medium" ? "hard" : "medium";
     for (const car of this.cars) {
       if (car.player) continue;
@@ -749,6 +757,8 @@ export class Race {
     if (!initialRain && this.weatherStage === 0 && this.raceTime >= firstChange) {
       this.weatherStage = 1;
       this.weather = "rain";
+      // each shower brings its own mist: sometimes none, sometimes a proper fog bank
+      this.mist = randomMist();
       this.radio("비가 오기 시작했어요. 노면이 젖으면 인터미디어트를 준비하세요.", 0);
       this.audio?.weatherRadio();
     }
@@ -1091,7 +1101,9 @@ export class Race {
     // The lane-keeping term that used to sit here fed the car's own yaw back into the steering.
     // With the hands still it added more lock the more the car turned, so the car span on its own
     // in a straight line. Nothing steers the car now but the driver.
-    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (18 + 5 * turnIn)));
+    // The wheel answers the hands a little quicker, so a corner is caught with one clean input
+    // instead of the car taking half a second to build its turn-in.
+    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (22 + 10 * turnIn)));
     const kCmd = -c.steer * kMax;
     // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a little
     const longUse = Math.min(1, (brake * brakeLimit(c.v)) / Math.max(1, brakeLimit(c.v) * 1.25));
@@ -1107,7 +1119,7 @@ export class Race {
     }
     // Let the tyres take up the steering smoothly. Use the same tangent as the
     // rendered car so crossing a track sample cannot inject its own turn.
-    c.kYaw += (kAct - c.kYaw) * (1 - Math.exp(-dt * (12 + 4 * turnIn)));
+    c.kYaw += (kAct - c.kYaw) * (1 - Math.exp(-dt * (15 + 9 * turnIn)));
     const sDot = (c.v * Math.cos(c.psi)) / Math.max(0.2, 1 - kT * c.d);
     const nextS = c.s + sDot * dt;
     const trackTurn = tr.heading(nextS) - tr.heading(c.s);
@@ -1247,8 +1259,14 @@ export class Race {
       if (Math.abs(dd) < 1.7) continue; // already nose to tail: the gap logic above handles it
       if (dd > 0) dHi = Math.min(dHi, o.d - need); else dLo = Math.max(dLo, o.d + need);
     }
-    if (c.v < target) c.v += Math.min(accelLimit(c.v, c.drs ? 0.9 : 1), (target - c.v) / dt) * dt;
-    else c.v -= Math.min(brakeLimit(c.v), (c.v - target) / dt) * dt;
+    if (c.targetV <= 0.1) c.targetV = target;
+    // Ease the speed the driver asks for instead of snapping it to every fresh gap reading. Without
+    // this, a car drifting in and out of the lane next door flipped the throttle and brake on
+    // alternate frames, and that flap is what made rivals judder while driving.
+    const ease = target < c.targetV ? 5 : 2.2;
+    c.targetV += (target - c.targetV) * (1 - Math.exp(-dt * ease));
+    if (c.v < c.targetV) c.v += Math.min(accelLimit(c.v, c.drs ? 0.9 : 1), (c.targetV - c.v) / dt) * dt;
+    else c.v -= Math.min(brakeLimit(c.v), (c.v - c.targetV) / dt) * dt;
     c.v = Math.max(0, c.v);
     c.v = Math.min(c.v, speedCap(c.team, c.drs));
 
@@ -1257,14 +1275,21 @@ export class Race {
     else goal = c.d;
     const rate = 2.5 + c.v * 0.05;
     c.dPrev = c.d;
-    c.d += Math.max(-rate * dt, Math.min(rate * dt, goal - c.d)) + c.vd * dt;
+    // a deadband stops the car hunting either side of its target by millimetres
+    const step = Math.max(-rate * dt, Math.min(rate * dt, goal - c.d));
+    c.d += (Math.abs(goal - c.d) > 0.015 ? step : 0) + c.vd * dt;
     c.vd *= Math.exp(-dt * 3);
-    // heading follows the sideways drift, but a slow car sliding into its lane is not spun
-    // sideways: dividing by a floor keeps the grid start pointing straight down the road
-    const latV = Math.max(-5, Math.min(5, (c.d - c.dPrev) / dt));
-    c.psi += (Math.atan2(latV, Math.max(c.v, 10)) * 0.9 - c.psi) * Math.min(1, dt * 12);
+    // Heading follows the sideways drift, but filtered: the raw frame-to-frame difference carries
+    // the contact shove and a little numerical noise, and feeding that straight into the body yaw
+    // was the visible shake. A slow car sliding into its lane is still not spun sideways, because
+    // dividing by a floor keeps the grid start pointing straight down the road.
+    const latRaw = Math.max(-4, Math.min(4, (c.d - c.dPrev) / dt - c.vd));
+    c.latV += (latRaw - c.latV) * (1 - Math.exp(-dt * 6));
+    const psiT = Math.atan2(c.latV, Math.max(c.v, 12)) * 0.85;
+    c.psi += (psiT - c.psi) * (1 - Math.exp(-dt * 6));
     c.s += c.v * dt;
-    c.steer = Math.max(-1, Math.min(1, -tr.sample(tr.raceK, c.s) * 12 - c.psi * 2));
+    const steerT = Math.max(-1, Math.min(1, -tr.sample(tr.raceK, c.s) * 12 - c.psi * 2));
+    c.steer += (steerT - c.steer) * (1 - Math.exp(-dt * 12));
     c.throttle = c.v < target ? 1 : 0;
     c.brake = c.v > target + 1 ? 1 : 0;
   }
@@ -1286,7 +1311,9 @@ export class Race {
       const withPlayer = A.player || B.player;
       // rivals bump each other more than real drivers would; let those touches cost less
       const hurtK = withPlayer ? 1 : 0.3;
-      const fresh = this.raceTime - this.contactT > 0.35;
+      const pairKey = A.idx < B.idx ? `${A.idx}:${B.idx}` : `${B.idx}:${A.idx}`;
+      const fresh = this.raceTime - (this.contactPairT.get(pairKey) ?? -9) > 0.35;
+      if (fresh) this.contactPairT.set(pairKey, this.raceTime);
       let hard = 0;
       if (penD < penS * 0.5) {
         // side by side: shove apart sideways, twitch the heading, rock the bodies
@@ -1298,12 +1325,17 @@ export class Race {
         const back = ds > 0 ? A : B, other = back === A ? B : A;
         const squeeze = (lat[A.idx] - lat[B.idx]) * dir;
         if (Math.abs(ds) > 2.2) this.knock(back, other.d > back.d ? "fl" : "fr", Math.max(0, squeeze - 3.5) * 0.045 * hurtK);
-        A.vd -= dir * J * 0.5; B.vd += dir * J * 0.5;
-        for (const [c, sg] of [[A, -dir], [B, dir]] as [Car, number][]) {
-          if (c.player) c.psi += sg * 0.025; else c.yawKick += sg * 0.05;
-          c.rollV += -sg * 0.9;
-          c.v *= 1 - 0.6 * dt;
+        // The sideways shove above runs every step so the cars cannot overlap, but the impulses
+        // may only land on a fresh touch. Adding the shove and the visual yaw on all 120 steps a
+        // second made a rival alongside buzz and shake violently; one impulse per contact instead.
+        if (fresh) {
+          A.vd -= dir * J * 0.5; B.vd += dir * J * 0.5;
+          for (const [c, sg] of [[A, -dir], [B, dir]] as [Car, number][]) {
+            if (c.player) c.psi += sg * 0.025; else c.yawKick += sg * 0.05;
+            c.rollV += -sg * 0.9;
+          }
         }
+        A.v *= 1 - 0.6 * dt; B.v *= 1 - 0.6 * dt;
         hard = J;
       } else {
         const [back, front] = ds > 0 ? [A, B] : [B, A];
@@ -1320,10 +1352,14 @@ export class Race {
         const vAvg = (back.v + front.v) / 2;
         back.v = Math.min(back.v, vAvg - 0.5);
         front.v = Math.max(front.v, vAvg);
-        const twist = (Math.random() - 0.5) * Math.min(0.12, 0.02 + hit * 0.02);
-        if (front.player) front.psi += twist * 0.5; else front.yawKick += twist;
-        front.pitchV -= Math.min(1, 0.2 + hit * 0.1);
-        back.pitchV += Math.min(1.2, 0.3 + hit * 0.12);
+        // the twist and the body rock belong to the moment of impact, not to every step of a
+        // long nose-to-gearbox push, or the car ahead judders the whole time it is being pushed
+        if (fresh) {
+          const twist = (Math.random() - 0.5) * Math.min(0.12, 0.02 + hit * 0.02);
+          if (front.player) front.psi += twist * 0.5; else front.yawKick += twist;
+          front.pitchV -= Math.min(1, 0.2 + hit * 0.1);
+          back.pitchV += Math.min(1.2, 0.3 + hit * 0.12);
+        }
         hard = 1 + hit * 0.5;
       }
       if (fresh || !withPlayer) {
@@ -1331,7 +1367,6 @@ export class Race {
         if (fresh) this.sparks.emit(q.x, q.y + 0.3, q.z, Math.min(36, Math.round(6 + hard * 10)), -q.hx, -q.hz, 4);
       }
       if (withPlayer && fresh) {
-        this.contactT = this.raceTime;
         this.shake = Math.max(this.shake, Math.min(1, 0.3 + hard * 0.25));
         this.audio?.thud(Math.min(1, 0.3 + hard * 0.2));
         this.say("접촉!");

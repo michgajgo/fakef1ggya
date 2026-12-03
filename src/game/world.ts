@@ -193,10 +193,22 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         [rub(i, d1), rub(i + 1, d1), rub(i, d0), rub(i + 1, d0)]);
     }
   }
-  toMesh(road, roadMat);
-  // Rain no longer adds a reflective sheet over the road: the additive sheen and the lamp smears
-  // were a second full copy of the track every frame plus a per-lamp sprite, and the rain already
-  // reads from the spray off the tyres.
+  const roadMesh = toMesh(road, roadMat);
+  // Wet-road reflection: one additive sheet that shares the road's own geometry carries the bright
+  // smears of the lamps and the sky across the tarmac, the way light spreads on rainwater. It is a
+  // single extra draw of geometry already in memory, faded in by the wetness in setSky, so the dry
+  // road stays matte and nothing else in the frame is copied.
+  const sheenTex = keep(T.wetSheenTexture());
+  sheenTex.wrapS = sheenTex.wrapT = THREE.RepeatWrapping;
+  sheenTex.repeat.set(1.15, 0.085);
+  const sheenMat = keep(new THREE.MeshBasicMaterial({
+    map: sheenTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8,
+  }));
+  const sheenRoad = new THREE.Mesh(roadMesh.geometry, sheenMat);
+  sheenRoad.position.y = 0.03;
+  sheenRoad.renderOrder = 1;
+  scene.add(sheenRoad);
 
   // run-off between the kerb and the wall
   const runoffTex = keep(cfg.ground === "city" ? T.concreteTexture("#4a4d55") : asphalt);
@@ -978,6 +990,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   }
 
   const hillsCol = new THREE.Color(cfg.hills), tmpC = new THREE.Color();
+  const SHEEN_WHITE = new THREE.Color(1, 1, 1);
   return {
     sun,
     startLights,
@@ -1013,6 +1026,10 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         m.envMapIntensity = 0.5 + 0.3 * k.dark + 1.5 * wetK;
         m.color.copy(c).multiplyScalar(1 - 0.5 * wetness);
       }
+      // the reflected light lying on the wet tarmac: it fades in with the standing water, picks up
+      // the floodlights after dark, and is switched off entirely on a dry track
+      sheenMat.opacity = Math.min(0.75, 0.6 * wetK);
+      sheenMat.color.copy(k.fog).lerp(SHEEN_WHITE, 0.5).multiplyScalar(0.5 + 0.6 * Math.max(k.lamps, 1 - k.dark));
       // far ridges fade into the horizon colour, darker at night
       farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark);
     },
