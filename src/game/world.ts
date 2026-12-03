@@ -288,7 +288,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const gridMat = offsetMat(new THREE.MeshStandardMaterial({ color: 0xf2f2f2 }), 4);
   const gridGeo = keep(new THREE.PlaneGeometry(1.8, 0.25));
   for (let k = 0; k < 20; k++) {
-    const p = track.pos(-12 - k * 8, k % 2 ? -2.6 : 2.6);
+    const p = track.pos(-12 - k * 10, k % 2 ? -3.0 : 3.0);
     const m = new THREE.Mesh(gridGeo, gridMat);
     m.rotation.set(-Math.PI / 2, 0, Math.atan2(p.hx, p.hz));
     m.position.set(p.x, p.y + 0.03, p.z);

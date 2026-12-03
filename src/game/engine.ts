@@ -371,7 +371,7 @@ export class Race {
       this.scene.add(rig.root);
       // the car keeps its grid slot as its lane offset: at the lights it pulls away straight
       // ahead and only then drifts onto the racing line, instead of swerving across the road
-      const s0 = -12 - slot * 8, d0 = slot % 2 ? -2.6 : 2.6;
+      const s0 = -12 - slot * 10, d0 = slot % 2 ? -3.0 : 3.0;
       const c: Car = {
         idx: slot, code: drv.code, name: drv.name, team, seat: seatOf(drv), player: isPlayer,
         s: s0, d: d0, v: 0, psi: 0, steer: 0, throttle: 0, brake: 0, drs: false,
