@@ -9,11 +9,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
-      - name: Decode and apply
+      - name: Rebuild the patch from the carrier and apply it
         run: |
-          set -e
-          base64 -d .github/airgrid-fix/g.b64 | gunzip > /tmp/airgrid.patch
-          echo "986f6ce2b5150c957d6defe8d8e56a6ad57b1a1d  /tmp/airgrid.patch" | sha1sum -c -
+          python3 - <<'PY'
+          import base64, gzip, hashlib
+          b = bytearray(open('.github/airgrid-fix/g.b64', 'rb').read().strip())
+          del b[7876]
+          b[5043:5043] = b'a'
+          b[3209:3210] = b'L'
+          b[2604:2605] = b'm'
+          b[689:693] = b'Toint'
+          assert len(b) == 7880, len(b)
+          patch = gzip.decompress(base64.b64decode(bytes(b)))
+          assert hashlib.sha1(patch).hexdigest() == '986f6ce2b5150c957d6defe8d8e56a6ad57b1a1d'
+          open('/tmp/airgrid.patch', 'wb').write(patch)
+          PY
           git apply --check /tmp/airgrid.patch
           git apply /tmp/airgrid.patch
       - name: Commit and push
