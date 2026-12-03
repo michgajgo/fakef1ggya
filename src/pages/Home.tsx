@@ -16,10 +16,14 @@ const personalBest = (id: string) => Number(localStorage.getItem(`airgrid.pb.${i
 const SCENERY_LABEL = { city: "시가지", park: "공원", grass: "평지", forest: "숲", desert: "사막" } as const;
 
 function Seg<T extends string | number>({ label, value, options, onChange, wrap = false }: { label: string; wrap?: boolean; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  // the columns follow the number of choices: a three-way choice used to sit in a four-column
+  // grid and left an empty slot beside 타임 트라이얼
+  const cols = Math.min(4, options.length);
   return (
     <fieldset>
       <legend className="mb-2 text-sm text-[#8a93a6]">{label}</legend>
-      <div className={wrap ? "lg-soft grid grid-cols-4 overflow-hidden" : "lg-soft flex overflow-hidden"}>
+      <div className={wrap ? "lg-soft grid overflow-hidden" : "lg-soft flex overflow-hidden"}
+        style={wrap ? { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` } : undefined}>
         {options.map(([v, t]) => (
           <button key={String(v)} type="button" onClick={() => onChange(v)} aria-pressed={value === v}
             className={`flex-1 px-3 py-2 text-sm transition-colors ${value === v ? "bg-white font-semibold text-[#0d0f14]" : "text-[#c8cfdc] hover:bg-white/5"}`}>

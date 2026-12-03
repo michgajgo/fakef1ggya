@@ -200,6 +200,14 @@ export class Race {
   private camera: THREE.PerspectiveCamera;
   // the rear-view mirror: the same scene drawn again through a narrow lens at the top centre
   private mirrorCam = new THREE.PerspectiveCamera(20, 3.6, 0.4, 240);
+  // The mirror is drawn into its own small picture at 60 a second and copied to the screen. Drawing
+  // the whole scene a second time on every frame was the heaviest thing in a corner, where all the
+  // scenery and every car are in view. A half-rate mirror with a cheap copy costs a fraction of that.
+  private mirrorRT: THREE.WebGLRenderTarget | null = null;
+  private mirrorScene = new THREE.Scene();
+  private mirrorOrtho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private mirrorQuad: THREE.Mesh | null = null;
+  private mirrorTick = 0;
   private world: World;
   private cars: Car[] = [];
   private player: Car;
@@ -350,6 +358,16 @@ export class Race {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
+    this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
+    this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
+    this.mirrorRT.texture.minFilter = THREE.LinearFilter;
+    this.mirrorRT.texture.magFilter = THREE.LinearFilter;
+    this.mirrorQuad = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      new THREE.MeshBasicMaterial({ map: this.mirrorRT.texture, depthTest: false, depthWrite: false, toneMapped: false }),
+    );
+    this.mirrorQuad.frustumCulled = false;
+    this.mirrorScene.add(this.mirrorQuad);
     this.world = buildWorld(this.scene, this.track, r);
     this.weather = opts.weather ?? "clear";
     this.rainRate = this.surfaceWater = WEATHER[this.weather].rain;
@@ -572,6 +590,11 @@ export class Race {
       this.lines = Math.min(this.lineCap, Math.max(1200, Math.round(h * dpr * 0.92)));    }
     this.renderer.setPixelRatio(Math.max(0.5, Math.min(dpr, this.lines / h)));
     this.renderer.setSize(w, h, false);
+    // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
+    if (this.mirrorRT) {
+      const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = this.renderer.getPixelRatio();
+      this.mirrorRT.setSize(Math.max(64, Math.round(mw * pr)), Math.max(16, Math.round(mh * pr)));
+    }
 
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -592,21 +615,28 @@ export class Race {
     if (dt > this.maxDt) dt = this.maxDt;
     dt *= this.timeScale;
     this.fpsN++;
-    if (now - this.fpsT > 1000) {
-      this.fps = Math.round((this.fpsN * 1000) / (now - this.fpsT));
+    // The picture quality is judged four times a second instead of once: a corner that costs a few
+    // frames used to go on dropping frames for up to a second before the resolution answered it, and
+    // the answer itself was a step the eye could see. Smaller, quicker steps settle the picture on
+    // something smooth while the dip is still a dip, not after it has become a stutter.
+    if (now - this.fpsT > 250) {
+      const win = now - this.fpsT;
+      const rate = (this.fpsN * 1000) / win;
       this.fpsN = 0;
       this.fpsT = now;
+      // a smoothed reading for the readout, so the number does not flicker frame to frame
+      this.fps = Math.round(this.fps ? this.fps * 0.4 + rate * 0.6 : rate);
       const budget = Math.max(1000 / 120, this.refreshMs);
       const target = 1000 / budget;
       if (this.phase !== "grid") {
-        if (this.workMs > budget * 0.92 || this.fps < target * 0.86) {
+        if (this.workMs > budget * 0.92 || this.fps < target * 0.9) {
           this.stableSeconds = 0;
           // a badly missed frame rate is corrected in bigger steps, so the picture settles on
           // something smooth within a couple of seconds instead of creeping down
-          const step = this.fps < target * 0.75 ? 192 : 96;
+          const step = this.fps < target * 0.7 ? 256 : this.fps < target * 0.85 ? 128 : 64;
           if (this.lines > 576) { this.lines = Math.max(576, this.lines - step); this.resize(); }
         } else if (this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
-          if (++this.stableSeconds >= 5 && this.lines < this.lineCap) {
+          if (++this.stableSeconds >= 8 && this.lines < this.lineCap) {
             this.lines = Math.min(this.lineCap, this.lines + 48);
             this.resize();
             this.stableSeconds = 0;
@@ -1450,7 +1480,7 @@ export class Race {
     // itself. Handing it the drawing buffer's size scaled the picture a second time, which is
     // what drew the scene larger than the screen and pushed the mirror off the top-right corner.
     const W = cv.clientWidth, H = cv.clientHeight;
-    if (!W || !H) return;
+    if (!W || !H || !this.mirrorRT) return;
     const mw = Math.round(W * 0.22), mh = Math.round(mw / 3.4);
     const x = Math.round((W - mw) / 2), y = H - mh - Math.round(H * 0.012);
     const m = this.mirrorCam;
@@ -1458,11 +1488,22 @@ export class Race {
     m.lookAt(root.position.x - fwd.x * 60, root.position.y + 1.0, root.position.z - fwd.z * 60);
     m.aspect = mw / mh;
     m.updateProjectionMatrix();
+    // the mirror scene itself is redrawn every other frame: the picture in the mirror stays, only the
+    // cars behind move at 60 a second, which the eye cannot tell from the main picture
+    if ((this.mirrorTick++ & 1) === 0) {
+      const target = r.getRenderTarget();
+      const scissor = r.getScissorTest();
+      r.setScissorTest(false);
+      r.setRenderTarget(this.mirrorRT);
+      r.render(this.scene, m);
+      r.setRenderTarget(target);
+      r.setScissorTest(scissor);
+    }
     const scissor = r.getScissorTest();
     r.setScissorTest(true);
     r.setScissor(x, y, mw, mh);
     r.setViewport(x, y, mw, mh);
-    r.render(this.scene, m);
+    r.render(this.mirrorScene, this.mirrorOrtho);
     r.setScissorTest(scissor);
     r.setViewport(0, 0, W, H);
   }
@@ -1717,6 +1758,9 @@ export class Race {
       }
     });
     this.scene.environment?.dispose();
+    this.mirrorRT?.dispose();
+    (this.mirrorQuad?.material as THREE.Material | undefined)?.dispose();
+    this.mirrorQuad?.geometry.dispose();
     this.renderer.dispose();
     this.audio?.close();
   }

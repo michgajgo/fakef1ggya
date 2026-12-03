@@ -271,7 +271,10 @@ export default function RacePage() {
       // On keys and touch the car is driven, not driven for you: no automatic throttle and no
       // automatic steering, even with the assist setting on. That assist only helps the hands.
       const manual = control === "keyboard";
-      let steer = kSteer, throttle = gas ? 1 : 0, brake = brk ? 1 : 0, auto = assist && !manual && !gas, reverse = revHold > 0.45;
+      // With the camera there is no pedal to press, so the car always keeps its automatic
+      // throttle: the assist box then only changes how much steering help the hands get. Unchecking
+      // it used to leave a camera driver with a car that could not move at all.
+      let steer = kSteer, throttle = gas ? 1 : 0, brake = brk ? 1 : 0, auto = !manual && !gas, reverse = revHold > 0.45;
       // Blend the tracker samples into a smooth wheel movement. Clearly tracked
       // two-handed turns respond faster while small corrections keep the same damping.
       if (v?.ready && Number.isFinite(v.steer)) {
@@ -292,7 +295,9 @@ export default function RacePage() {
         steer = Math.max(-1, Math.min(1, wheel.current.s));
         // An open hand with the fingers down (the back of the hand toward the camera) is the
         // brake, and it stays on for as long as the hand is held like that.
-        if (v.brake) { brake = 1; throttle = 0; auto = false; }
+        // the brake hand only cuts the drive of a car that is already rolling: a standing car is
+        // never stranded by a gesture the tracker misread, the same rule as lost hands below
+        if (v.brake && r.playerSpeed > 2.5) { brake = 1; throttle = 0; auto = false; }
         else if (v.source === "none" && v.lostFor > 700) {
           // The hands were out of view. This used to cut the throttle and add a quarter of brake
           // at ANY speed, so with the camera on but no hands recognised the car could not pull
@@ -408,6 +413,14 @@ export default function RacePage() {
     raceRef.current?.enableAudio(); // unlock sound while this still counts as a click
     // the intro theme keeps playing through the camera and radio checks; begin() fades it out
     // once the race screen is actually up
+    // practice and time trial are free running, not a race start: no pose hold and no radio test
+    // between the button and the first metre. The camera still comes on (the hands need it), but
+    // the car goes now, so a camera or microphone that misbehaves can never block a practice run.
+    if (practice) {
+      if (control === "camera" && cam !== "on") void startCamera();
+      begin();
+      return;
+    }
     if (control === "camera") {
       if (cam === "loading") return;
       if (cam !== "on" && !(await startCamera())) return;

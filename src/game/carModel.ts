@@ -624,9 +624,17 @@ float inRect(vec2 uv) { return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.
     c = mix(c, d.rgb, d.a * inRect(uv));
   }
   diffuseColor.rgb = c;
+}`)
+      // a small fresnel on top of the paint: the bodywork catches a little of the sky at grazing
+      // angles, so it reads as a glossy, rounded surface (and a rim at night) instead of one flat
+      // colour. A handful of maths inside the existing fragment shader: no extra pass, no extra draw.
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+{
+  float rim = pow(1.0 - clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0), 3.5);
+  totalEmissiveRadiance += vec3(0.42, 0.52, 0.78) * (rim * 0.12);
 }`);
   };
-  m.customProgramCacheKey = () => "livery-v2";
+  m.customProgramCacheKey = () => "livery-v3";
   return m;
 }
 

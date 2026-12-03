@@ -105,8 +105,10 @@ export class EngineAudio {
     this.windF = ctx.createBiquadFilter(); this.windF.type = "bandpass"; this.windF.Q.value = 0.6;
     this.wind = ctx.createGain(); this.wind.gain.value = 0;
     noise.connect(this.windF).connect(this.wind).connect(this.master);
-    // the thin rush of air over the halo and wing mirrors, which only arrives at speed
-    const hf = ctx.createBiquadFilter(); hf.type = "highpass"; hf.frequency.value = 4800;
+    // the thin rush of air over the halo and wing mirrors, which only arrives at speed. It sits
+    // higher and softer than it did: the old band around 4.8 kHz was the "쉬이익" hiss that rode
+    // on top of the engine down every straight
+    const hf = ctx.createBiquadFilter(); hf.type = "highpass"; hf.frequency.value = 6800; hf.Q.value = 0.5;
     this.hiss = ctx.createGain(); this.hiss.gain.value = 0;
     noise.connect(hf).connect(this.hiss).connect(this.master);
     this.scrubF = ctx.createBiquadFilter(); this.scrubF.type = "bandpass"; this.scrubF.frequency.value = 2200; this.scrubF.Q.value = 1.1;
@@ -167,16 +169,19 @@ export class EngineAudio {
     // the exhaust is the sound of the game: idle is clearly audible and full throttle is loud
     if (t >= this.cutUntil) this.eng.gain.setTargetAtTime(0.2 + throttle * 0.34, t, 0.05);
     this.windF.frequency.setTargetAtTime(300 + speed * 12, t, 0.1);
-    this.wind.gain.setTargetAtTime(Math.min(0.3, (speed / 95) ** 2 * 0.3), t, 0.1);
-    this.hiss.gain.setTargetAtTime(Math.min(0.05, Math.max(0, speed - 40) / 240), t, 0.15);
+    this.wind.gain.setTargetAtTime(Math.min(0.26, (speed / 95) ** 2 * 0.26), t, 0.18);
+    this.hiss.gain.setTargetAtTime(Math.min(0.014, Math.max(0, speed - 70) / 1400), t, 0.3);
     // tyre scrub: a band that rises with the slide, so a lock-up is a squeal and a small slip is a hiss
     // a wide, soft band: a narrow high-Q peak here squealed like an electrical hiss when the
     // tyres slid a little on every corner
-    this.scrubF.frequency.setTargetAtTime(1200 + Math.min(1, slip) * 1500, t, 0.08);
-    this.scrub.gain.setTargetAtTime(Math.min(0.2, slip * 0.26), t, 0.05);
-    const hardBrake = Math.max(0, brake - 0.6) * Math.min(1, Math.max(0, speed - 14) / 40);
-    this.squealFilter.frequency.setTargetAtTime(1750 + 1050 * hardBrake, t, 0.035);
-    this.squeal.gain.setTargetAtTime(hardBrake * (0.13 + 0.11 * wetness), t, 0.05);
+    // a lower, wider band and a gentler level: the old narrow 1.2–2.7 kHz peak was the sharp
+    // "쉬익" that appeared on every small slide, not just a real lock-up
+    this.scrubF.frequency.setTargetAtTime(850 + Math.min(1, slip) * 1150, t, 0.1);
+    this.scrub.gain.setTargetAtTime(Math.min(0.11, slip * 0.15), t, 0.08);
+    // only a genuinely hard stop squeals, and it is quieter than it was
+    const hardBrake = Math.max(0, brake - 0.75) * Math.min(1, Math.max(0, speed - 18) / 40);
+    this.squealFilter.frequency.setTargetAtTime(1400 + 900 * hardBrake, t, 0.06);
+    this.squeal.gain.setTargetAtTime(hardBrake * (0.08 + 0.05 * wetness), t, 0.08);
     this.crowd.gain.setTargetAtTime(crowd * 0.14, t, 0.3);
     // turbo: spools in above ~7000 rpm and only sings while the throttle is down
     const spool = Math.max(0, Math.min(1, (rpm - 7000) / 5500));
