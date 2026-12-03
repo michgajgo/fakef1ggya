@@ -25,7 +25,7 @@ export function asphaltTexture() {
   const r = rng(7);
   // darker than the run-off and the kerbs around it: the road has to read as a solid dark
   // ribbon at a distance instead of a thin grey line between two pale surfaces
-  g.fillStyle = "#34373d";
+  g.fillStyle = "#46433f";
   g.fillRect(0, 0, S, S);
   // large tonal patches first: older, darker tarmac and paler, polished areas
   for (let k = 0; k < 90; k++) {
@@ -36,7 +36,7 @@ export function asphaltTexture() {
   }
   // repair patches: a few rectangles of newer, smoother tarmac
   for (let k = 0; k < 5; k++) {
-    g.fillStyle = `rgba(18,19,23,${0.16 + r() * 0.16})`;
+    g.fillStyle = `rgba(18,19,23,${0.07 + r() * 0.09})`;
     g.fillRect(r() * S * 0.8, r() * S * 0.8, 90 + r() * 190, 50 + r() * 130);
   }
   const img = g.getImageData(0, 0, S, S);
@@ -54,7 +54,7 @@ export function asphaltTexture() {
   }
   // hairline cracks and tar seams: the snaking repair lines a real circuit has everywhere
   for (let k = 0; k < 16; k++) {
-    g.strokeStyle = `rgba(16,16,20,${0.28 + r() * 0.25})`;
+    g.strokeStyle = `rgba(16,16,20,${0.14 + r() * 0.16})`;
     g.lineWidth = 1.1 + r() * 1.6;
     let x = r() * S, y = r() * S;
     g.beginPath(); g.moveTo(x, y);
@@ -361,21 +361,64 @@ export function fenceTexture() {
   return t;
 }
 
-export function crowdTexture() {
+export function seatTexture() {
+  const [c, g] = canvas(256, 64);
+  const random = rng(21);
+  g.fillStyle = "#222e3a";
+  g.fillRect(0, 0, 256, 64);
+  const colors = ["#29639a", "#3878b4", "#427eae", "#316fa5"];
+  for (let k = 0; k < 8; k++) {
+    const x = k * 32 + 2;
+    g.fillStyle = "#172533";
+    g.fillRect(x + 2, 8, 29, 52);
+    g.fillStyle = colors[Math.floor(random() * colors.length)];
+    g.fillRect(x + 2, 5, 23, 48);
+    g.fillRect(x, 8, 27, 42);
+    g.fillStyle = "#ffffff31";
+    g.fillRect(x + 3, 9, 21, 2);
+    g.fillStyle = "#00000045";
+    g.fillRect(x + 2, 34, 24, 4);
+  }
+  return tex(c);
+}
+
+// One texture per lighting state for a garage bay, lounge glazing and roof panels.
+export function pitFacadeTexture(lit = false) {
   const [c, g] = canvas(512, 256);
-  const r = rng(21);
-  g.fillStyle = "#2a2d35";
-  g.fillRect(0, 0, 512, 256);
-  const cols = ["#e10600", "#ffffff", "#ffd400", "#2a5bff", "#ff7a00", "#0e6b3a", "#f2c4a0", "#111", "#c8102e"];
-  for (let row = 0; row < 16; row++) {
-    for (let k = 0; k < 64; k++) {
-      if (r() < 0.12) continue;
-      g.fillStyle = cols[(r() * cols.length) | 0];
-      const x = k * 8 + r() * 2, y = row * 16 + 4;
-      g.fillRect(x, y, 5, 8);
-      g.fillStyle = "#e8c3a0";
-      g.fillRect(x + 1, y - 3, 3, 3);
+  const random = rng(41);
+  const rect = (fill: string, x: number, y: number, w: number, h: number) => {
+    g.fillStyle = fill;
+    g.fillRect(x, y, w, h);
+  };
+  rect(lit ? "#000" : "#aeaa9f", 0, 0, 512, 256);
+  if (!lit) {
+    for (let y = 0; y < 256; y += 24) {
+      rect("#77776e55", 0, y, 512, 1);
+      for (let x = y % 48; x < 512; x += 64) rect("#77776e45", x, y, 1, 24);
     }
+    rect("#393e42", 0, 25, 512, 59);
+    rect("#777e7f", 0, 88, 512, 7);
+    rect("#5b605f", 0, 108, 512, 50);
+    rect("#bebaad", 0, 156, 512, 10);
+    rect("#848278", 0, 248, 512, 8);
+  }
+  for (let x = 14; x < 490; x += 40) {
+    const warm = random() > 0.4;
+    rect(lit ? (warm ? "#8c6a37" : "#22516a") : (warm ? "#495960" : "#556772"), x, 44, 36, 35);
+    rect(lit ? (warm ? "#715b37" : "#0b2735") : "#2c3940", x, 112, 36, 38);
+    if (!lit) rect("#a4b9bd42", x + 2, 48, 32, 3);
+  }
+  for (const x of [16, 259]) {
+    if (!lit) {
+      rect("#20242a", x, 174, 232, 78);
+      rect("#565c62", x + 4, 181, 224, 66);
+      for (let y = 185; y < 246; y += 5) {
+        rect("#363e44", x + 4, y, 224, 1);
+        rect("#8c919405", x + 4, y + 1, 224, 1);
+      }
+      rect("#2f3538", x + 15, 191, 202, 12);
+    }
+    rect(lit ? "#7f8173" : "#e3dfcf", x + 17, 177, 198, 2);
   }
   return tex(c);
 }
