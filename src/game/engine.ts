@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { PostFX } from "./postfx";
+import { SkyEnv } from "./env";
 import { DRIVERS, TEAMS, findCircuit, findDriver, seatOf, teamIndex, type CircuitMeta } from "./circuits";
 import { PHYS, RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, type RawTrack } from "./track";
 import { CLOCK_SPEED, WEATHER, applyWeather, fmtClock, makeSky, randomMist, skyAt, type Weather } from "./sky";
@@ -200,8 +201,13 @@ export class Race {
   audio: EngineAudio | null = null;
 
   private renderer: THREE.WebGLRenderer;
+  private post: PostFX;
+  // reflections that follow the sky: the paint, the kerbs and the wet road mirror the real time of day
+  private env: SkyEnv;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
+  // seconds spent under the frame budget with the post chain on: past this it is switched off once
+  private postSlowT = 0;
   // the rear-view mirror: the same scene drawn again through a narrow lens at the top centre
   private mirrorCam = new THREE.PerspectiveCamera(20, 3.6, 0.4, 240);
   // The mirror is drawn into its own small picture at 60 a second and copied to the screen. Drawing
@@ -359,13 +365,15 @@ export class Race {
     this.pitNext = opts.tire === "medium" ? "hard" : "medium";
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.outputColorSpace = THREE.SRGBColorSpace;
-    // No shadows at all: the shadow pass was the single most expensive thing in the frame, and
+    // No shadow maps: the shadow pass was the single most expensive thing in the frame, and
     // without it the picture can be drawn at a higher resolution and still hold a high frame rate.
     r.shadowMap.enabled = false;
-    const pmrem = new THREE.PMREMGenerator(r);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
+    this.env = new SkyEnv(r, this.scene);
+    // a phone screen already runs at two or three device pixels per point: it gets the bloom and
+    // the grade, but not four more multisamples on top
+    const coarsePointer = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+    this.post = new PostFX(r, this.scene, this.camera, coarsePointer ? 0 : 4);
     this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.mirrorRT.texture.minFilter = THREE.LinearFilter;
@@ -598,6 +606,7 @@ export class Race {
       this.lines = Math.min(this.lineCap, Math.max(1200, Math.round(h * dpr * 0.92)));    }
     this.renderer.setPixelRatio(Math.max(0.5, Math.min(dpr, this.lines / h)));
     this.renderer.setSize(w, h, false);
+    this.post.setSize(w, h, this.renderer.getPixelRatio());
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
     if (this.mirrorRT) {
       const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = this.renderer.getPixelRatio();
@@ -636,6 +645,10 @@ export class Race {
       this.fps = Math.round(this.fps ? this.fps * 0.4 + rate * 0.6 : rate);
       const budget = Math.max(1000 / 120, this.refreshMs);
       const target = 1000 / budget;
+      // a machine that stays well under its frame rate loses the bloom before it loses its lines
+      if (this.phase !== "grid" && this.post.isOn && this.fps < target * 0.7) {
+        if ((this.postSlowT += 0.25) > 3) this.post.setEnabled(false);
+      } else if (this.postSlowT > 0) this.postSlowT = Math.max(0, this.postSlowT - 0.25);
       if (this.phase !== "grid") {
         if (this.workMs > budget * 0.92 || this.fps < target * 0.9) {
           this.stableSeconds = 0;
@@ -695,6 +708,7 @@ export class Race {
       this.sky.exposure *= 1 + 0.16 * lift;
     }
     this.world.setSky(this.sky, this.wetness);
+    this.env.update(this.sky);
     this.audio?.setRain(this.rainRate);
     const k = this.sky;
     this.rain.setLook(k.rain, k.fog, k.lamps, k.dark);
@@ -1653,7 +1667,7 @@ export class Race {
     // a strike lifts the exposure for a few frames, so the light reaches the car, the barriers
     // and the rear-view mirror too, not only the sky
     this.renderer.toneMappingExposure = this.sky.exposure * (1 + this.flash * 0.35);
-    this.renderer.render(this.scene, cam);
+    this.post.render(this.scene, cam);
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
     if (this.cameraMode === "tcam" || this.cameraMode === "cockpit") this.renderMirror(root, fwd);
     // the mini map does not change fast enough to need every frame
@@ -1817,7 +1831,8 @@ export class Race {
         mats.forEach((x) => x.dispose());
       }
     });
-    this.scene.environment?.dispose();
+    this.env.dispose();
+    this.post.dispose();
     this.mirrorRT?.dispose();
     (this.mirrorQuad?.material as THREE.Material | undefined)?.dispose();
     this.mirrorQuad?.geometry.dispose();

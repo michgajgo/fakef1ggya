@@ -58,24 +58,43 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const skyMat = keep(new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: { top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, stars: { value: 0 }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, glow: { value: new THREE.Color() }, flash: { value: 0 } },
+    // the same tone mapping and output colour space as the lit materials: without this the dome was
+    // written as raw linear values and read back differently depending on the render path
+    toneMapped: true,
     vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_Position.z = gl_Position.w; }",
     fragmentShader: `uniform vec3 top; uniform vec3 hor; uniform float stars; uniform vec3 sunDir; uniform vec3 sunCol; uniform vec3 glow; uniform float flash; varying vec3 vP;
       float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,45.164)))*43758.5453); }
-      void main(){ float y = max(vP.y, 0.0); vec3 c = mix(hor, top, pow(y, 0.55));
-        if (vP.y < 0.0) c = hor * 0.8;
-        float s = max(dot(vP, sunDir), 0.0);
-        float up = smoothstep(-0.06, 0.02, sunDir.y);
+      void main(){
+        float y = max(vP.y, 0.0);
+        vec3 dir = normalize(vP);
+        // the real sky darkens far faster than linearly away from the horizon, which is what gives
+        // a photograph its deep blue overhead instead of a flat wash of pale cyan
+        vec3 c = mix(hor, top, pow(y, 0.3));
+        // a second, warmer veil of haze right at the skyline
+        c = mix(c, hor, pow(1.0 - y, 18.0) * 0.35);
+        if (vP.y < 0.0) c = mix(hor, hor * 0.7, min(1.0, -vP.y * 3.0));
+        float s = max(dot(dir, sunDir), 0.0);
+        float up = smoothstep(-0.07, 0.03, sunDir.y);
         // warm band along the horizon on the sun's side at dawn and dusk
-        float band = pow(1.0 - y, 6.0) * pow(max(dot(normalize(vec3(vP.x, 0.0, vP.z)), normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0), 3.0);
-        c += glow * band * 0.55;
-        c += up * (pow(s, 900.0)*sunCol*4.0 + pow(s, 10.0)*glow*0.35);
-        if (stars > 0.01) { vec3 q = floor(vP*420.0); float st = step(0.9972, h(q)) * (0.6 + 0.4*h(q+1.7)); c += st * smoothstep(0.02, 0.3, y) * stars * vec3(0.95); }
+        float az = max(dot(normalize(vec3(dir.x, 0.0, dir.z)), normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0);
+        float band = pow(1.0 - y, 5.0) * pow(az, 2.5);
+        c += glow * band * 0.6;
+        // forward scattering: a broad halo around the sun, then the disc itself, bright enough for
+        // the bloom in the post chain to bleed
+        c += up * (pow(s, 7.0) * glow * 0.5 + pow(s, 160.0) * sunCol * 0.8);
+        c += up * smoothstep(0.99955, 0.99988, s) * sunCol * 3.4;
+        if (stars > 0.01) { vec3 q = floor(dir*460.0); float st = step(0.9972, h(q)) * (0.6 + 0.4*h(q+1.7)); c += st * smoothstep(0.02, 0.3, y) * stars * vec3(0.95); }
         // the moon, opposite the sun
-        float m = max(dot(vP, -sunDir), 0.0);
+        float m = max(dot(dir, -sunDir), 0.0);
         c += stars * (smoothstep(0.99985, 0.99992, m) * vec3(0.85, 0.88, 0.95) + pow(m, 300.0) * vec3(0.10, 0.12, 0.18));
         // a strike turns the whole dome a cold, near-white blue for a moment
         c += flash * (0.55 + 0.45 * y) * vec3(0.72, 0.78, 1.0);
-        gl_FragColor = vec4(c, 1.0); }`,
+        gl_FragColor = vec4(c, 1.0);
+        // tone map and encode the dome like every other surface, so it looks the same whether it is
+        // drawn straight to the screen or through the post chain's render target
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
   }));
   const sky = new THREE.Mesh(skyGeo, skyMat);
   sky.renderOrder = -1;
@@ -172,7 +191,10 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // road surface with rubbered-in racing line (vertex colours)
   const asphalt = keep(T.asphaltTexture());
   const asphaltN = keep(T.asphaltNormalTexture());
-  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.09, 0.09), vertexColors: true, roughness: 0.86, metalness: 0.02, color: 0xc2c7cf })), 2);
+  const asphaltR = keep(T.asphaltRoughTexture());
+  // a roughness map so the sheen of the sun moves across polished and coarse patches instead of
+  // sitting flat on the whole road, and a little more relief from the stone normal map
+  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.24, 0.24), roughnessMap: asphaltR, vertexColors: true, roughness: 0.9, metalness: 0.02, color: 0xccd1d8 })), 2);
   const road: Strip = { pos: [], uv: [], col: [] };
   const lanes = 6;
   for (let i = 0; i < n; i++) {

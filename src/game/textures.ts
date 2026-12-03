@@ -25,7 +25,7 @@ export function asphaltTexture() {
   const r = rng(7);
   // darker than the run-off and the kerbs around it: the road has to read as a solid dark
   // ribbon at a distance instead of a thin grey line between two pale surfaces
-  g.fillStyle = "#46433f";
+  g.fillStyle = "#4b4844";
   g.fillRect(0, 0, S, S);
   // large tonal patches first: older, darker tarmac and paler, polished areas
   for (let k = 0; k < 90; k++) {
@@ -42,14 +42,14 @@ export function asphaltTexture() {
   const img = g.getImageData(0, 0, S, S);
   for (let i = 0; i < img.data.length; i += 4) {
     const q = r();
-    const n = (r() - 0.5) * 14 + (q < 0.02 ? 26 : q < 0.05 ? -14 : 0);
+    const n = (r() - 0.5) * 7 + (q < 0.02 ? 18 : q < 0.05 ? -9 : 0);
     img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n + 2;
   }
   g.putImageData(img, 0, 0);
   // aggregate: thousands of little stones catching and losing the light
-  for (let k = 0; k < 26000; k++) {
-    const x = r() * S, y = r() * S, s = 0.7 + r() * 1.8;
-    g.fillStyle = r() < 0.48 ? `rgba(158,160,166,${0.05 + r() * 0.12})` : `rgba(10,10,13,${0.06 + r() * 0.18})`;
+  for (let k = 0; k < 22000; k++) {
+    const x = r() * S, y = r() * S, s = 0.7 + r() * 1.5;
+    g.fillStyle = r() < 0.48 ? `rgba(158,160,166,${0.03 + r() * 0.07})` : `rgba(10,10,13,${0.04 + r() * 0.1})`;
     g.fillRect(x, y, s, s);
   }
   // hairline cracks and tar seams: the snaking repair lines a real circuit has everywhere
@@ -64,11 +64,35 @@ export function asphaltTexture() {
   // fine surface grain on top of everything, so no area reads as flat paint
   const img2 = g.getImageData(0, 0, S, S);
   for (let i = 0; i < img2.data.length; i += 4) {
-    const n = (r() - 0.5) * 15;
+    const n = (r() - 0.5) * 8;
     img2.data[i] += n; img2.data[i + 1] += n; img2.data[i + 2] += n;
   }
   g.putImageData(img2, 0, 0);
   return tex(c);
+}
+
+// Roughness for the tarmac: broad polished areas, newer coarse patches and the odd smooth, dark
+// repair. It is what stops the whole road shining with one even sheen under the sun.
+export function asphaltRoughTexture() {
+  const S = 512;
+  const [c, g] = canvas(S, S);
+  const r = rng(97);
+  g.fillStyle = "#d8d8d8";
+  g.fillRect(0, 0, S, S);
+  for (let k = 0; k < 44; k++) {
+    const smooth = r() < 0.5;
+    g.fillStyle = smooth ? `rgba(90,90,90,${0.05 + r() * 0.1})` : `rgba(255,255,255,${0.04 + r() * 0.08})`;
+    g.beginPath();
+    g.ellipse(r() * S, r() * S, 30 + r() * 130, 18 + r() * 70, r() * 3, 0, Math.PI * 2);
+    g.fill();
+  }
+  const img = g.getImageData(0, 0, S, S);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (r() - 0.5) * 22;
+    img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n;
+  }
+  g.putImageData(img, 0, 0);
+  return tex(c, true, false);
 }
 
 // Surface relief for the road: small stones and pot-hole dimples as a normal map. Cheaper than
@@ -122,26 +146,59 @@ export function asphaltNormalTexture() {
   return tex(c, true, false);
 }
 
-// soft cumulus puff for sky billboards
+// A cumulus for the sky billboards: a dense, flat-based mass of puffs with a sunlit top and a
+// grey-blue underside, then a ragged, noise-eaten edge so it reads as cloud rather than smoke.
 export function cloudTexture(seed: number) {
-  const [c, g] = canvas(512, 256);
+  const W = 1024, H = 512;
+  const [c, g] = canvas(W, H);
   const r = rng(seed);
-  for (let k = 0; k < 26; k++) {
-    const x = 90 + r() * 330, y = 120 + (r() - 0.5) * 70, rad = 30 + r() * 70;
-    const gr = g.createRadialGradient(x, y - rad * 0.2, 0, x, y, rad);
-    gr.addColorStop(0, "rgba(255,255,255,0.55)");
-    gr.addColorStop(0.6, "rgba(245,246,250,0.25)");
-    gr.addColorStop(1, "rgba(240,242,248,0)");
+  const base = H * 0.68;
+  // the body: wide puffs along the base, smaller and rounder ones climbing the top
+  for (let k = 0; k < 96; k++) {
+    const u = r();
+    const centre = 0.5 + (u - 0.5) * 0.5;
+    const lift = Math.pow(r(), 1.5);
+    const x = W * centre + (r() - 0.5) * W * 0.12;
+    const y = base - lift * H * 0.36;
+    const rad = (0.03 + r() * 0.055) * H * (1.15 - 0.4 * lift) * (1.25 - Math.abs(centre - 0.5));
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, "rgba(255,255,255,0.42)");
+    gr.addColorStop(0.55, "rgba(252,253,255,0.22)");
+    gr.addColorStop(1, "rgba(246,248,253,0)");
     g.fillStyle = gr;
     g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
   }
-  // flatter, greyer underside
-  const sh = g.createLinearGradient(0, 120, 0, 220);
-  sh.addColorStop(0, "rgba(0,0,0,0)");
-  sh.addColorStop(1, "rgba(150,160,180,0.22)");
+  // light from above, shadowed base: the same flat, heavy underside a real cumulus has
+  const sh = g.createLinearGradient(0, base - H * 0.48, 0, base + H * 0.06);
+  sh.addColorStop(0, "rgba(255,255,255,0.32)");
+  sh.addColorStop(0.5, "rgba(0,0,0,0)");
+  sh.addColorStop(1, "rgba(118,132,158,0.46)");
   g.globalCompositeOperation = "source-atop";
   g.fillStyle = sh;
-  g.fillRect(0, 0, 512, 256);
+  g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = "source-over";
+  // break the silhouette: a coarse noise field multiplied into the alpha leaves the middle solid
+  // and chews the edges into wisps, which is what makes a flat alpha blob look like vapour
+  const img = g.getImageData(0, 0, W, H);
+  const G = 26, grid = new Float32Array(G * G);
+  for (let i = 0; i < grid.length; i++) grid[i] = r();
+  const sample = (x: number, y: number) => {
+    const fx = (x / W) * G, fy = (y / H) * G;
+    const x0 = Math.floor(fx) % G, y0 = Math.floor(fy) % G, x1 = (x0 + 1) % G, y1 = (y0 + 1) % G;
+    const tx = fx - Math.floor(fx), ty = fy - Math.floor(fy);
+    const a = grid[y0 * G + x0] * (1 - tx) + grid[y0 * G + x1] * tx;
+    const b = grid[y1 * G + x0] * (1 - tx) + grid[y1 * G + x1] * tx;
+    return (a * (1 - ty) + b * ty) * 0.7 + 0.3 * (0.5 + 0.5 * Math.sin(x * 0.11 + y * 0.07));
+  };
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4 + 3;
+      const a = img.data[i];
+      if (!a) continue;
+      img.data[i] = Math.min(255, a * (0.52 + 0.9 * sample(x, y)));
+    }
+  }
+  g.putImageData(img, 0, 0);
   return tex(c, false);
 }
 
@@ -366,23 +423,28 @@ export function seatTexture() {
   const random = rng(21);
   g.fillStyle = "#222e3a";
   g.fillRect(0, 0, 256, 64);
-  const colors = ["#29639a", "#3878b4", "#427eae", "#316fa5"];
+  // a real crowd at distance reads as a muted, evenly filled band of blues and greys with the odd
+  // warm speck, not as confetti: keep the shirt colours close together and the highlights low
+  const colors = ["#2b5a86", "#33648f", "#3a6b92", "#2f5f88"];
+  const shirts = ["#7d5a4c", "#a08a68", "#4a5a6a", "#596b78", "#928878", "#8a6046", "#5e4c48", "#3d4e5e"];
   for (let k = 0; k < 8; k++) {
     const x = k * 32 + 2;
-    g.fillStyle = "#172533";
+    g.fillStyle = "#1b2a36";
     g.fillRect(x + 2, 8, 29, 52);
     g.fillStyle = colors[Math.floor(random() * colors.length)];
     g.fillRect(x + 2, 5, 23, 48);
     g.fillRect(x, 8, 27, 42);
-    g.fillStyle = "#ffffff31";
+    g.fillStyle = "#ffffff1a";
     g.fillRect(x + 3, 9, 21, 2);
-    g.fillStyle = "#00000045";
+    g.fillStyle = "#00000033";
     g.fillRect(x + 2, 34, 24, 4);
     if (k !== 3) {
-      g.fillStyle = ["#9d4635", "#cfaa65", "#445468", "#557381", "#c6bba8", "#a06a38", "#7a4543", "#354759"][k];
-      g.beginPath(); g.ellipse(x + 13, 37, 9, 16, 0, 0, Math.PI * 2); g.fill();
-      g.fillStyle = k % 3 ? "#bd9376" : "#886651";
-      g.beginPath(); g.ellipse(x + 13, 17, 5, 7, 0, 0, Math.PI * 2); g.fill();
+      g.globalAlpha = 0.72;
+      g.fillStyle = shirts[k];
+      g.beginPath(); g.ellipse(x + 13, 37, 8, 14, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = k % 3 ? "#a98b74" : "#84695a";
+      g.beginPath(); g.ellipse(x + 13, 19, 4.4, 6, 0, 0, Math.PI * 2); g.fill();
+      g.globalAlpha = 1;
     }
   }
   return tex(c);

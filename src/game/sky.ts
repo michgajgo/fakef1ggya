@@ -93,9 +93,9 @@ const KEYS: Key[] = [
   { e: -9, top: "#0a1738", hor: "#4a3a6e", fog: "#232242", sun: "#d7ddff", sunI: 1.3, hemiSky: "#8494d2", hemiGround: "#1b1c26", hemiI: 0.74, env: 0.48, exposure: 1.18, stars: 0.9, lamps: 1, fogNear: 260, fogFar: 1800, cloud: "#463c5a", cloudA: 0.45, glow: "#4a2438" },
   { e: -3, top: "#1d3475", hor: "#ff9270", fog: "#8a6278", sun: "#ffb08a", sunI: 1.4, hemiSky: "#a49ad0", hemiGround: "#2e2830", hemiI: 0.78, env: 0.58, exposure: 1.12, stars: 0.25, lamps: 1, fogNear: 300, fogFar: 2100, cloud: "#f0a890", cloudA: 0.8, glow: "#ff7a3c" },
   { e: 4, top: "#34539c", hor: "#ffa05e", fog: "#d99a78", sun: "#ffad6a", sunI: 2.5, hemiSky: "#ffc49a", hemiGround: "#3e3a2c", hemiI: 0.8, env: 0.82, exposure: 1.05, stars: 0, lamps: 0.55, fogNear: 340, fogFar: 2400, cloud: "#ffcaa2", cloudA: 0.9, glow: "#ff8a40" },
-  { e: 14, top: "#2f66c6", hor: "#ead8c2", fog: "#d8d4cc", sun: "#ffe2bd", sunI: 2.9, hemiSky: "#c8d8f6", hemiGround: "#4a5732", hemiI: 0.88, env: 0.95, exposure: 1.02, stars: 0, lamps: 0, fogNear: 380, fogFar: 2550, cloud: "#fff1e2", cloudA: 0.9, glow: "#ffb070" },
-  { e: 40, top: "#2c69d0", hor: "#d6e6f3", fog: "#c9dbea", sun: "#fff4e4", sunI: 3.1, hemiSky: "#bcd8ff", hemiGround: "#4a5a32", hemiI: 0.92, env: 1, exposure: 1, stars: 0, lamps: 0, fogNear: 400, fogFar: 2600, cloud: "#ffffff", cloudA: 0.9, glow: "#ffd2a0" },
-  { e: 70, top: "#2a64cc", hor: "#d3e4f3", fog: "#c6d9ea", sun: "#fff8ee", sunI: 3.2, hemiSky: "#bcd8ff", hemiGround: "#4a5a32", hemiI: 0.95, env: 1, exposure: 1, stars: 0, lamps: 0, fogNear: 400, fogFar: 2600, cloud: "#ffffff", cloudA: 0.9, glow: "#ffe0b0" },
+  { e: 14, top: "#2f66c6", hor: "#d8e5f2", fog: "#d3dce4", sun: "#ffe2bd", sunI: 2.9, hemiSky: "#c8d8f6", hemiGround: "#4a5732", hemiI: 0.88, env: 0.95, exposure: 1.02, stars: 0, lamps: 0, fogNear: 380, fogFar: 2550, cloud: "#fff1e2", cloudA: 0.9, glow: "#ffb070" },
+  { e: 40, top: "#2461c8", hor: "#b8d6f2", fog: "#c4d8ea", sun: "#fff4e4", sunI: 3.1, hemiSky: "#bcd8ff", hemiGround: "#4a5a32", hemiI: 0.92, env: 1, exposure: 1, stars: 0, lamps: 0, fogNear: 400, fogFar: 2600, cloud: "#ffffff", cloudA: 0.9, glow: "#ffd2a0" },
+  { e: 70, top: "#2260c6", hor: "#b4d4f1", fog: "#c2d7ea", sun: "#fff8ee", sunI: 3.2, hemiSky: "#bcd8ff", hemiGround: "#4a5a32", hemiI: 0.95, env: 1, exposure: 1, stars: 0, lamps: 0, fogNear: 400, fogFar: 2600, cloud: "#ffffff", cloudA: 0.9, glow: "#ffe0b0" },
 ];
 
 export type SkyState = {
