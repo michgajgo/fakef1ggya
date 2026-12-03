@@ -1,0 +1,30 @@
+name: airgrid-apply
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: apply the patch
+        run: |
+          set -e
+          gzip -dc .github/fix.patch.gz > /tmp/fix.patch
+          echo "129bdd62a393207e0e2fb9d624d50ac9e3c790dc  /tmp/fix.patch" | sha1sum -c -
+          git apply --whitespace=nowarn /tmp/fix.patch
+          git config user.name airgrid
+          git config user.email airgrid@local
+          git add -A
+          git commit -m "Fix the self-spin, settle the wheel, wet-weather lights, radio and visibility"
+          git push
+      - name: remove the carrier
+        run: |
+          set -e
+          git pull --rebase
+          git rm -q .github/fix.patch.gz .github/workflows/airgrid-apply.yml
+          git commit -m "Remove the one-off patch carrier"
+          git push
