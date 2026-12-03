@@ -220,6 +220,32 @@ export default function RacePage() {
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     let revHold = 0;
+    // A plugged-in or paired gamepad drives the same inputs as the keyboard: left stick steers,
+    // RT / A accelerates, LT / B brakes, Y opens DRS, LB asks for the pits, X changes the view.
+    const padPrev = { pit: false, camera: false, reset: false };
+    const padRead = () => {
+      let pads: (Gamepad | null)[] = [];
+      try { pads = navigator.getGamepads ? navigator.getGamepads() : []; } catch { return null; }
+      let gp: Gamepad | null = null;
+      for (const p of pads) if (p && p.connected && p.mapping === "standard") { gp = p; break; }
+      if (!gp) for (const p of pads) if (p && p.connected) { gp = p; break; }
+      if (!gp) return null;
+      const value = (i: number) => gp!.buttons[i]?.value ?? 0;
+      const held = (i: number) => (gp!.buttons[i]?.pressed ?? false) || value(i) > 0.5;
+      const dead = 0.14;
+      const raw = gp.axes[0] ?? 0;
+      const moved = Math.abs(raw) < dead ? 0 : (Math.abs(raw) - dead) / (1 - dead);
+      const steer = Math.sign(raw) * Math.pow(moved, 1.5);
+      return {
+        steer,
+        throttle: Math.max(value(7), held(0) ? 1 : 0),
+        brake: Math.max(value(6), held(1) ? 1 : 0),
+        drs: held(3),
+        pit: held(4),
+        camera: held(2),
+        reset: held(8),
+      };
+    };
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       const dt = Math.min(0.05, (now - last) / 1000);
@@ -261,6 +287,32 @@ export default function RacePage() {
         auto = false;
       }
       if (reverse) auto = false;
+      // the pad only takes over when it is actually being used, so a resting controller never
+      // fights the hands or the keys
+      const pad = padRead();
+      if (pad) {
+        if (pad.pit && !padPrev.pit) { const reply = r.requestPit(); if (reply && radioOnRef.current) radioRef.current?.say(reply, mutedRef.current); }
+        if (pad.camera && !padPrev.camera) r.toggleCamera();
+        if (pad.reset && !padPrev.reset) r.resetCar();
+        padPrev.pit = pad.pit; padPrev.camera = pad.camera; padPrev.reset = pad.reset;
+      }
+      const padLive = !!pad && (Math.abs(pad.steer) > 0.02 || pad.throttle > 0.02 || pad.brake > 0.02);
+      if (pad) {
+        if (padLive) {
+          steer = pad.steer;
+          throttle = pad.throttle;
+          brake = pad.brake;
+          auto = false;
+        }
+        // holding the brake at a standstill reverses, exactly like the keyboard
+        if (padLive && pad.brake > 0.5 && pad.throttle < 0.05 && r.playerSpeed < 0.4) {
+          revHold += dt;
+          reverse = revHold > 0.45;
+        } else if (padLive) {
+          revHold = 0;
+          reverse = false;
+        }
+      }
       r.input.steer = steer;
       r.input.throttle = throttle;
       r.input.brake = brake;
@@ -269,7 +321,7 @@ export default function RacePage() {
       r.input.steerAssist = assist && !(v?.ready && v.source === "none" && v.lostFor > 700);
       // DRS is held while the open hand is up, and the engine decides whether it may open.
       // The touch button writes its own flag, so a tap never steers the car (K is steering too).
-      r.input.drs = !!(v?.ready && v.drs) || !!k.DRS || (control === "keyboard" && !!k.KeyD);
+      r.input.drs = !!(v?.ready && v.drs) || !!k.DRS || (control === "keyboard" && !!k.KeyD) || !!pad?.drs;
       // re-render the page only when one of the few values it shows actually changed, not ten
       // times a second: a full re-render of the HUD is what makes a fast frame look jerky
       if (v?.ready && now - visT > 180) {

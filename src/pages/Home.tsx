@@ -302,6 +302,9 @@ export default function Home() {
             <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>{TIRES[tire].note}. 레이스 중 피트에서 바꿀 수 있어요.</p>
           </div>
           <Seg label="조작" value={control} options={[["camera", "카메라 (손)"], ["keyboard", "키보드 · 터치"]]} onChange={setControl} />
+          <p className="-mt-3 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
+            게임패드(USB·블루투스)를 연결하면 그대로 달릴 수 있어요. 왼쪽 스틱 조향, RT·A 가속, LT·B 브레이크, Y DRS, LB 피트, X 시점.
+          </p>
           <p className="-mt-3 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>출발 시각은 매번 아침부터 밤 사이에서 무작위로 정해지고, 레이스 동안 시간이 흘러 해가 지거나 떠요.</p>
 
           <button type="button" onClick={start}
@@ -314,7 +317,7 @@ export default function Home() {
               <span className="text-[11px] text-[#8a93a6]">계정 없이 초대 코드로</span>
             </div>
             <p className="mt-1 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
-              방을 만들면 지금 고른 서킷·랩·조작으로 6자리 코드가 나와요. 친구가 그 코드를 넣으면 같은 서킷, 같은 현지 시각과 날씨로 함께 달려요. 친구 차는 내 화면에 고스트로 보여요.
+              방을 만들면 지금 고른 서킷·랩·조작으로 6자리 코드가 나와요. 같은 와이파이에 있는 친구가 그 코드를 넣으면 바로 이어지고, 같은 서킷·같은 현지 시각과 날씨로 함께 달려요. 친구 차는 내 화면에 고스트로 보여요.
             </p>
             <label className="mt-2 block text-xs text-[#8a93a6]">
               닉네임

@@ -34,6 +34,17 @@ export type RoomIdentity = { name: string; team: number; num: number; host: bool
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_RE = /^[A-Z0-9]{6}$/;
 
+// Public MQTT brokers over WebSocket. GitHub Pages only serves files, so a room on the published
+// site has no ticket route to ask for. The brokers below need no account: every browser connects,
+// publishes its own presence to a topic named after the invite code, and the broker hands it to
+// the others in the room. Tried in order until one answers.
+const RELAY_BROKERS = [
+  "wss://broker.emqx.io:8084/mqtt",
+  "wss://broker.hivemq.com:8884/mqtt",
+  "wss://test.mosquitto.org:8081/mqtt",
+];
+const RELAY_ROOT = "airgrid-f1/room";
+
 // the LAN room has no server-assigned connection id, so the browser makes its own
 const makePollId = () => `lan-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
 
@@ -88,6 +99,15 @@ export class Room {
   private polling = false;
   private pollTimer = 0;
   private pollId = makePollId();
+  private pollFails = 0;
+  // no ticket route and no LAN server: the room goes through a public MQTT broker instead
+  private relay: import("mqtt").MqttClient | null = null;
+  private relayStarting = false;
+  private relayId = makePollId().replace("lan-", "web-");
+  private relayMembers = new Map<string, { data: unknown; seen: number }>();
+  private relaySent = 0;
+  private relayBeat = 0;
+  private relayPrune = 0;
 
   constructor(code: string, me: RoomIdentity) {
     this.code = code;
@@ -108,6 +128,7 @@ export class Room {
   // what the other browsers see; call it a few times a second while racing
   send(position: RoomPosition) {
     this.position = position;
+    if (this.relay) { this.publishRelay(); return; }
     if (this.socket?.readyState !== WebSocket.OPEN) return;
     try {
       this.socket.send(JSON.stringify({ type: "presence", data: this.payload() }));
@@ -119,6 +140,11 @@ export class Room {
     clearTimeout(this.retryTimer);
     clearTimeout(this.renewTimer);
     clearTimeout(this.pollTimer);
+    clearInterval(this.relayBeat);
+    clearInterval(this.relayPrune);
+    const relay = this.relay;
+    this.relay = null;
+    try { relay?.end(true); } catch { /* already gone */ }
     const socket = this.socket;
     this.socket = null;
     try { socket?.close(1000, "left the room"); } catch { /* already gone */ }
@@ -198,11 +224,107 @@ export class Room {
       this.retry = 0;
       this.setStatus("online");
       if (Array.isArray(body.members)) this.apply(body.members);
-    } catch {
-      wait = 2500;
+    } catch (e) {
+      // 404 (the published site has no room route) or two failed attempts: switch to the broker
+      if (/404/.test(e instanceof Error ? e.message : "") || ++this.pollFails >= 2) {
+        this.polling = false;
+        void this.startRelay();
+        return;
+      }
+      wait = 2000;
       this.setStatus("offline");
     }
     this.pollTimer = window.setTimeout(() => void this.poll(), wait);
+  }
+
+  // ---- relay over a public MQTT broker: same payload, broker fans it out to the room ----
+  private async startRelay() {
+    if (this.stopped || this.relay || this.relayStarting) return;
+    this.relayStarting = true;
+    this.setStatus("connecting");
+    const override = new URLSearchParams(window.location.search).get("relay");
+    try {
+      const { default: mqtt } = await import("mqtt");
+      for (const url of override ? [override] : RELAY_BROKERS) {
+        let client: import("mqtt").MqttClient;
+        try {
+          client = await new Promise<import("mqtt").MqttClient>((resolve, reject) => {
+            const c = mqtt.connect(url, {
+              clientId: `airgrid_${this.relayId}`,
+              clean: true,
+              keepalive: 20,
+              connectTimeout: 8000,
+              reconnectPeriod: 0,
+            });
+            const timer = window.setTimeout(() => { try { c.end(true); } catch { /* gone */ } reject(new Error("timeout")); }, 9000);
+            c.once("connect", () => { clearTimeout(timer); resolve(c); });
+            c.once("error", () => { /* the timeout rejects */ });
+          });
+        } catch { continue; }
+        if (this.stopped) { try { client.end(true); } catch { /* gone */ } return; }
+        this.relay = client;
+        this.selfId = this.relayId;
+        this.relayMembers.clear();
+        const topic = `${RELAY_ROOT}/${this.code}`;
+        client.on("error", () => { /* reconnects are handled by the room retry timer */ });
+        client.on("close", () => {
+          if (this.relay !== client || this.stopped) return;
+          this.relay = null;
+          clearInterval(this.relayBeat);
+          clearInterval(this.relayPrune);
+          this.retrying();
+        });
+        client.on("message", (incoming, payload) => this.relayMessage(incoming, payload.toString()));
+        client.subscribe(`${topic}/+`, { qos: 0 });
+        this.retry = 0;
+        this.setStatus("online");
+        this.publishRelay(true);
+        // a quiet room still needs to prove it is there: one packet a second keeps everyone fresh
+        this.relayBeat = window.setInterval(() => this.publishRelay(true), 1200);
+        this.relayPrune = window.setInterval(() => this.pruneRelay(), 700);
+        return;
+      }
+      this.retrying();
+    } finally {
+      this.relayStarting = false;
+    }
+  }
+
+  private publishRelay(force = false) {
+    const client = this.relay;
+    if (!client) return;
+    const now = Date.now();
+    if (!force && now - this.relaySent < 110) return;
+    this.relaySent = now;
+    try {
+      client.publish(`${RELAY_ROOT}/${this.code}/${this.relayId}`, JSON.stringify({ d: this.payload() }), { qos: 0 });
+    } catch { /* the next packet will try again */ }
+  }
+
+  private relayMessage(topic: string, raw: string) {
+    // the last topic level is the sender: the broker echoes our own publish too, and that one is ours
+    const id = topic.slice(topic.lastIndexOf("/") + 1);
+    if (!id || id === this.relayId) return;
+    let body: unknown;
+    try { body = JSON.parse(raw); } catch { return; }
+    if (!body || typeof body !== "object") return;
+    const data = (body as { d?: unknown }).d;
+    if (!data || typeof data !== "object") return;
+    this.relayMembers.set(id, { data, seen: Date.now() });
+    this.pushRelay();
+  }
+
+  private pruneRelay() {
+    const now = Date.now();
+    let changed = false;
+    for (const [id, member] of this.relayMembers) {
+      if (now - member.seen > 6000) { this.relayMembers.delete(id); changed = true; }
+    }
+    if (changed) this.pushRelay();
+  }
+
+  private pushRelay() {
+    this.apply([...this.relayMembers].map(([connectionId, member]) => ({ connectionId, data: member.data })));
   }
 
   private lost(socket: WebSocket) {

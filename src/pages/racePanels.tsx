@@ -192,7 +192,7 @@ export function RacePanels() {
                   이 방에는 컴퓨터 차가 없어요. 친구들 차만 같은 트랙에 보여요. 모두 준비를 누르면 4.5초 뒤에 함께 출발해요.
                 </span>
                 <span className="w-full text-xs text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
-                  같은 와이파이에서 하려면 한 컴퓨터에서 <b className="text-[#c8cfdc]">npm run lan</b>을 실행하고, 화면에 나온 주소로 모두 접속해요.
+                  같은 와이파이의 친구는 초대 코드만 넣으면 이어져요. (개발용으로 한 컴퓨터에서 <b className="text-[#c8cfdc]">npm run lan</b>으로 직접 열 수도 있어요.)
                 </span>
                 {roomPlayers.length > 0 && (
                   <ul className="flex w-full flex-wrap gap-x-3 gap-y-1 text-xs">
