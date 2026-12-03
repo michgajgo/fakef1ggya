@@ -445,7 +445,7 @@ export class Vision {
       angle = deg(r.y - l.y, r.x - l.x) - (s.shoulders ? s.lean : 0);
       // both hands level on the wheel is straight ahead: a couple of degrees of tilt is just how
       // the two fists sit, and must not steer the car at all
-      if (Math.abs(angle) < 2.6) angle = 0;
+      // Apply the neutral zone after subtracting the calibrated centre.
       const c = { x: (l.x + r.x) / 2, y: (l.y + r.y) / 2 };
       const rad = Math.hypot(r.x - l.x, r.y - l.y) / 2;
       this.lastTwo = { c, r: rad, t: now };
@@ -541,7 +541,7 @@ export class Vision {
       if (s.source !== "body") {
         const ld = wrapDeg(s.lean - this.leanBase);
         const leanK = Math.sign(ld) * Math.max(0, Math.min(1, (Math.abs(ld) - 2) / 14));
-        a += leanK * this.maxAngle * 0.28;
+        a += leanK * this.maxAngle * (s.source === "hands" ? 0.10 : 0.24);
       }
       if (this.af1 !== null && this.af2 !== null) {
         const wob = Math.abs(af - 2 * this.af1 + this.af2);
@@ -560,7 +560,9 @@ export class Vision {
       this.wheelCentered = Math.abs(a) <= dead + (this.wheelCentered ? 0.8 : 0);
       a = this.wheelCentered ? 0 : Math.sign(a) * Math.max(0, Math.abs(a) - dead);
       // Scale the turn outside neutral so the selected angle reaches full steering.
-      s.steer = clamp(a / (this.maxAngle - dead - play), -1, 1);
+      const turn = clamp(Math.abs(a) / (this.maxAngle - dead - play), 0, 1);
+      // Strengthen deliberate mid-corner input while preserving fine centre control and full lock.
+      s.steer = Math.sign(a) * (turn + 0.55 * turn * turn * (1 - turn));
     } else {
       s.lostFor = now - this.lastSeen;
       // hold the wheel for a moment (a missed frame), then let it return to centre

@@ -398,7 +398,7 @@ export class Race {
         skill: isPlayer ? 1 : skills[ai], laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), react: 0.15 + Math.random() * 0.35,
         lapStart: 0, lastLap: 0, bestLap: Infinity, laps: 0, sectorStart: 0, sector: 0, sectors: ["none", "none", "none"], bestSectors: [Infinity, Infinity, Infinity], sectorTimes: [0, 0, 0],
         finished: 0, rig, wheelRot: 0, dPrev: 0, bump: 0, started: false,
-        compound: isPlayer ? this.opts.tire : this.aiStartTire(), wear: 0, pit: "none", pitT: 0, pitBox: this.track.pit.boxes[team % this.track.pit.boxes.length], pitNext: "medium", pitWant: false, stops: 0,
+        compound: isPlayer ? this.opts.tire : this.aiStartTire(), wear: 0, pit: "none", pitT: 0, pitBox: this.track.pit.boxes[team], pitNext: "medium", pitWant: false, stops: 0,
         vd: 0, kYaw: 0, yawKick: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0, vPrev: 0, aLong: 0,
         dmg: { fl: 0, fr: 0, rw: 0 }, broken: { fl: false, fr: false, rw: false }, repair: [], stopTime: 0, dmgSaid: { fl: 0, fr: 0, rw: 0 },
         knockT: { fl: -9, fr: -9, rw: -9 }, knockA: { fl: 0, fr: 0, rw: 0 },
@@ -818,7 +818,7 @@ export class Race {
     // closer it gets to 2.5 s. A plain tyre change lands around 1.5 s (0.75 s floor, 2.5 s cap).
     const hurt = Math.max(0, ...(["fl", "fr", "rw"] as Part[]).map((k) => (c.broken[k] ? 1 : Math.min(1, c.dmg[k]))));
     c.stopTime = Math.min(2.5, 0.75 + 1.75 * (c.repair.length ? hurt : 0.45));
-    if (c.player) { this.pitRequest = false; this.say("피트 레인 진입 · 80km/h 제한"); }
+    if (c.player) { this.pitRequest = false; this.say(`${TEAMS[c.team].name} · ${c.team + 1}번 박스로 진입`); }
   }
 
   // Pit lane on rails: in, limiter, stop in the box, new tyres, out.
@@ -854,7 +854,6 @@ export class Race {
       if (c.pit === "in") vT = Math.min(vT, Math.sqrt(2 * 8 * Math.max(0, toBox)) + 0.3);
       if (c.v < vT) c.v = Math.min(vT, c.v + accelLimit(c.v) * dt);
       else c.v = Math.max(vT, c.v - brakeLimit(c.v) * 0.8 * dt);
-      if (c.pit === "in" && toBox < 0.4 && c.v < 1.5) { c.pit = "box"; c.v = 0; c.pitT = 0; if (c.player) this.say(c.repair.length ? "타이어 교체 · 윙 교체 중" : "타이어 교체 중"); }
       if (c.pit === "out" && rel >= P.sOut) { c.pit = "none"; c.laneOff = c.d - tr.sample(tr.raceD, c.s); }
       c.throttle = c.v < vT - 0.3 ? 1 : 0;
       c.brake = c.v > vT + 0.3 ? 1 : 0;
@@ -866,7 +865,17 @@ export class Race {
     const need = Math.abs(P.side * dGoal - c.d) / Math.max(0.3, mergeLeft / Math.max(c.v, 6));
     const rate = Math.max(1.5 + c.v * 0.12, Math.min(14, need));
     c.d += Math.max(-rate * dt, Math.min(rate * dt, P.side * dGoal - c.d));
-    c.s += c.v * dt;
+    const travel = c.pit === "in" ? Math.min(c.v * dt, Math.max(0, toBox)) : c.v * dt;
+    c.s += travel;
+    if (c.pit === "in" && toBox <= travel + 1e-6) {
+      c.v = 0;
+      if (Math.abs(c.d - P.side * P.dBox) < 0.05) {
+        c.d = P.side * P.dBox;
+        c.pit = "box";
+        c.pitT = 0;
+        if (c.player) this.say(`${TEAMS[c.team].name} 박스 · ${c.repair.length ? "파손 수리 중" : "타이어 교체 중"}`);
+      }
+    }
     c.psi += (Math.atan2((c.d - c.dPrev) / dt, Math.max(c.v, 2)) - c.psi) * Math.min(1, dt * 8);
     c.steer = Math.max(-1, Math.min(1, -tr.sample(tr.raceK, c.s) * 12 - c.psi * 2));
     c.vd = 0;
@@ -1472,9 +1481,6 @@ export class Race {
     this.debris.update(dt);
     this.crew.update(dt, this.player.pit === "box", this.player.repair.length > 0);
     for (const o of p.rig.driver) o.visible = this.cameraMode !== "cockpit" || this.orbit;
-    // From the driver's eye the halo hoop is an arm's width from the lens and fills the top of the
-    // frame; the real onboard cameras sit at its edge, so the game's cockpit view leaves it out.
-    p.rig.halo.visible = this.cameraMode !== "cockpit" || this.orbit;
     if (this.orbit) {
       const qa = new URLSearchParams(location.search).get("ang");
       this.orbitA = qa ? Number(qa) : this.orbitA + dt * 0.25;
@@ -1498,38 +1504,15 @@ export class Race {
       cam.lookAt(this.camLook);
       cam.near = 0.3;
       cam.fov += ((near ? 64 : 60) + vf * (near ? 0.1 : 0.13) - cam.fov) * (1 - Math.exp(-dt * 4));
-    } else if (this.cameraMode === "tcam") {
-      // The T-cam is bolted to the airbox: it follows the car's position and heading, not the
-      // suspension. The old view was parented to the bouncing body, so every kerb, every brake
-      // dive and the body's rock went straight into the picture and the whole world shook.
-      // It sits on top of the airbox a little behind the pod, so the shot shows the nose and
-      // both front tyres like the broadcast onboard instead of the steering wheel filling it.
-      const eye = this.tmpEye.set(root.position.x - fwd.x * 0.58, root.position.y + 1.62, root.position.z - fwd.z * 0.58);
-      const look = this.tmpLook.set(root.position.x + fwd.x * 26, root.position.y + 0.9, root.position.z + fwd.z * 26);
-      cam.position.copy(eye).add(jitter.multiplyScalar(0.05));
-      cam.lookAt(look);
-      cam.near = 0.15;
-      cam.fov += (56 + Math.min(7, Math.max(0, p.v) * 0.03) - cam.fov) * (1 - Math.exp(-dt * 4));
-      this.camInit = false;
-      if (p.rig.display && performance.now() - this.displayT > 66) {
-        this.displayT = performance.now();
-        const gear = this.reversing ? "R" : this.phase === "racing" || this.phase === "finished" ? String(this.gear) : "N";
-        drawDisplay(p.rig.display, gear, Math.round(Math.abs(p.v) * 3.6), Math.max(0, Math.min(1, (this.rpm - 6000) / 6000)), p.dmg.fl + p.dmg.fr + p.dmg.rw > 0.3);
-      }
     } else {
-      // cockpit: the driver's eye sits just below the halo hoop, which puts the arch overhead and
-      // the top of the wheel in the lower third of the frame like the broadcast onboard. The old
-      // eye was above the helmet, so the halo all but disappeared and the view read as a nose cam.
-      const body = p.rig.body;
-      root.updateMatrixWorld(true);
-      // Slightly higher and further forward than the old eye: the cockpit rim and the wheel now
-      // sit at the bottom of the frame instead of around it.
-      const eye = body.localToWorld(this.tmpEye.set(0, 0.93, 0.16));
-      const look = body.localToWorld(this.tmpLook.set(0, 0.5, 24));
-      cam.position.copy(eye).add(jitter.multiplyScalar(0.15));
-      cam.lookAt(look);
-      cam.near = 0.1;
-      cam.fov += (76 + Math.max(0, p.v) * 0.05 - cam.fov) * (1 - Math.exp(-dt * 4));
+      // Both mounts follow the road grade. Suspension motion stays on the visible car.
+      const roof = this.cameraMode === "tcam";
+      const eye = root.localToWorld(this.tmpEye.set(0, roof ? 1.29 : 0.928, roof ? -0.34 : 0.22));
+      const target = root.localToWorld(this.tmpLook.set(0, roof ? -0.48 : -0.86, roof ? 7.2 : 6.4));
+      cam.position.copy(eye);
+      cam.lookAt(target);
+      cam.near = roof ? 0.09 : 0.035;
+      cam.fov += ((roof ? 60 : 84) + Math.min(3, Math.abs(p.v) * 0.035) - cam.fov) * (1 - Math.exp(-dt * 5));
       this.camInit = false;
       if (p.rig.display && performance.now() - this.displayT > 66) {
         this.displayT = performance.now();

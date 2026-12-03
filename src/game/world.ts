@@ -170,7 +170,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // road surface with rubbered-in racing line (vertex colours)
   const asphalt = keep(T.asphaltTexture());
   const asphaltN = keep(T.asphaltNormalTexture());
-  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.58, 0.58), vertexColors: true, roughness: 0.86, metalness: 0.02, color: 0xc2c7cf })), 2);
+  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.09, 0.09), vertexColors: true, roughness: 0.86, metalness: 0.02, color: 0xc2c7cf })), 2);
   const road: Strip = { pos: [], uv: [], col: [] };
   const lanes = 6;
   for (let i = 0; i < n; i++) {
@@ -208,14 +208,18 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     corner[i] = m;
   }
   const apronColor = new THREE.Color(0x8db886).toArray();
+  const coastal = ["yas", "miami", "lusail"].includes(track.meta.id);
   const defaultRunoff = [1, 1, 1];
+  const cornerPaint = new THREE.Color(coastal ? "#59b7ed" : "#76b18b").toArray();
   for (let i = 0; i < n; i++) {
     const s = track.rel(i * track.step);
-    const tint = s >= track.pit.sIn - 25 && s <= track.pit.sOut + 20 ? apronColor : defaultRunoff;
+    const onStraight = s >= track.pit.sIn - 25 && s <= track.pit.sOut + 20;
     const j = (i + 1) % n;
     for (const side of [1, -1]) {
       const wa = side > 0 ? track.wallL[i] : track.wallR[i];
       const wb = side > 0 ? track.wallL[j] : track.wallR[j];
+      const tint = onStraight ? (coastal ? cornerPaint : apronColor)
+        : corner[i] > 1 / 180 && Math.sign(track.kappa[i]) !== side ? cornerPaint : defaultRunoff;
       const inner = hw;
       const strip = !track.meta.street ? Math.min(wa - inner, 4) : wa - inner;
       const v0 = (i * track.step) / 8, v1 = ((i + 1) * track.step) / 8;
@@ -369,7 +373,17 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const standRanges: [number, number][] = [];
   const seatMat = keep(new THREE.MeshStandardMaterial({ map: keep(T.seatTexture()), roughness: 0.78 }));
   const seating: Strip = { pos: [], uv: [] };
-  for (let s = stadiumStart + 18; s + 18 < stadiumEnd; s += 40) {
+  const venues: number[] = [];
+  for (let s = stadiumStart + 18; s + 18 < stadiumEnd; s += 40) venues.push(s);
+  // Place smaller groups at braking approaches using each circuit's own curvature and barriers.
+  if (!track.meta.street) {
+    for (const c of [...track.corners].sort((a, b) => a.v - b.v).slice(0, 4)) {
+      const s = track.rel(c.i * track.step - 68);
+      if (s > stadiumStart - 65 && s < stadiumEnd + 65) continue;
+      if (venues.every(other => Math.abs(track.rel(other - s)) > 48)) venues.push(s);
+    }
+  }
+  for (const s of venues) {
     const { i } = track.idx(s);
     const wallAt = (distance: number) => {
       const k = track.idx(distance).i;
@@ -408,6 +422,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       }
     }
     add(13.3, 0, 3.12, 0.28, 6.25, 36, 0x666e75);
+    add(13.15, 0, 7.04, 0.48, 1.44, 35.8, 0x384a54);
+    for (const z of [-12, -4, 4, 12]) add(12.83, z, 7.04, 0.16, 1.45, 0.18, 0xb7b9b4);
     add(7.8, 0, 10.1, 13, 0.26, 36.2, 0xc5ccd0);
     add(1.3, 0, 9.92, 0.22, 0.44, 36.2, 0x294051);
     for (const z of [-17.5, 17.5]) add(12.95, z, 5.06, 0.33, 10, 0.33, 0x394651);
@@ -524,6 +540,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     // interiors are baked into the facade tile, with physical balcony bands and roof plant.
     const facade = keep(T.pitFacadeTexture());
     const facadeMat = glow(keep(new THREE.MeshStandardMaterial({ map: facade, roughness: 0.83, side: THREE.DoubleSide, emissiveMap: keep(T.pitFacadeTexture(true)), emissive: 0xffffff })), 0.72, 0);
+    const signs: Strip = { pos: [], uv: [] };
     const facadeStrip: Strip = { pos: [], uv: [] };
     const boxFrames: Strip = { pos: [], uv: [], col: [] };
     const boxPaint = offsetMat(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, emissive: 0x313131 }), 5);
@@ -543,6 +560,13 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         addQuad(facadeStrip, facadePoint(a, 0.03), facadePoint(b, 0.03), facadePoint(a, 11.8), facadePoint(b, 11.8),
           [[k / 4, 0], [(k + 1) / 4, 0], [k / 4, 1], [(k + 1) / 4, 1]]);
       }
+      const signPoint = (z: number, h: number) => {
+        const q = track.pos(s + side * z, side * (pit.dOuter + 0.12));
+        return [q.x, q.y + h, q.z];
+      };
+      const uTop = 1 - bay / TEAMS.length, uBottom = 1 - (bay + 1) / TEAMS.length;
+      addQuad(signs, signPoint(-4, 3.36), signPoint(4, 3.36), signPoint(-4, 4.36), signPoint(4, 4.36),
+        [[0, uBottom], [1, uBottom], [0, uTop], [1, uTop]]);
       const edge = pit.dOuter + 0.6;
       const pieces = [
         boxAt(s, side * (edge + 6.3), 5.8, 11.7, 11.6, gap + 0.15, 0x9b988e),
@@ -567,6 +591,16 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         boxAt(service, side * (pit.dWall + 0.31), 1.72, 0.12, 0.58, 1.54, 0x232a2d),
         boxAt(service, side * (pit.dWall + 0.39), 1.73, 0.035, 0.39, 1.34, 0x527d87),
       );
+      if ((track.meta.id === "shanghai" || track.meta.id === "yas") && bay === 3) {
+        // A glazed gallery spans the straight from the upper floor, clear above the racing line.
+        const reach = edge + hw + 9;
+        const mid = side * (edge - reach / 2);
+        pieces.push(boxAt(s, mid, 9, reach, 0.38, 4.8, 0xcecec7),
+          boxAt(s, mid, 10.24, reach, 2.1, 4.0, 0x485e69),
+          boxAt(s, mid, 11.4, reach + 1, 0.27, 5.1, 0xc8c9bf));
+        for (let x = 1; x < reach; x += 3.2)
+          pieces.push(boxAt(s, side * (edge - x), 10.22, 0.15, 2.2, 4.12, 0xbbbab1));
+      }
       roofBays.push(...pieces);
       if (bay % 3 === 2 || bay === pit.boxes.length - 1) {
         batchBoxes("Pit facade and garage equipment", circuitMetal, roofBays);
@@ -578,6 +612,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       addQuad(boxFrames, paint(s, -1.86, 3.65), paint(s, -1.86, 4.15), paint(s, 1.86, 3.65), paint(s, 1.86, 4.15),
         markingUv, [teamColor, teamColor, teamColor, teamColor]);
     });
+    toMesh(signs, keep(new THREE.MeshBasicMaterial({ map: keep(T.garageSignTexture(TEAMS)), side: THREE.DoubleSide }))).name = "Team garage numbers";
     toMesh(facadeStrip, facadeMat);
     toMesh(boxFrames, boxPaint);
   }
@@ -690,6 +725,45 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
 
   // ---------- trees
   const rand = mulberry(track.n * 13 + 7);
+  // Fit a shoreline beside a lakeside or marina sector using the local track axes.
+  // Bound its footprint by the nearest road, including other sections of the same map.
+  let shore: { x: number; z: number; hx: number; hz: number; length: number; width: number } | undefined;
+  if (["albert", "yas", "canada"].includes(track.meta.id)) {
+    let best = 0;
+    for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 40))) {
+      const distance = i * track.step;
+      if (Math.abs(track.rel(distance)) < 440) continue;
+      for (const side of [-1, 1]) {
+        const q = track.pos(distance, side * 155);
+        let clearance = Infinity;
+        for (let k = 0; k < n; k += 4) {
+          clearance = Math.min(clearance, Math.hypot(track.px[k] - q.x, track.pz[k] - q.z)
+            - Math.max(track.wallL[k], track.wallR[k]) - 18);
+        }
+        if (clearance > best && clearance > 75) {
+          best = clearance;
+          shore = { x: q.x, z: q.z, hx: q.hx, hz: q.hz, length: clearance * 0.96, width: clearance * 0.63 };
+        }
+      }
+    }
+    if (shore) {
+      const water = new THREE.Mesh(keep(new THREE.CircleGeometry(1, 56)), keep(new THREE.MeshStandardMaterial({
+        color: track.meta.id === "yas" ? 0x337f91 : 0x3c6c78, roughness: 0.24, metalness: 0.18,
+      })));
+      water.geometry.rotateX(-Math.PI / 2);
+      water.position.set(shore.x, 0, shore.z);
+      water.rotation.y = Math.atan2(shore.hx, shore.hz);
+      water.scale.set(shore.width, 1, shore.length);
+      water.name = "Waterside sector";
+      scene.add(water);
+    }
+  }
+  const onWater = (x: number, z: number, pad: number) => {
+    if (!shore) return false;
+    const dx = x - shore.x, dz = z - shore.z;
+    return ((dx * shore.hz - dz * shore.hx) / (shore.width + pad)) ** 2
+      + ((dx * shore.hx + dz * shore.hz) / (shore.length + pad)) ** 2 < 1;
+  };
   if (cfg.trees) {
     const foliage: THREE.Matrix4[] = [], trunks: THREE.Matrix4[] = [];
     const tmp = new THREE.Object3D();
@@ -698,7 +772,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     while (foliage.length < cfg.trees && tries++ < cfg.trees * 12) {
       const x = track.minX - pad + rand() * (track.maxX - track.minX + 2 * pad);
       const z = track.minZ - pad + rand() * (track.maxZ - track.minZ + 2 * pad);
-      if (!clearOfTrack(x, z, track, track.meta.street ? 12 : 26, -1)) continue;
+      if (onWater(x, z, 4) || !clearOfTrack(x, z, track, track.meta.street ? 12 : 26, -1)) continue;
       const h = 7 + rand() * 9;
       tmp.position.set(x, h * 0.55, z);
       tmp.rotation.set(0, rand() * 6, 0);
@@ -708,7 +782,19 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       tmp.position.set(x, h * 0.2, z); tmp.scale.set(1, h * 0.4, 1); tmp.updateMatrix(); trunks.push(tmp.matrix.clone());
     }
     const leafGeo = keep(new THREE.IcosahedronGeometry(1, 1));
-    const leafMat = keep(new THREE.MeshStandardMaterial({ color: cfg.leaf, roughness: 0.9, flatShading: true }));
+    const crown = leafGeo.getAttribute("position");
+    const shades = new THREE.Float32BufferAttribute(new Float32Array(crown.count * 3), 3);
+    for (let i = 0; i < crown.count; i++) {
+      const x = crown.getX(i), y = crown.getY(i), z = crown.getZ(i);
+      const lobe = Math.sin(8 * x + 4 * y) * Math.cos(7 * z - y);
+      const scale = 1 + 0.17 * lobe;
+      crown.setXYZ(i, x * scale, y * scale, z * scale);
+      const shade = 0.77 + 0.17 * y + 0.06 * lobe;
+      shades.setXYZ(i, shade, shade, shade * 0.9);
+    }
+    leafGeo.computeVertexNormals();
+    leafGeo.setAttribute("color", shades);
+    const leafMat = keep(new THREE.MeshStandardMaterial({ color: cfg.leaf, roughness: 0.94, vertexColors: true }));
     const fm = new THREE.InstancedMesh(leafGeo, leafMat, foliage.length);
     const trm = new THREE.InstancedMesh(keep(new THREE.CylinderGeometry(0.2, 0.3, 1, 5)), keep(new THREE.MeshStandardMaterial({ color: 0x4a3626 })), trunks.length);
     const col = new THREE.Color();
@@ -732,7 +818,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       for (let z = track.minZ - pad; z < track.maxZ + pad; z += cell) {
         if (rand() < 0.25) continue;
         const bx = x + rand() * 10, bz = z + rand() * 10;
-        if (!clearOfTrack(bx, bz, track, near, -1)) continue;
+        if (onWater(bx, bz, 25) || !clearOfTrack(bx, bz, track, near, -1)) continue;
         const dc = Math.hypot(bx - cx, bz - cz) / span;
         const h = 18 + rand() * (dc < 0.6 ? 150 : 70) * (rand() < 0.15 ? 1.8 : 1);
         const w = 18 + rand() * 18, d = 18 + rand() * 18;

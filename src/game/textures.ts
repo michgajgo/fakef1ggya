@@ -378,6 +378,12 @@ export function seatTexture() {
     g.fillRect(x + 3, 9, 21, 2);
     g.fillStyle = "#00000045";
     g.fillRect(x + 2, 34, 24, 4);
+    if (k !== 3) {
+      g.fillStyle = ["#9d4635", "#cfaa65", "#445468", "#557381", "#c6bba8", "#a06a38", "#7a4543", "#354759"][k];
+      g.beginPath(); g.ellipse(x + 13, 37, 9, 16, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = k % 3 ? "#bd9376" : "#886651";
+      g.beginPath(); g.ellipse(x + 13, 17, 5, 7, 0, 0, Math.PI * 2); g.fill();
+    }
   }
   return tex(c);
 }
@@ -419,6 +425,18 @@ export function pitApronTexture() {
   }
   g.putImageData(pixels, 0, 0);
   return tex(c);
+}
+
+export function garageSignTexture(teams: {id: string; primary: string}[]) {
+  const [c, g] = canvas(512, 64 * teams.length);
+  teams.forEach((team, i) => {
+    const y = i * 64;
+    g.fillStyle = "#252a30"; g.fillRect(0, y, 512, 64);
+    g.fillStyle = team.primary; g.fillRect(0, y, 18, 64);
+    g.fillStyle = "#f2f2e9"; g.font = "bold 36px sans-serif";
+    g.fillText(String(i + 1).padStart(2, "0") + "   " + team.id.toUpperCase(), 33, y + 46, 465);
+  });
+  return tex(c, false);
 }
 
 export function pitFacadeTexture(lit = false) {

@@ -325,8 +325,8 @@ export function carGeometry(): CarGeometry {
     b.dark.push(loft([{ z: 0.0, w: 0.2, h: 0.12, y: 0.8, p: 3 }, { z: -0.1, w: 0.22, h: 0.14, y: 0.8, p: 3 }, { z: -0.16, w: 0.2, h: 0.1, y: 0.8, p: 3 }], 18));
   }
   // halo: titanium hoop with its central pillar
-  b.halo.push(tube([V(-0.29, 0.78, -0.18), V(-0.3, 0.9, 0.05), V(-0.2, 0.96, 0.33), V(0, 0.975, 0.42), V(0.2, 0.96, 0.33), V(0.3, 0.9, 0.05), V(0.29, 0.78, -0.18)], 0.03, 40, 12));
-  b.halo.push(tube([V(0, 0.72, 0.74), V(0, 0.84, 0.62), V(0, 0.95, 0.47)], 0.032, 12, 10));
+  b.halo.push(tube([V(-0.29, 0.78, -0.18), V(-0.3, 0.9, 0.05), V(-0.2, 1.045, 0.33), V(0, 1.07, 0.42), V(0.2, 1.045, 0.33), V(0.3, 0.9, 0.05), V(0.29, 0.78, -0.18)], 0.024, 40, 12));
+  b.halo.push(tube([V(0, 0.72, 0.74), V(0, 0.84, 0.62), V(0, 1.047, 0.47)], 0.024, 12, 10));
   // mirrors on the sidepod shoulders
   for (const sx of [1, -1]) {
     b.carbon.push(arm(V(0.36 * sx, 0.62, 0.5), V(0.56 * sx, 0.72, 0.46), 0.018));
@@ -396,7 +396,7 @@ export function carGeometry(): CarGeometry {
     new THREE.CapsuleGeometry(0.024, 0.1, 4, 10).translate(0.14, 0, 0),
     new THREE.CapsuleGeometry(0.024, 0.1, 4, 10).translate(-0.14, 0, 0),
   ]);
-  const screen = new THREE.PlaneGeometry(0.11, 0.06);
+  const screen = new THREE.PlaneGeometry(0.126, 0.067);
   screen.rotateY(Math.PI); screen.translate(0, 0.005, -0.023);
 
   const tire = WHEELS.map((w) => {
@@ -725,8 +725,8 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
 
   // steering wheel; the player's has a live display
   const wheel = new THREE.Group();
-  wheel.position.set(0, 0.715, 0.44);
-  wheel.rotation.x = -0.42;
+  wheel.position.set(0, 0.808, 0.525);
+  wheel.rotation.x = 0.26;
   const spin = new THREE.Group();
   wheel.add(spin);
   add(spin, g.steering.body, m.carbon, false);
@@ -737,6 +737,23 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     canvas.width = 256; canvas.height = 140;
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
+    // Show the driver's gloved grip and thumb switches on the moving wheel.
+    const controls = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 7), new THREE.MeshStandardMaterial({ roughness: 0.68 }), 8);
+    const dial = new THREE.Object3D();
+    let button = 0;
+    for (const side of [-1, 1]) {
+      for (const [x, y, z, w, h, d, tint] of [
+        [0.15, -0.012, -0.004, 0.042, 0.064, 0.034, 0x31343a],
+        [0.119, 0.013, -0.032, 0.032, 0.018, 0.018, 0x4a4b4b],
+        [0.09, 0.033, -0.024, 0.012, 0.012, 0.008, side > 0 ? 0xdf482c : 0x4c93cd],
+        [0.087, -0.016, -0.022, 0.014, 0.014, 0.009, 0xe2b74e],
+      ]) {
+        dial.position.set(x * side, y, z); dial.scale.set(w, h, d); dial.updateMatrix();
+        controls.setMatrixAt(button, dial.matrix);
+        controls.setColorAt(button++, new THREE.Color(tint));
+      }
+    }
+    spin.add(controls);
     display = { canvas, tex };
     add(spin, g.steering.screen, new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), false);
   } else add(spin, g.steering.screen, m.screenOff, false);
