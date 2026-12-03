@@ -21,7 +21,7 @@ export type World = {
   sun: THREE.DirectionalLight;
   startLights: THREE.MeshStandardMaterial[];
   update(focus: THREE.Vector3): void;
-  setSky(sky: SkyState): void;
+  setSky(sky: SkyState, wetness: number): void;
   // 0 none .. 1 a full lightning strike: lights the sky dome and the cloud deck
   setFlash(flash: number): void;
   dispose(): void;
@@ -329,6 +329,32 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // is still there further down.
   const roofMat = keep(new THREE.MeshStandardMaterial({ color: 0xe8e8ea, roughness: 0.5, metalness: 0.3 }));
   const structMat = keep(new THREE.MeshStandardMaterial({ color: 0x5a5e66, roughness: 0.8 }));
+  // Green dashes mark both track edges for the full usable DRS length.
+  const drsMark: Strip = { pos: [], uv: [] };
+  const markingUv = [[0, 0], [0, 1], [1, 0], [1, 1]];
+  const roadPoint = (s: number, d: number) => {
+    const q = track.pos(s, d);
+    return [q.x, q.y + 0.047, q.z];
+  };
+  const boardMat = keep(new THREE.MeshBasicMaterial({ map: keep(T.boardTexture("DRS")), side: THREE.DoubleSide }));
+  const drsBoardGeo = keep(new THREE.PlaneGeometry(1.6, 0.85));
+  for (const zone of track.drsZones) {
+    for (let d = 0; d < zone.len; d += 6) {
+      const s = zone.a + d, end = zone.a + Math.min(d + 3.5, zone.len);
+      for (const side of [-1, 1]) {
+        const edge = side * (hw - 0.68), inside = side * (hw - 0.96);
+        addQuad(drsMark, roadPoint(s, inside), roadPoint(end, inside), roadPoint(s, edge), roadPoint(end, edge), markingUv);
+      }
+    }
+    const q = track.pos(zone.a, -hw - 1.45);
+    const board = new THREE.Mesh(drsBoardGeo, boardMat);
+    board.position.set(q.x, q.y + 1.2, q.z);
+    board.rotation.y = Math.atan2(q.hx, q.hz);
+    scene.add(board);
+  }
+  const drsPaint = toMesh(drsMark, offsetMat(new THREE.MeshBasicMaterial({ color: 0x56cd86 }), 6), false);
+  drsPaint.name = "DRS zone markings";
+
   const pit = track.pit;
   // ---------- pit lane: surface, pit wall with gaps at both ends, garages per team, box markings
   {
@@ -367,6 +393,23 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       b.rotation.y = Math.atan2(q.hx, q.hz) + (s === pit.wallA ? Math.PI : 0);
       scene.add(b);
     }
+    // Pit guides follow the same approach and rejoin spans used by the car.
+    const route: Strip = { pos: [], uv: [] };
+    for (const [start, end, from, to] of [
+      [pit.sIn, pit.wallA, hw - 2, pit.dFast],
+      [pit.wallB, pit.sOut, pit.dFast, hw - 2.5],
+    ]) {
+      const point = (s: number, width: number) => {
+        const t = (s - start) / (end - start);
+        return roadPoint(s, side * (from + (to - from) * t * t * (3 - 2 * t) + width));
+      };
+      for (let s = start; s < end; s += 5) {
+        const next = Math.min(s + 3.1, end);
+        addQuad(route, point(s, -0.15), point(next, -0.15), point(s, 0.15), point(next, 0.15), markingUv);
+      }
+    }
+    toMesh(route, offsetMat(new THREE.MeshBasicMaterial({ color: 0x7aceff }), 6), false).name = "Pit entry and exit guides";
+
     // ---------- the way in: bright chevrons on the tarmac and a lit PIT board on the wall
     {
       const guide: Strip = { pos: [], uv: [] };
@@ -745,7 +788,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   return {
     sun,
     startLights,
-    setSky(k) {
+    setSky(k, wetness) {
       renderer.toneMappingExposure = k.exposure;
       scene.environmentIntensity = k.env;
       fog.color.copy(k.fog); fog.near = k.fogNear; fog.far = k.fogFar;
@@ -767,7 +810,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         m.roughness = r;
         m.metalness = Math.min(m.metalness, 0.05);
         m.envMapIntensity = 0.5 + 0.3 * k.dark;
-        m.color.copy(c).multiplyScalar(1 - 0.72 * k.rain);
+        m.color.copy(c).multiplyScalar(1 - 0.62 * wetness);
       }
       // far ridges fade into the horizon colour, darker at night
       farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark);

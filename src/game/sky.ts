@@ -34,7 +34,7 @@ export function partOfDay(h: number) {
   return "밤";
 }
 
-// Weather for a race, drawn at random like the start time and fixed for the session.
+// Starting conditions and their visual presets.
 // cover: share of the sky under cloud; rain: 0 dry .. 1 heavy; grip/brake: what the wet road leaves.
 export type Weather = "clear" | "cloudy" | "overcast" | "rain";
 export const WEATHER: Record<Weather, { name: string; icon: string; cover: number; rain: number; grip: number; brake: number; note: string }> = {
@@ -119,33 +119,33 @@ function greyOut(c: THREE.Color, amount: number, dim: number) {
 }
 
 // clouds and rain on top of the time of day: greyer sky, softer sun, closer haze
-export function applyWeather(out: SkyState, w: Weather) {
-  const W = WEATHER[w];
-  out.cover = W.cover; out.rain = W.rain;
-  const heavy = Math.max(0, (W.cover - 0.6) / 0.4) * (W.rain ? 1 : 0.75); // 0 cloudy .. 1 rain
-  if (W.cover > 0.3) {
-    const s = (W.cover - 0.3) / 0.7;
+export function applyWeather(out: SkyState, w: Weather, rain = WEATHER[w].rain) {
+  const cover = w === "rain" || w === "overcast" ? 1 : WEATHER[w].cover;
+  out.cover = cover; out.rain = rain;
+  const heavy = Math.max(0, (cover - 0.6) / 0.4) * (0.75 + 0.25 * rain);
+  if (cover > 0.3) {
+    const s = (cover - 0.3) / 0.7;
     out.sunI *= 1 - 0.3 * s - 0.55 * heavy;
     out.glow.multiplyScalar(1 - 0.45 * s - 0.5 * heavy);
     out.stars *= 1 - 0.4 * s - 0.6 * heavy;
   }
   if (heavy > 0) {
-    const dim = W.rain ? 0.78 : 0.92;
+    const dim = 0.92 - 0.14 * rain;
     greyOut(out.top, 0.85 * heavy, dim);
     greyOut(out.hor, 0.8 * heavy, dim);
     greyOut(out.fog, 0.85 * heavy, dim);
-    greyOut(out.cloud, 0.9 * heavy, W.rain ? 0.72 : 0.86);
+    greyOut(out.cloud, 0.9 * heavy, 0.86 - 0.14 * rain);
     greyOut(out.hemiSky, 0.6 * heavy, 1);
     out.sun.lerp(ca.set("#dfe4ea"), 0.6 * heavy);
     out.hemiI *= 1 + 0.22 * heavy;
     out.env *= 1 - 0.15 * heavy;
     out.cloudA = Math.min(1, out.cloudA + 0.1 * heavy);
     out.exposure *= 1 + 0.06 * heavy;
-    out.fogNear *= 1 - (W.rain ? 0.8 : 0.35) * heavy;
-    out.fogFar *= 1 - (W.rain ? 0.6 : 0.3) * heavy;
+    out.fogNear *= 1 - (0.35 + 0.45 * rain) * heavy;
+    out.fogFar *= 1 - (0.3 + 0.3 * rain) * heavy;
     // the circuit lights come on early under a dark sky
-    out.lamps = Math.max(out.lamps, (W.rain ? 0.65 : 0.3) * heavy);
-    out.dark = Math.max(out.dark, (W.rain ? 0.3 : 0.12) * heavy);
+    out.lamps = Math.max(out.lamps, (0.3 + 0.35 * rain) * heavy);
+    out.dark = Math.max(out.dark, (0.12 + 0.18 * rain) * heavy);
   }
   return out;
 }

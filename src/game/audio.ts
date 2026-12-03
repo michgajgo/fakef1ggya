@@ -22,6 +22,8 @@ export class EngineAudio {
   private hiss: GainNode;
   private scrub: GainNode;
   private scrubF: BiquadFilterNode;
+  private squeal: GainNode;
+  private squealFilter: BiquadFilterNode;
   private master: GainNode;
   private crowd: GainNode;
   private rainG: GainNode;
@@ -110,6 +112,12 @@ export class EngineAudio {
     this.scrubF = ctx.createBiquadFilter(); this.scrubF.type = "bandpass"; this.scrubF.frequency.value = 2200; this.scrubF.Q.value = 1.1;
     this.scrub = ctx.createGain(); this.scrub.gain.value = 0;
     noise.connect(this.scrubF).connect(this.scrub).connect(this.master);
+    this.squealFilter = ctx.createBiquadFilter();
+    this.squealFilter.type = "bandpass";
+    this.squealFilter.Q.value = 8;
+    this.squeal = ctx.createGain();
+    this.squeal.gain.value = 0;
+    noise.connect(this.squealFilter).connect(this.squeal).connect(this.master);
     const cf = ctx.createBiquadFilter(); cf.type = "lowpass"; cf.frequency.value = 700;
     this.crowd = ctx.createGain(); this.crowd.gain.value = 0;
     noise.connect(cf).connect(this.crowd).connect(this.master);
@@ -140,7 +148,7 @@ export class EngineAudio {
 
   resume() { this.wantRun = true; if (this.ctx.state !== "running") this.ctx.resume().catch(() => {}); }
 
-  update(rpm: number, throttle: number, speed: number, slip: number, crowd: number) {
+  update(rpm: number, throttle: number, speed: number, slip: number, crowd: number, brake: number, wetness: number) {
     const t = this.ctx.currentTime;
     if (t - this.lastCtl < 1 / 60) return;
     this.lastCtl = t;
@@ -166,6 +174,9 @@ export class EngineAudio {
     // tyres slid a little on every corner
     this.scrubF.frequency.setTargetAtTime(1200 + Math.min(1, slip) * 1500, t, 0.08);
     this.scrub.gain.setTargetAtTime(Math.min(0.2, slip * 0.26), t, 0.05);
+    const hardBrake = Math.max(0, brake - 0.6) * Math.min(1, Math.max(0, speed - 14) / 40);
+    this.squealFilter.frequency.setTargetAtTime(1750 + 1050 * hardBrake, t, 0.035);
+    this.squeal.gain.setTargetAtTime(hardBrake * (0.13 + 0.11 * wetness), t, 0.05);
     this.crowd.gain.setTargetAtTime(crowd * 0.14, t, 0.3);
     // turbo: spools in above ~7000 rpm and only sings while the throttle is down
     const spool = Math.max(0, Math.min(1, (rpm - 7000) / 5500));
@@ -233,6 +244,22 @@ export class EngineAudio {
     o.type = "sine"; o.frequency.value = high ? 1320 : 660;
     g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + (high ? 0.5 : 0.18));
     o.connect(g).connect(this.master); o.start(t); o.stop(t + 0.55);
+  }
+
+  radioCue() {
+    if (this.ctx.state !== "running" || this.muted) return;
+    const t = this.ctx.currentTime;
+    const tone = this.ctx.createOscillator(), gain = this.ctx.createGain();
+    tone.type = "sine";
+    tone.frequency.setValueAtTime(890, t);
+    tone.frequency.setValueAtTime(1170, t + 0.08);
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.085, t + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    tone.connect(gain).connect(this.master);
+    tone.start(t);
+    tone.stop(t + 0.19);
+    tone.onended = () => { tone.disconnect(); gain.disconnect(); };
   }
 
   setRain(level: number) {

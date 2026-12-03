@@ -6,7 +6,7 @@ import { CAM_NAMES, fmtTime } from "../game/engine";
 import { WEATHER, fmtClock } from "../game/sky";
 import { TIRES } from "../game/tires";
 import SteeringWheel from "../components/SteeringWheel";
-import { SECTOR_BG, LapList, gearLabel, towerRows, cleanBest } from "./raceHud";
+import { SECTOR_BG, SectorTimes, LapList, gearLabel, towerRows, cleanBest } from "./raceHud";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RaceView() {
@@ -54,7 +54,7 @@ export function RaceView() {
               : <div className="font-display text-xl sm:text-2xl font-bold leading-none tabular-nums">P{hud?.position ?? grid + 1}</div>}
           </div>
           <div className="hidden border-r border-white/10 px-2.5 py-1.5 sm:block">
-            <div className="whitespace-nowrap text-[10px] text-[#aab2c3]">현지 시각 · <span aria-hidden>{WEATHER[weather].icon} </span>{WEATHER[weather].name}</div>
+            <div className="whitespace-nowrap text-[10px] text-[#aab2c3]">현지 시각 · <span aria-hidden>{WEATHER[hud?.weather ?? weather].icon} </span>{WEATHER[hud?.weather ?? weather].name}{hud?.damp && hud.weather !== "rain" ? " · 젖은 노면" : ""}</div>
             <div className="font-display text-base font-semibold tabular-nums">{hud?.clock ?? fmtClock(startHour)}</div>
           </div>
           <div className={`px-2.5 py-1.5 sm:px-3 ${practice ? "max-sm:hidden" : ""}`}>
@@ -64,9 +64,7 @@ export function RaceView() {
           <div className="hidden px-3 py-1.5 sm:block">
             <div className="text-[10px] text-[#aab2c3]">현재 랩</div>
             <div className={`font-display text-base font-semibold tabular-nums ${hud && !hud.lapClean && phase === "racing" ? "text-[#8a93a6] line-through decoration-[#e10600]" : ""}`}>{fmtTime(hud?.lapTime ?? 0)}</div>
-            <div className="mt-1 flex gap-1">
-              {(hud?.sectors ?? ["none", "none", "none"]).map((s, k) => <div key={k} className={`h-1 w-7 rounded-full ${SECTOR_BG[s]}`} />)}
-            </div>
+            <SectorTimes times={hud?.sectorTimes ?? []} colors={hud?.sectors ?? []} />
           </div>
           <div className="hidden px-3 py-1.5 md:block">
             <div className="text-[10px] text-[#aab2c3]">최고 랩</div>

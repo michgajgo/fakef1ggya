@@ -17,8 +17,8 @@ export const COMPOUNDS: Compound[] = ["soft", "medium", "hard", "intermediate", 
 // slick loses grip as the road gets wet. wetness: 0 dry .. 1 standing water.
 export function wetBalance(c: Compound, wetness: number) {
   const w = Math.max(0, Math.min(1, wetness));
-  if (c === "wet") return 1 + 0.26 * w;
-  if (c === "intermediate") return 1 + 0.18 * w;
+  if (c === "wet") return 0.96 + 0.33 * w;
+  if (c === "intermediate") return 0.98 + 0.25 * w - 0.46 * Math.max(0, w - 0.58);
   return 1 - 0.16 * w;
 }
 

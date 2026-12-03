@@ -5,7 +5,7 @@ import { PART_NAMES, fmtTime } from "../game/engine";
 import { TEAMS } from "../game/circuits";
 import { COMPOUNDS, TIRES } from "../game/tires";
 import type { Level } from "../game/settings";
-import { CheckPanel, DamagePanel, GESTURE_TEXT, MicIcon, PracticeResults, RADIO_TEXT, TireIcon, setupTip, PitScene } from "./raceHud";
+import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, MicIcon, PracticeResults, RADIO_TEXT, TireIcon, setupTip, PitScene } from "./raceHud";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RacePanels() {
@@ -22,13 +22,18 @@ export function RacePanels() {
   };
   return (
     <>
+      {phase === "racing" && hud?.radio && (
+        <div role="status" className="pointer-events-none absolute inset-x-0 top-[5.45rem] z-10 mx-auto w-fit max-w-[min(90%,26rem)] rounded border border-sky-300/30 bg-[#0a1828]/95 px-3 py-2 text-center text-xs text-white">
+          <span className="mr-2 font-bold text-[#9ed7ff]">팀 라디오</span>{hud.radio}
+        </div>
+      )}
       {/* tyre + pit */}
       {phase !== "grid" && hud && (
         <div className="absolute right-2 top-[7.5rem] flex flex-col items-end gap-1.5">
-          <div className={`lg-chip pointer-events-none flex max-w-[15rem] items-center gap-2 px-2.5 py-1.5 text-[11px] ${hud.drs.on ? "lg-chip-on" : ""}`}>
+          <div className={`lg-chip pointer-events-none flex max-w-[15rem] items-center gap-2 px-2.5 py-1.5 text-[11px] ${hud.drs.available ? "lg-chip-on" : ""}`} aria-live="polite">
             <span className={`font-display text-[12px] font-bold ${hud.drs.on ? "text-[#2bd46b]" : hud.drs.available ? "text-[#f5c518]" : "text-[#8a93a6]"}`}>DRS</span>
             <span className="text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
-              {hud.drs.on ? "열림 · 최고 속도" : hud.drs.available ? "사용 가능 · 손바닥을 펴세요" : hud.drs.reason}
+              {hud.drs.on ? "열림 · 최고 속도" : hud.drs.available ? (control === "camera" ? "사용 가능 · 손바닥 위로" : "사용 가능 · D 키 / 화면 버튼") : hud.drs.reason}
             </span>
           </div>
           <div className="lg-chip pointer-events-none flex items-center gap-2 px-2.5 py-1.5">
@@ -42,6 +47,11 @@ export function RacePanels() {
             <span className="w-9 text-right font-display text-sm tabular-nums">{Math.max(0, Math.round(100 - hud.wear * 100))}%</span>
           </div>
           <DamagePanel d={hud.damage} />
+          {phase === "racing" && (hud.weather === "rain" || hud.damp || hud.tire === "wet" || hud.tire === "intermediate") && (
+            <div className="lg-chip px-2.5 py-1.5 text-[11px] text-[#b9dcff]">
+              {WEATHER[hud.weather].name} · 추천 {TIRES[hud.recommendation].name}
+            </div>
+          )}
           {phase === "racing" && pit?.state === "none" && (
             <div className="lg-chip flex items-center gap-1 p-1">
               {pit.requested && COMPOUNDS.map((c) => (
@@ -370,6 +380,7 @@ export function RacePanels() {
               <div className="text-sm text-[#aab2c3]">{meta.name} · {laps}랩</div>
             </div>
             <div className="mt-4 min-h-0 flex-1 overflow-auto text-sm">
+              <LapChart log={hud.lapLog} />
               {hud.results.map((r) => (
                 <div key={r.pos} className={`flex items-center gap-3 border-b border-white/5 px-2 py-1.5 ${r.player ? "bg-white text-[#0d0f14]" : ""}`}>
                   <span className="w-6 text-right font-display font-bold tabular-nums">{r.pos}</span>

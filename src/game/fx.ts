@@ -270,14 +270,26 @@ export class Crew {
 
 // Wings and bits knocked off a car: fly, bounce, slide to rest, then vanish.
 export class Debris {
+  private chipGeometry = new THREE.TetrahedronGeometry(0.11);
+  private chipMaterial = new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.72 });
   private items: { o: THREE.Object3D; v: THREE.Vector3; w: THREE.Vector3; ground: number; life: number }[] = [];
   constructor(private scene: THREE.Scene) {}
 
-  add(o: THREE.Object3D, v: THREE.Vector3, ground: number) {
-    if (this.items.length > 24) this.scene.remove(this.items.shift()!.o);
+  chips(q: { x: number; y: number; z: number; hx: number; hz: number }, count: number) {
+    for (let i = 0; i < count; i++) {
+      const chip = new THREE.Mesh(this.chipGeometry, this.chipMaterial);
+      chip.position.set(q.x, q.y + 0.28, q.z);
+      chip.scale.set(1 + Math.random(), 0.7, 1);
+      const side = (Math.random() - 0.5) * 8;
+      this.add(chip, new THREE.Vector3(q.hx * 4 + q.hz * side, 1 + Math.random() * 3, q.hz * 4 - q.hx * side), q.y, 4);
+    }
+  }
+
+  add(o: THREE.Object3D, v: THREE.Vector3, ground: number, life = 14) {
+    if (this.items.length >= 32) this.scene.remove(this.items.shift()!.o);
     const w = new THREE.Vector3((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8);
     this.scene.add(o);
-    this.items.push({ o, v, w, ground, life: 14 });
+    this.items.push({ o, v, w, ground, life });
   }
 
   update(dt: number) {
@@ -303,7 +315,68 @@ export class Debris {
     }
   }
 
-  dispose() { for (const d of this.items) this.scene.remove(d.o); this.items = []; }
+  dispose() {
+    for (const d of this.items) this.scene.remove(d.o);
+    this.items = [];
+    this.chipGeometry.dispose();
+    this.chipMaterial.dispose();
+  }
+}
+
+export class Smoke {
+  private readonly texture: THREE.CanvasTexture;
+  private readonly puffs: { sprite: THREE.Sprite; vx: number; vz: number; age: number }[];
+  private next = 0;
+
+  constructor(scene: THREE.Scene) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 48;
+    const ctx = canvas.getContext("2d")!;
+    const fade = ctx.createRadialGradient(24, 24, 2, 24, 24, 23);
+    fade.addColorStop(0, "rgba(255,255,255,0.85)");
+    fade.addColorStop(0.45, "rgba(255,255,255,0.48)");
+    fade.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, 0, 48, 48);
+    this.texture = new THREE.CanvasTexture(canvas);
+    this.puffs = Array.from({ length: 24 }, () => {
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x9da1a9, map: this.texture, transparent: true, depthWrite: false }));
+      sprite.visible = false;
+      scene.add(sprite);
+      return { sprite, vx: 0, vz: 0, age: 0 };
+    });
+  }
+
+  emit(x: number, y: number, z: number, vx: number, vz: number, count: number) {
+    for (let i = 0; i < count; i++) {
+      const p = this.puffs[this.next++ % this.puffs.length];
+      p.sprite.position.set(x + (Math.random() - 0.5) * 0.45, y + i * 0.12, z);
+      p.sprite.scale.setScalar(0.55 + i * 0.20);
+      p.sprite.material.opacity = 0.46;
+      p.vx = vx + (Math.random() - 0.5) * 1.5;
+      p.vz = vz + (Math.random() - 0.5) * 1.5;
+      p.age = i * 0.09;
+      p.sprite.visible = true;
+    }
+  }
+
+  update(dt: number) {
+    for (const p of this.puffs) {
+      if (!p.sprite.visible) continue;
+      p.age += dt;
+      p.sprite.visible = p.age < 1.55;
+      p.sprite.position.x += p.vx * dt;
+      p.sprite.position.y += 0.83 * dt;
+      p.sprite.position.z += p.vz * dt;
+      p.sprite.scale.setScalar(0.55 + p.age * 1.55);
+      p.sprite.material.opacity = 0.46 * Math.max(0, 1 - p.age / 1.55);
+    }
+  }
+
+  dispose() {
+    for (const { sprite } of this.puffs) { sprite.removeFromParent(); sprite.material.dispose(); }
+    this.texture.dispose();
+  }
 }
 
 // Rain streaks in a box that travels with the camera. Each drop is fixed in the world and falls,

@@ -6,7 +6,7 @@ import type { RadioMode, VoiceStatus } from "../game/voice";
 
 // the "박스 박스" test: what the microphone heard last and whether it counted as the pit call
 export type VoiceTest = { heard: string; state: "wait" | "listening" | "miss" | "cancel" | "ok"; misses: number; quiet: boolean };
-export const SECTOR_BG: Record<SectorColor, string> = { none: "bg-white/15", yellow: "bg-[#f5c518]", green: "bg-[#2bd46b]", purple: "bg-[#a64dff]" };
+export const SECTOR_BG: Record<SectorColor, string> = { none: "bg-white/15", yellow: "bg-[#a5adba]", green: "bg-[#2bd46b]", purple: "bg-[#a64dff]" };
 
 export const VOICE_TEST0: VoiceTest = { heard: "", state: "wait", misses: 0, quiet: false };
 
@@ -115,6 +115,59 @@ export function fmtDelta(d: number) {
   return `${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(3)}`;
 }
 
+const SECTOR_TEXT: Record<SectorColor, string> = {
+  none: "text-[#8a93a6]", yellow: "text-[#c9d0dc]", green: "text-[#5ee78e]", purple: "text-[#d3a5ff]",
+};
+const SECTOR_STATUS: Record<SectorColor, string> = {
+  none: "기록 없음", yellow: "일반", green: "개인 최고", purple: "전체 최고",
+};
+
+export function SectorTimes({ times, colors }: { times: number[]; colors: SectorColor[] }) {
+  return (
+    <div className="flex gap-1">
+      {[0, 1, 2].map((k) => {
+        const status = times[k] > 0 ? colors[k] ?? "yellow" : "none";
+        return (
+          <span key={k} title={SECTOR_STATUS[status]} className={`min-w-10 border-b-2 px-0.5 text-center text-[10px] tabular-nums ${SECTOR_TEXT[status]}`}
+            style={{ borderColor: status === "none" ? "#687182" : "currentColor" }}
+            aria-label={`섹터 ${k + 1} ${times[k] > 0 ? times[k].toFixed(3) + "초" : ""} ${SECTOR_STATUS[status]}`}>
+            {times[k] > 0 ? times[k].toFixed(3) : "—"}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+export function LapChart({ log }: { log: LapEntry[] }) {
+  const recent = log.filter((lap) => lap.t > 0 && Number.isFinite(lap.t)).slice(-20);
+  if (!recent.length) return null;
+  const min = Math.min(...recent.map((lap) => lap.t));
+  const max = Math.max(...recent.map((lap) => lap.t));
+  const best = cleanBest(log);
+  return (
+    <details className="mb-3 rounded-lg border border-white/15 px-3 py-2" open>
+      <summary className="cursor-pointer font-semibold">랩 차트 <span className="ml-1 text-xs font-normal text-[#8a93a6]">{recent.length}개 랩</span></summary>
+      <div className="mb-2 mt-1 flex flex-wrap gap-x-3 text-[11px]">
+        <span className="text-[#d3a5ff]">전체 최고</span><span className="text-[#5ee78e]">개인 최고</span><span>일반</span>
+      </div>
+      <div className="space-y-1">
+        {recent.map((lap) => (
+          <div key={lap.n} className="grid grid-cols-[2rem_1fr_auto] items-center gap-x-2 rounded bg-black/25 px-1.5 py-1 text-xs text-[#e5e9f1]">
+            <span className="tabular-nums">{lap.n}랩</span>
+            <div className="relative h-5 min-w-0 overflow-hidden rounded bg-white/5">
+              <div aria-hidden className={`h-full opacity-65 ${lap.note ? "bg-slate-500" : lap.t === best ? "bg-[#a64dff]" : "bg-[#547599]"}`}
+                style={{ width: `${25 + 75 * (lap.t - min) / Math.max(0.1, max - min)}%` }} />
+              <span className="absolute inset-y-0 left-1 flex items-center font-semibold tabular-nums">{fmtTime(lap.t)}{lap.note && ` · ${LAP_NOTE[lap.note]}`}</span>
+            </div>
+            <SectorTimes times={lap.sectors} colors={lap.note ? [] : lap.colors} />
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 export function LapList({ log, pb, clean, running, lapTime, name }: { log: LapEntry[]; pb: number; clean: boolean; running: boolean; lapTime: number; name: string }) {
   const best = cleanBest(log);
   const rows = log.slice(-8).reverse();
@@ -168,14 +221,13 @@ export function PracticeResults({ log, pb, name, onHome, onAgain }: { log: LapEn
         </div>
         {best > 0 && best === pb && <p className="mt-2 text-sm text-[#c99bff]">이번에 내 기록을 새로 세웠어요.</p>}
         <div className="mt-4 min-h-0 flex-1 overflow-auto text-sm">
+          <LapChart log={log} />
           {log.length === 0 && <p className="py-6 text-center text-[#8a93a6]">한 바퀴를 다 돌기 전에 끝냈어요.</p>}
           {log.map((e) => (
             <div key={e.n} className={`flex items-center gap-3 border-b border-white/5 px-2 py-1.5 ${e.note === "" && e.t === best ? "bg-[#7b3fe4]/20" : ""}`}>
               <span className="w-8 text-right font-display font-bold tabular-nums">{e.n}랩</span>
               <span className={`w-24 font-display tabular-nums ${e.note ? "text-[#8a93a6]" : ""}`}>{fmtTime(e.t)}</span>
-              <span className="hidden flex-1 gap-3 font-display text-xs tabular-nums text-[#8a93a6] sm:flex">
-                {e.sectors.map((x, k) => <span key={k} className={x && x === bestSec[k] && e.note === "" ? "text-[#c99bff]" : ""}>{x ? x.toFixed(3) : "-"}</span>)}
-              </span>
+
               <span className="ml-auto text-right text-xs text-[#8a93a6]">{e.note ? LAP_NOTE[e.note] : e.t === best ? "최고" : fmtDelta(e.t - best)}</span>
             </div>
           ))}
