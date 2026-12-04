@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Track } from "./track";
 import * as T from "./textures";
 import { TEAMS, type Scenery } from "./circuits";
+import { BACKDROPS } from "./backdrops";
 import type { SkyState } from "./sky";
 import { advanceWetSurface, applyWetRoad, setWetSurface } from "./wetshader";
 
@@ -35,7 +36,12 @@ const keep = <X extends { dispose(): void }>(x: X) => (disposables.push(x), x);
 
 export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.WebGLRenderer): World {
   disposables.length = 0;
-  const cfg = SCENERY[track.meta.scenery];
+  // Each venue starts from its scenery type, then takes the planting and the ground of the real
+  // place from its own backdrop entry.
+  const bk = BACKDROPS[track.meta.id] ?? {};
+  const cfg: SceneryCfg = { ...SCENERY[track.meta.scenery] };
+  if (bk.trees !== undefined) cfg.trees = bk.trees;
+  if (bk.leaf !== undefined) cfg.leaf = bk.leaf;
   const n = track.n, hw = track.hw;
   const fog = new THREE.Fog(0xc9dbea, 400, 2600);
   scene.fog = fog;
@@ -918,7 +924,23 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // Fit a shoreline beside a lakeside or marina sector using the local track axes.
   // Bound its footprint by the nearest road, including other sections of the same map.
   let shore: { x: number; z: number; hx: number; hz: number; length: number; width: number } | undefined;
-  if (["albert", "yas", "canada"].includes(track.meta.id)) {
+  // The open sea is one huge disc set back from the circuit, so its coast falls a few hundred
+  // metres out and can never reach the tarmac whatever shape the lap has.
+  let sea: { x: number; z: number; r: number } | undefined;
+  const waterCfg = bk.water;
+  if (waterCfg?.kind === "sea") {
+    const r = 3200;
+    const away = r + span * 0.55 + 160;
+    let best = -Infinity, bx = cx, bz = cz;
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      const x = cx + Math.cos(a) * away, z = cz + Math.sin(a) * away;
+      let closest = Infinity;
+      for (let i = 0; i < n; i += 3) closest = Math.min(closest, Math.hypot(track.px[i] - x, track.pz[i] - z));
+      if (closest > best) { best = closest; bx = x; bz = z; }
+    }
+    sea = { x: bx, z: bz, r };
+  } else if (waterCfg) {
     let best = 0;
     for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 40))) {
       const distance = i * track.step;
@@ -936,12 +958,22 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         }
       }
     }
-    if (shore) {
-      const water = new THREE.Mesh(keep(new THREE.CircleGeometry(1, 56)), keep(new THREE.MeshStandardMaterial({
-        color: track.meta.id === "yas" ? 0x337f91 : 0x3c6c78, roughness: 0.24, metalness: 0.18,
-      })));
-      water.geometry.rotateX(-Math.PI / 2);
-      water.position.set(shore.x, 0, shore.z);
+  }
+  if (waterCfg) {
+    const waterMat = keep(new THREE.MeshStandardMaterial({
+      color: waterCfg.color, roughness: 0.16, metalness: 0.36,
+    }));
+    const waterGeo = keep(new THREE.CircleGeometry(1, 56));
+    waterGeo.rotateX(-Math.PI / 2);
+    if (sea) {
+      const water = new THREE.Mesh(waterGeo, waterMat);
+      water.position.set(sea.x, -0.45, sea.z);
+      water.scale.set(sea.r, 1, sea.r);
+      water.name = "Coastline";
+      scene.add(water);
+    } else if (shore) {
+      const water = new THREE.Mesh(waterGeo, waterMat);
+      water.position.set(shore.x, -0.05, shore.z);
       water.rotation.y = Math.atan2(shore.hx, shore.hz);
       water.scale.set(shore.width, 1, shore.length);
       water.name = "Waterside sector";
@@ -949,48 +981,124 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     }
   }
   const onWater = (x: number, z: number, pad: number) => {
+    if (sea && Math.hypot(x - sea.x, z - sea.z) < sea.r + pad) return true;
     if (!shore) return false;
     const dx = x - shore.x, dz = z - shore.z;
     return ((dx * shore.hz - dz * shore.hx) / (shore.width + pad)) ** 2
       + ((dx * shore.hx + dz * shore.hz) / (shore.length + pad)) ** 2 < 1;
   };
-  if (cfg.trees) {
-    const foliage: THREE.Matrix4[] = [], trunks: THREE.Matrix4[] = [];
+  // ---------- trees, in the species the real venue is planted with: broadleaf parkland at Monza
+  // and Silverstone, conifer stands at Spa and Spielberg, slender cypresses in Monaco, and palms
+  // wherever palms are what actually lines the circuit (Miami, Jeddah, Sepang, Yas).
+  if (cfg.trees || bk.palms) {
     const tmp = new THREE.Object3D();
+    const plant = (geo: THREE.BufferGeometry, mat: THREE.MeshStandardMaterial, mats: THREE.Matrix4[], shades?: THREE.Color[]) => {
+      if (!mats.length) return;
+      const im = new THREE.InstancedMesh(keep(geo), mat, mats.length);
+      mats.forEach((m, k) => im.setMatrixAt(k, m));
+      if (shades) shades.forEach((c, k) => im.setColorAt(k, c));
+      im.computeBoundingSphere();
+      scene.add(im);
+    };
     const pad = 380;
+    const margin = track.meta.street ? 12 : 26;
+    const clear = (x: number, z: number, m: number) => !onWater(x, z, 6) && clearOfTrack(x, z, track, m, -1);
+    const trunkGeo = new THREE.CylinderGeometry(0.22, 0.32, 1, 5);
+    const trunkMat = keep(new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 1 }));
+    const style = bk.veg ?? (cfg.trees > 2000 ? "pine" : "broadleaf");
+    const spots: { x: number; z: number; h: number }[] = [];
     let tries = 0;
-    while (foliage.length < cfg.trees && tries++ < cfg.trees * 12) {
+    while (spots.length < cfg.trees && tries++ < cfg.trees * 12) {
       const x = track.minX - pad + rand() * (track.maxX - track.minX + 2 * pad);
       const z = track.minZ - pad + rand() * (track.maxZ - track.minZ + 2 * pad);
-      if (onWater(x, z, 4) || !clearOfTrack(x, z, track, track.meta.street ? 12 : 26, -1)) continue;
-      const h = 7 + rand() * 9;
-      tmp.position.set(x, h * 0.55, z);
-      tmp.rotation.set(0, rand() * 6, 0);
-      const s = h * (0.35 + rand() * 0.15);
-      tmp.scale.set(s, h * 0.55, s);
-      tmp.updateMatrix(); foliage.push(tmp.matrix.clone());
-      tmp.position.set(x, h * 0.2, z); tmp.scale.set(1, h * 0.4, 1); tmp.updateMatrix(); trunks.push(tmp.matrix.clone());
+      if (!clear(x, z, margin)) continue;
+      spots.push({ x, z, h: 7 + rand() * 9 });
     }
-    const leafGeo = keep(new THREE.IcosahedronGeometry(1, 1));
-    const crown = leafGeo.getAttribute("position");
-    const shades = new THREE.Float32BufferAttribute(new Float32Array(crown.count * 3), 3);
-    for (let i = 0; i < crown.count; i++) {
-      const x = crown.getX(i), y = crown.getY(i), z = crown.getZ(i);
-      const lobe = Math.sin(8 * x + 4 * y) * Math.cos(7 * z - y);
-      const scale = 1 + 0.17 * lobe;
-      crown.setXYZ(i, x * scale, y * scale, z * scale);
-      const shade = 0.77 + 0.17 * y + 0.06 * lobe;
-      shades.setXYZ(i, shade, shade, shade * 0.9);
+    const trunkAt = (sp: { x: number; z: number }, h: number, thick: number) => {
+      tmp.rotation.set(0, 0, 0);
+      tmp.position.set(sp.x, h * 0.2, sp.z);
+      tmp.scale.set(thick, h * 0.4, thick);
+      tmp.updateMatrix();
+      return tmp.matrix.clone();
+    };
+    // broadleaf: the rounded parkland canopy
+    if (style === "broadleaf" || style === "mixed") {
+      const list = style === "mixed" ? spots.filter((_, i) => i % 3 !== 0) : spots;
+      const foliage: THREE.Matrix4[] = [], trunks: THREE.Matrix4[] = [];
+      for (const sp of list) {
+        const h = sp.h;
+        tmp.position.set(sp.x, h * 0.55, sp.z);
+        tmp.rotation.set(0, rand() * 6, 0);
+        const s = h * (0.35 + rand() * 0.15);
+        tmp.scale.set(s, h * 0.55, s);
+        tmp.updateMatrix(); foliage.push(tmp.matrix.clone());
+        trunks.push(trunkAt(sp, h, 1));
+      }
+      const leafGeo = keep(new THREE.IcosahedronGeometry(1, 1));
+      const crown = leafGeo.getAttribute("position");
+      const shades = new THREE.Float32BufferAttribute(new Float32Array(crown.count * 3), 3);
+      for (let i = 0; i < crown.count; i++) {
+        const x = crown.getX(i), y = crown.getY(i), z = crown.getZ(i);
+        const lobe = Math.sin(8 * x + 4 * y) * Math.cos(7 * z - y);
+        const scale = 1 + 0.17 * lobe;
+        crown.setXYZ(i, x * scale, y * scale, z * scale);
+        const shade = 0.77 + 0.17 * y + 0.06 * lobe;
+        shades.setXYZ(i, shade, shade, shade * 0.9);
+      }
+      leafGeo.computeVertexNormals();
+      leafGeo.setAttribute("color", shades);
+      const leafMat = keep(new THREE.MeshStandardMaterial({ color: cfg.leaf, roughness: 0.94, vertexColors: true }));
+      const tint = new THREE.Color();
+      plant(leafGeo, leafMat, foliage, foliage.map(() => tint.setHSL(0.25 + rand() * 0.08, 0.45, 0.22 + rand() * 0.12).clone()));
+      plant(trunkGeo, trunkMat, trunks);
     }
-    leafGeo.computeVertexNormals();
-    leafGeo.setAttribute("color", shades);
-    const leafMat = keep(new THREE.MeshStandardMaterial({ color: cfg.leaf, roughness: 0.94, vertexColors: true }));
-    const fm = new THREE.InstancedMesh(leafGeo, leafMat, foliage.length);
-    const trm = new THREE.InstancedMesh(keep(new THREE.CylinderGeometry(0.2, 0.3, 1, 5)), keep(new THREE.MeshStandardMaterial({ color: 0x4a3626 })), trunks.length);
-    const col = new THREE.Color();
-    foliage.forEach((m, k) => { fm.setMatrixAt(k, m); col.setHSL(0.25 + rand() * 0.08, 0.45, 0.22 + rand() * 0.12); fm.setColorAt(k, col); });
-    trunks.forEach((m, k) => trm.setMatrixAt(k, m));
-    scene.add(fm, trm);
+    // conifers: a tall dark cone (pine) or a slender near-black column (cypress)
+    if (style === "pine" || style === "cypress" || style === "mixed") {
+      const list = style === "mixed" ? spots.filter((_, i) => i % 3 === 0) : spots;
+      const crowns: THREE.Matrix4[] = [], trunks: THREE.Matrix4[] = [];
+      for (const sp of list) {
+        const h = style === "cypress" ? 9 + rand() * 5 : sp.h * (1.15 + rand() * 0.5);
+        tmp.rotation.set(0, rand() * 6, 0);
+        tmp.position.set(sp.x, style === "cypress" ? h * 0.5 : h * 0.6, sp.z);
+        tmp.scale.set(h * (style === "cypress" ? 0.14 : 0.24), h * (style === "cypress" ? 0.96 : 0.8), h * (style === "cypress" ? 0.14 : 0.24));
+        tmp.updateMatrix(); crowns.push(tmp.matrix.clone());
+        trunks.push(trunkAt(sp, h * 0.9, 0.8));
+      }
+      const pineMat = keep(new THREE.MeshStandardMaterial({
+        color: new THREE.Color(cfg.leaf).multiplyScalar(style === "cypress" ? 0.55 : 0.62).getHex(), roughness: 1, flatShading: true,
+      }));
+      plant(new THREE.ConeGeometry(1, 1, style === "cypress" ? 6 : 7), pineMat, crowns);
+      plant(trunkGeo, trunkMat, trunks);
+    }
+    // palms: a leaning trunk and a crown of drooping fronds
+    if (bk.palms) {
+      const trunks: THREE.Matrix4[] = [], fronds: THREE.Matrix4[] = [];
+      const palmPad = 380;
+      let made = 0, attempts = 0;
+      while (made < bk.palms && attempts++ < bk.palms * 24) {
+        const x = track.minX - palmPad + rand() * (track.maxX - track.minX + 2 * palmPad);
+        const z = track.minZ - palmPad + rand() * (track.maxZ - track.minZ + 2 * palmPad);
+        if (!clear(x, z, track.meta.street ? 9 : 18)) continue;
+        made++;
+        const h = 9 + rand() * 7;
+        const lean = (rand() - 0.5) * 0.16;
+        tmp.rotation.set(lean, rand() * 6.28, lean * 0.6);
+        tmp.position.set(x, h * 0.5, z);
+        tmp.scale.set(1.1, h, 1.1);
+        tmp.updateMatrix(); trunks.push(tmp.matrix.clone());
+        for (let f = 0; f < 7; f++) {
+          const a = (f / 7) * Math.PI * 2 + rand() * 0.5;
+          tmp.position.set(x + Math.cos(a) * 2.4, h - 0.5 + rand() * 0.7, z + Math.sin(a) * 2.4);
+          tmp.rotation.set(0, a, 1.05 + rand() * 0.3);
+          tmp.scale.set(1.7, 4.4 + rand() * 1.4, 0.5);
+          tmp.updateMatrix(); fronds.push(tmp.matrix.clone());
+        }
+      }
+      const palmTrunkMat = keep(new THREE.MeshStandardMaterial({ color: 0x8a6a45, roughness: 1 }));
+      const frondMat = keep(new THREE.MeshStandardMaterial({ color: 0x2f6b2a, roughness: 0.9, flatShading: true, side: THREE.DoubleSide }));
+      plant(new THREE.CylinderGeometry(0.3, 0.5, 1, 6), palmTrunkMat, trunks);
+      plant(new THREE.ConeGeometry(1, 1, 4), frondMat, fronds);
+    }
   }
 
   // ---------- city blocks
@@ -1025,57 +1133,188 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     scene.add(im);
   }
 
-  // ---------- a signature landscape for each kind of view, so circuits that share a scenery
-  // type still do not look the same from the car: red mesas out in the desert, stands of dark
-  // conifers in the forest, and a taller cluster of towers just outside a city circuit.
+  // ---------- the horizon the real circuit actually has: its own city, its own mountains or
+  // dunes, and one landmark that identifies the place from the car.
   {
-    const r2 = mulberry(track.n * 71 + 5);
+    const b = mulberry(track.n * 71 + 5);
     const tmp = new THREE.Object3D();
-    const ring = (geo: THREE.BufferGeometry, mat: THREE.Material, count: number, near: number, far: number, lo: number, hi: number, wide: number, yAt = -12) => {
-      const im = new THREE.InstancedMesh(keep(geo), mat, count);
+    const cityMat = glow(keep(new THREE.MeshStandardMaterial({ map: keep(T.windowTexture(false)), emissive: 0xffffff, emissiveMap: keep(T.windowTexture(true)), emissiveIntensity: 0, roughness: 0.5, metalness: 0.4 })), 0.9);
+    const stoneMat = keep(new THREE.MeshStandardMaterial({ color: 0xd9d0bd, roughness: 0.88 }));
+    const darkMat = keep(new THREE.MeshStandardMaterial({ color: 0x2f3238, roughness: 0.6, metalness: 0.4 }));
+    // a clear patch away from the track and the water for distant scenery to stand on
+    const spot = (dist: number) => {
+      for (let k = 0; k < 20; k++) {
+        const a = (k / 20) * Math.PI * 2 + 0.37;
+        const x = cx + Math.cos(a) * dist, z = cz + Math.sin(a) * dist;
+        if (clearOfTrack(x, z, track, 60, -1) && !onWater(x, z, 40)) return { x, z };
+      }
+      return { x: cx + dist * 0.72, z: cz + dist * 0.72 };
+    };
+    // a real city on the horizon: towers clustered into a downtown, tallest in the middle
+    if (bk.skyline) {
+      const sc = bk.skyline, count = sc.count ?? 26;
+      const at = spot(span * 0.85 + 1500);
+      const boxes: THREE.Matrix4[] = [];
       for (let k = 0; k < count; k++) {
-        const a = (k / count) * Math.PI * 2 + r2() * 0.7;
-        const rr = near + r2() * (far - near);
-        const hh = lo + r2() * (hi - lo);
-        tmp.position.set(cx + Math.cos(a) * rr, yAt + hh / 2, cz + Math.sin(a) * rr);
-        tmp.scale.set(wide * (0.5 + r2() * 0.9), hh, wide * (0.5 + r2() * 0.9));
-        tmp.rotation.set((r2() - 0.5) * 0.2, r2() * 3, (r2() - 0.5) * 0.2);
+        const t = count > 1 ? k / (count - 1) : 0.5;
+        const h = sc.height * (0.35 + 0.75 * Math.sin(Math.PI * t)) * (0.6 + b() * 0.7);
+        tmp.position.set(at.x + (b() - 0.5) * 950, h / 2 - 4, at.z + (b() - 0.5) * 700);
+        tmp.rotation.set(0, b() * 0.5, 0);
+        tmp.scale.set(28 + b() * 28, h, 28 + b() * 28);
         tmp.updateMatrix();
-        im.setMatrixAt(k, tmp.matrix);
+        boxes.push(tmp.matrix.clone());
+      }
+      const im = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1, 1, 1)), cityMat, boxes.length);
+      boxes.forEach((m, k) => im.setMatrixAt(k, m));
+      const c = new THREE.Color();
+      boxes.forEach((_, k) => im.setColorAt(k, c.set(sc.color).multiplyScalar(0.85 + b() * 0.3)));
+      im.frustumCulled = false;
+      scene.add(im);
+    }
+    // long ridges, with snow on the peaks where the real range has it
+    if (bk.ridge) {
+      const rc = bk.ridge, count = 26;
+      const rock = keep(new THREE.MeshStandardMaterial({ color: rc.color, roughness: 1, flatShading: true }));
+      const im = new THREE.InstancedMesh(keep(new THREE.ConeGeometry(1, 1, 5, 1)), rock, count);
+      const caps: THREE.Matrix4[] = [];
+      for (let k = 0; k < count; k++) {
+        const a = (k / count) * Math.PI * 2 + b() * 0.4;
+        const rr = span * 0.9 + 2800 + b() * 2200;
+        const h = rc.height * (0.6 + b() * 0.9);
+        // a ridge must stay outside the circuit however broad its foot is
+        const wide = Math.min(h * (1.4 + b() * 0.9), Math.max(280, rr - (span * 0.8 + 320)));
+        tmp.position.set(cx + Math.cos(a) * rr, h / 2 - 40, cz + Math.sin(a) * rr);
+        tmp.rotation.set(0, b() * 3, 0);
+        tmp.scale.set(wide, h, wide);
+        tmp.updateMatrix(); im.setMatrixAt(k, tmp.matrix);
+        if (rc.snow) {
+          tmp.position.set(cx + Math.cos(a) * rr, -40 + h * 0.85, cz + Math.sin(a) * rr);
+          tmp.scale.set(wide * 0.3, h * 0.3, wide * 0.3);
+          tmp.updateMatrix(); caps.push(tmp.matrix.clone());
+        }
       }
       im.frustumCulled = false;
       scene.add(im);
-    };
-    if (cfg.ground === "sand") {
-      // layered mesas: wide, flat-topped and much redder than the hills behind them
-      ring(new THREE.CylinderGeometry(0.62, 1, 1, 7, 1), keep(new THREE.MeshStandardMaterial({ color: 0x9c5b3a, roughness: 1, flatShading: true })), 22, span * 0.6 + 420, span * 0.9 + 1500, 70, 240, 210);
-      ring(new THREE.CylinderGeometry(0.45, 1, 1, 5, 1), keep(new THREE.MeshStandardMaterial({ color: 0x7d4630, roughness: 1, flatShading: true })), 14, span * 0.5 + 300, span * 0.7 + 900, 35, 110, 130);
-    } else if (cfg.trees > 2000) {
-      // conifer stands: tall, thin and dark, standing above the round broadleaf canopy
-      ring(new THREE.ConeGeometry(0.5, 1, 6, 1), keep(new THREE.MeshStandardMaterial({ color: 0x1e3a1c, roughness: 1, flatShading: true })), 70, span * 0.5 + 240, span * 0.85 + 1200, 45, 130, 70);
-    } else if (cfg.ground === "city") {
-      // a second, taller skyline behind the near blocks, lit the same way at night
-      const tower = glow(keep(new THREE.MeshStandardMaterial({ color: 0x6c7482, roughness: 0.5, metalness: 0.45, emissive: 0xffffff, emissiveIntensity: 0 })), 0.5);
-      ring(new THREE.BoxGeometry(1, 1, 1), tower, 18, span * 0.55 + 320, span * 0.7 + 820, 150, 330, 46, 0);
+      if (caps.length) {
+        const capMat = keep(new THREE.MeshStandardMaterial({ color: 0xf4f7fa, roughness: 0.95, flatShading: true }));
+        const cm = new THREE.InstancedMesh(keep(new THREE.ConeGeometry(1, 1, 5, 1)), capMat, caps.length);
+        caps.forEach((m, k) => cm.setMatrixAt(k, m));
+        cm.frustumCulled = false;
+        scene.add(cm);
+      }
+    }
+    // dunes: long low sand ridges rather than pointy hills
+    if (bk.dunes) {
+      const sandMat = keep(new THREE.MeshStandardMaterial({ color: 0xd3ac78, roughness: 1, flatShading: true }));
+      const im = new THREE.InstancedMesh(keep(new THREE.SphereGeometry(1, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2)), sandMat, 40);
+      for (let k = 0; k < 40; k++) {
+        const a = (k / 40) * Math.PI * 2 + b() * 0.5;
+        const rr = span * 0.9 + 500 + b() * 1600;
+        tmp.position.set(cx + Math.cos(a) * rr, -6, cz + Math.sin(a) * rr);
+        tmp.rotation.set(0, b() * 3, 0);
+        tmp.scale.set(160 + b() * 420, 26 + b() * 44, 90 + b() * 200);
+        tmp.updateMatrix(); im.setMatrixAt(k, tmp.matrix);
+      }
+      im.frustumCulled = false;
+      scene.add(im);
+    }
+
+    // ---------- the one landmark that says where we are
+    const kind = bk.landmark;
+    if (kind) {
+      const g = new THREE.Group();
+      const add = (mesh: THREE.Object3D, x: number, y: number, z: number) => { mesh.position.set(x, y, z); g.add(mesh); return mesh; };
+      const at = spot(kind === "volcano" ? 3600 : kind === "spire" ? 1500 : 950);
+      if (kind === "tower") {
+        // Shanghai: the Oriental Pearl spire over Pudong
+        add(new THREE.Mesh(keep(new THREE.CylinderGeometry(7, 13, 330, 10)), stoneMat), 0, 165, 0);
+        const pearlMat = glow(keep(new THREE.MeshStandardMaterial({ color: 0xdfe7ef, emissive: 0x9fc8ff, emissiveIntensity: 0 })), 0.9);
+        for (const [y, r] of [[130, 32], [215, 24], [305, 13]] as [number, number][]) {
+          add(new THREE.Mesh(keep(new THREE.SphereGeometry(r, 14, 10)), pearlMat), 0, y, 0);
+        }
+        add(new THREE.Mesh(keep(new THREE.CylinderGeometry(0.7, 1.6, 150, 6)), stoneMat), 0, 430, 0);
+      } else if (kind === "torii") {
+        // Suzuka: the shrine gate above the fairground
+        const redMat = keep(new THREE.MeshStandardMaterial({ color: 0xc2402a, roughness: 0.8 }));
+        for (const s of [-11, 11]) add(new THREE.Mesh(keep(new THREE.CylinderGeometry(1.3, 1.6, 26, 8)), redMat), s, 13, 0);
+        add(new THREE.Mesh(keep(new THREE.BoxGeometry(34, 1.7, 1.4)), redMat), 0, 28.6, 0);
+        add(new THREE.Mesh(keep(new THREE.BoxGeometry(30, 2.2, 2.2)), redMat), 0, 26.5, 0);
+        add(new THREE.Mesh(keep(new THREE.BoxGeometry(22, 1.6, 1.8)), redMat), 0, 22.5, 0);
+      } else if (kind === "yachts") {
+        // Monaco: the harbour full of boats under the hillside town
+        const white = keep(new THREE.MeshStandardMaterial({ color: 0xf0f2f4, roughness: 0.5, metalness: 0.1 }));
+        for (let k = 0; k < 14; k++) {
+          const hull = add(new THREE.Mesh(keep(new THREE.BoxGeometry(26, 4, 7)), white), Math.cos(k * 2.1) * 210 + (b() - 0.5) * 110, 1.2, Math.sin(k * 2.1) * 210 + (b() - 0.5) * 110);
+          add(new THREE.Mesh(keep(new THREE.CylinderGeometry(0.25, 0.3, 24, 5)), white), hull.position.x, 12, hull.position.z);
+        }
+      } else if (kind === "biosphere") {
+        // Montreal: the Biosphere dome on its island
+        add(new THREE.Mesh(keep(new THREE.IcosahedronGeometry(52, 2)), keep(new THREE.MeshStandardMaterial({ color: 0xc2cad1, metalness: 0.75, roughness: 0.35 }))), 0, 56, 0);
+        add(new THREE.Mesh(keep(new THREE.SphereGeometry(46, 16, 12)), keep(new THREE.MeshStandardMaterial({ color: 0x39454d, roughness: 0.9 }))), 0, 56, 0);
+      } else if (kind === "hangars") {
+        // Silverstone: the old airfield sheds and its control tower
+        const metal = keep(new THREE.MeshStandardMaterial({ color: 0x9aa1a4, metalness: 0.4, roughness: 0.55 }));
+        for (let k = 0; k < 3; k++) {
+          const shed = new THREE.Mesh(keep(new THREE.CylinderGeometry(21, 21, 76, 16)), metal);
+          shed.rotation.z = Math.PI / 2;
+          add(shed, k * 54 - 54, 0, 0);
+        }
+        add(new THREE.Mesh(keep(new THREE.BoxGeometry(6, 16, 6)), darkMat), 74, 8, 12);
+        add(new THREE.Mesh(keep(new THREE.BoxGeometry(11, 4, 11)), glow(keep(new THREE.MeshStandardMaterial({ color: 0x3c4448, emissive: 0xffd9a0, emissiveIntensity: 0 })), 0.8)), 74, 18, 12);
+      } else if (kind === "lighthouse") {
+        // Zandvoort: the lighthouse over the dunes
+        const white = keep(new THREE.MeshStandardMaterial({ color: 0xf2f4f5, roughness: 0.75 }));
+        const redMat = keep(new THREE.MeshStandardMaterial({ color: 0xb8352c, roughness: 0.8 }));
+        add(new THREE.Mesh(keep(new THREE.CylinderGeometry(4.2, 6.4, 30, 12)), white), 0, 15, 0);
+        add(new THREE.Mesh(keep(new THREE.CylinderGeometry(5.0, 5.4, 5, 12)), redMat), 0, 24, 0);
+        add(new THREE.Mesh(keep(new THREE.CylinderGeometry(3.4, 3.6, 5, 12)), glow(keep(new THREE.MeshStandardMaterial({ color: 0xffe9b0, emissive: 0xffd48a, emissiveIntensity: 0 })), 3)), 0, 33, 0);
+        add(new THREE.Mesh(keep(new THREE.ConeGeometry(4.6, 3.4, 12)), redMat), 0, 37, 0);
+      } else if (kind === "villa") {
+        // Monza: a Lombard villa in the royal park
+        add(new THREE.Mesh(keep(new THREE.BoxGeometry(64, 16, 26)), stoneMat), 0, 8, 0);
+        const roof = new THREE.Mesh(keep(new THREE.ConeGeometry(46, 11, 4)), keep(new THREE.MeshStandardMaterial({ color: 0x9c5238, roughness: 0.9 })));
+        roof.rotation.y = Math.PI / 4;
+        roof.scale.set(0.78, 1, 0.36);
+        add(roof, 0, 21.5, 0);
+        for (let k = 0; k < 9; k++) add(new THREE.Mesh(keep(new THREE.CylinderGeometry(0.9, 0.9, 10, 8)), stoneMat), -28 + k * 7, 5, 14);
+      } else if (kind === "flame") {
+        // Baku: the three Flame Towers
+        const flameMat = glow(keep(new THREE.MeshStandardMaterial({ color: 0x3c4a5c, metalness: 0.6, roughness: 0.35, emissive: 0x2a6cff, emissiveIntensity: 0 })), 1.2);
+        for (const [x, z, h] of [[-46, 0, 170], [40, 18, 200], [4, -46, 150]] as [number, number, number][]) {
+          add(new THREE.Mesh(keep(new THREE.ConeGeometry(24, h, 5)), flameMat), x, h / 2, z);
+        }
+      } else if (kind === "mbs") {
+        // Singapore: Marina Bay Sands and the observation wheel
+        for (let k = 0; k < 3; k++) add(new THREE.Mesh(keep(new THREE.BoxGeometry(30, 200, 34)), cityMat), k * 64 - 64, 100, 0);
+        add(new THREE.Mesh(keep(new THREE.BoxGeometry(230, 8, 46)), cityMat), 0, 204, 0);
+        addWheel(scene, at.x + 320, at.z - 240, 70, 0xff4fd8);
+      } else if (kind === "cota") {
+        // Austin: the red observation tower
+        add(new THREE.Mesh(keep(new THREE.CylinderGeometry(9, 13, 92, 10)), stoneMat), 0, 46, 0);
+        add(new THREE.Mesh(keep(new THREE.BoxGeometry(44, 12, 44)), keep(new THREE.MeshStandardMaterial({ color: 0x9c1f2e, roughness: 0.6 }))), 0, 96, 0);
+        add(new THREE.Mesh(keep(new THREE.CylinderGeometry(0.8, 2.6, 40, 6)), stoneMat), 0, 122, 0);
+      } else if (kind === "volcano") {
+        // Mexico City: Popocatépetl behind the circuit
+        add(new THREE.Mesh(keep(new THREE.ConeGeometry(1100, 1200, 9)), keep(new THREE.MeshStandardMaterial({ color: 0x5d6157, roughness: 1, flatShading: true }))), 0, 560, 0);
+        add(new THREE.Mesh(keep(new THREE.ConeGeometry(320, 300, 9)), keep(new THREE.MeshStandardMaterial({ color: 0xeef3f7, roughness: 0.95, flatShading: true }))), 0, 1030, 0);
+      } else if (kind === "sphere") {
+        // Las Vegas: the Sphere
+        add(new THREE.Mesh(keep(new THREE.SphereGeometry(90, 24, 16)), glow(keep(new THREE.MeshStandardMaterial({ color: 0x8b8f98, roughness: 0.35, metalness: 0.3, emissive: 0x7a3cff, emissiveIntensity: 0 })), 1.1)), 0, 92, 0);
+        add(new THREE.Mesh(keep(new THREE.CylinderGeometry(30, 40, 6, 12)), darkMat), 0, 3, 0);
+      } else if (kind === "spire") {
+        // Jeddah: the tapering tower over the corniche
+        add(new THREE.Mesh(keep(new THREE.CylinderGeometry(6, 46, 620, 3)), glow(keep(new THREE.MeshStandardMaterial({ color: 0x9fb4c6, metalness: 0.5, roughness: 0.35, emissive: 0x9ec8ff, emissiveIntensity: 0 })), 0.7)), 0, 310, 0);
+      } else if (kind === "dome") {
+        // Yas: the red Ferrari World dome
+        add(new THREE.Mesh(keep(new THREE.SphereGeometry(78, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2)), keep(new THREE.MeshStandardMaterial({ color: 0xb3241f, roughness: 0.55, metalness: 0.25 }))), 0, 6, 0);
+        add(new THREE.Mesh(keep(new THREE.CylinderGeometry(82, 86, 6, 28)), stoneMat), 0, 3, 0);
+      }
+      g.position.set(at.x, 0, at.z);
+      g.rotation.y = b() * 6.28;
+      scene.add(g);
     }
   }
 
-  if (track.meta.id === "singapore") {
-    const bMat = glow(keep(new THREE.MeshStandardMaterial({ map: keep(T.windowTexture(false)), emissive: 0xffffff, emissiveMap: keep(T.windowTexture(true)), emissiveIntensity: 0, roughness: 0.4, metalness: 0.5 })), 0.95);
-    // Marina Bay Sands-like towers and an observation wheel as skyline landmarks
-    const lm = new THREE.Group();
-    for (let k = 0; k < 3; k++) {
-      const t = new THREE.Mesh(keep(new THREE.BoxGeometry(22, 190, 36)), bMat);
-      t.position.set(k * 60, 95, 0);
-      lm.add(t);
-    }
-    const deck = new THREE.Mesh(keep(new THREE.BoxGeometry(200, 6, 40)), glow(keep(new THREE.MeshStandardMaterial({ color: 0x1a1f2a, emissive: 0x3a6cff, emissiveIntensity: 0 })), 0.6));
-    deck.position.set(60, 195, 0);
-    lm.add(deck);
-    lm.position.set(track.maxX + 260, 0, track.maxZ + 120);
-    scene.add(lm);
-    addWheel(scene, track.maxX + 160, track.minZ + 120, 80, 0xff4fd8);
-  }
   if (track.meta.id === "suzuka") addWheel(scene, p0.x + (track.wallL[0] + 120) * track.nx[0], p0.z + (track.wallL[0] + 120) * track.nz[0], 25, 0xffffff);
 
   // ---------- clouds as soft billboards on a dome, tinted by the time of day
