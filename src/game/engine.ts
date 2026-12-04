@@ -1375,8 +1375,11 @@ export class Race {
     target *= 1 - Math.min(0.045, Math.abs(c.laneOff) * Math.abs(tr.sample(tr.raceK, c.s + 10)) * 0.55);
     if (c.finished) target *= 0.6;
     // 비 강도에 비례한 속도 상한: 비/젖음 강할수록 최고 속도 기대치와 추격·추월 임계값이 보수적으로 내려간다.
+    // 비/젖음이 강할수록 목표 페이스 자체도 낮아지고, 추월 임계도 더 보수적으로 내려간다.
+    // 비가 약할 때는 거의 영향이 없고, 많은 비·깊게 고인 물일 때만 눈에 띄게 둔해진다.
     const rainStrong = Math.min(1, Math.max(0, this.rainRate));
-    const wetSlow = 1 - rainStrong * 0.05 - Math.min(1, this.wetness) * 0.04;
+    const surfaceStrong = Math.min(1, this.surfaceWater);
+    const wetSlow = 1 - rainStrong * 0.03 - surfaceStrong * 0.04;
     // the car in front's tow adds a little top speed
     if (c.v > 30) for (const o of this.cars) {
       if (o === c || o.pit !== "none") continue;
@@ -1402,12 +1405,15 @@ export class Race {
     if (ahead) {
       const closing = c.v - ahead.v;
       const attack = c.style === "attack";
-      if (gap < (attack ? 40 : c.style === "defend" ? 22 : 32) && closing > (attack ? -0.7 : 0.5)) {
+              if (gap < (attack ? 40 : c.style === "defend" ? 22 : 32) && closing > (attack ? -0.7 : 0.5)) {
+        // 비가 강하면 나란히 붙은 상태에서의 차선 변경이 더 위험하므로,
+        // 공격적인 기동 쪽 폭을 조금 덜 벌리고 보수적으로 움직인다.
+        const wetShrink = 1 - rainStrong * 0.3;
         // pick the side with more room and try to go round
         const room = (side: number) => (side > 0 ? tr.hw - 1.3 - ahead!.d : ahead!.d + tr.hw - 1.3);
         const side = room(1) > room(-1) ? 1 : -1;
         if (room(side) > 2.8) {
-          c.laneOff += (ahead.d + side * (attack ? 3.35 : 3) - raceD - c.laneOff) * Math.min(1, dt * (attack ? 2.8 : 2.0));
+          c.laneOff += (ahead.d + side * (attack ? (3.2 * wetShrink) : (2.9 * wetShrink)) - raceD - c.laneOff) * Math.min(1, dt * (attack ? (2.6 * (1 - rainStrong * 0.3)) : (1.85 * (1 - rainStrong * 0.3))));
           c.moveUntil = this.raceTime + 0.85;
         } else target = Math.min(target, ahead.v - 0.5);
       }
