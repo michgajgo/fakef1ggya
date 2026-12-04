@@ -5,7 +5,7 @@ import { PART_NAMES, fmtTime } from "../game/engine";
 import { TEAMS } from "../game/circuits";
 import { COMPOUNDS, TIRES } from "../game/tires";
 import type { Level } from "../game/settings";
-import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, MicIcon, PracticeResults, RADIO_TEXT, TireIcon, setupTip, PitScene } from "./raceHud";
+import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, MicIcon, PracticeResults, RADIO_TEXT, TireIcon, setupTip } from "./raceHud";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RacePanels() {
@@ -113,10 +113,11 @@ export function RacePanels() {
         <div className="pointer-events-none absolute left-1/2 top-[38%] -translate-x-1/2 text-center">
           {pit.state === "box" ? (
             <div className="lg px-6 py-3">
-              <PitScene repair={pit.repair.length > 0} />
-              <div className="text-sm text-[#aab2c3]">{pit.repair.length ? `타이어 · ${pit.repair.map((k) => PART_NAMES[k]).join(" · ")} 교체 중` : "타이어 교체 중"}</div>
-              <div className="font-display text-4xl font-bold tabular-nums">{pit.timer.toFixed(1)}<span className="text-lg text-[#aab2c3]">초</span></div>
-              <div className="mx-auto mt-2 h-1 w-40 overflow-hidden rounded bg-white/15"><div className="h-full bg-[#2bd46b]" style={{ width: `${Math.min(100, (pit.timer / Math.max(0.1, pit.stop)) * 100)}%` }} /></div>
+              <div className="text-sm font-medium text-[#f5c518] mb-1">수리 중</div>
+              <div className="text-sm text-[#aab2c3] mb-2">{pit.repair.length ? pit.repair.map((k) => PART_NAMES[k]).join(" · ") : "프론트 윙 왼쪽 · 프론트 윙 오른쪽 · 리어 윙"} 복원 중</div>
+              <div className="font-display text-4xl font-bold tabular-nums text-[#fff]">{pit.timer.toFixed(1)}<span className="text-lg text-[#aab2c3]">초</span></div>
+              <div className="mx-auto mt-2 h-1.5 w-44 overflow-hidden rounded bg-white/15"><div className="h-full bg-[#2bd46b]" style={{ width: `${Math.min(100, (pit.timer / Math.max(0.1, pit.stop)) * 100)}%` }} /></div>
+              <div className="text-[10px] text-[#8a93a6] mt-2">수리 완료 후 바로 재출발</div>
             </div>
           ) : pit.limiter ? (
             <div className="rounded bg-[#1f6feb] px-4 py-1.5 font-display text-lg font-bold">피트 리미터 80</div>

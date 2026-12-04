@@ -1368,12 +1368,16 @@ export class Race {
     // off the racing line the corner is tighter: a car going round another lifts a little
     target *= 1 - Math.min(0.045, Math.abs(c.laneOff) * Math.abs(tr.sample(tr.raceK, c.s + 10)) * 0.55);
     if (c.finished) target *= 0.6;
+    // 비 강도에 비례한 속도 상한: 비/젖음 강할수록 최고 속도 기대치와 추격·추월 임계값이 보수적으로 내려간다.
+    const rainStrong = Math.min(1, Math.max(0, this.rainRate));
+    const wetSlow = 1 - rainStrong * 0.05 - Math.min(1, this.wetness) * 0.04;
     // the car in front's tow adds a little top speed
     if (c.v > 30) for (const o of this.cars) {
       if (o === c || o.pit !== "none") continue;
       const ds = tr.rel(o.s - c.s);
       if (ds > 4 && ds < 35 && Math.abs(o.d - c.d) < 1.8) { target *= 1 + 0.012 * (1 - ds / 35); break; }
     }
+    target *= wetSlow;
     // look for the car ahead in our lane
     let ahead: Car | null = null, gap = Infinity;
     let behind: Car | null = null, rearGap = Infinity;

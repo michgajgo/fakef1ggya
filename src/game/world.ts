@@ -821,7 +821,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     fanBody = new THREE.InstancedMesh(bodyGeo, bodyMat, take);
     fanHead = new THREE.InstancedMesh(headGeo, headMat, take);
     fanBody.frustumCulled = false; fanHead.frustumCulled = false;
-    const SHIRTS = [0xe10600, 0xf2f2f2, 0xffd400, 0x2a5bff, 0xff7a00, 0x0e6b3a, 0x16181d, 0xc8102e, 0x00b2a9, 0x7b2ff7];
+    // 관중은 소리 없이, 멀리서도 팀 색 분위기가 보이도록 팀 색 범위를 넓혀 배치한다.
+    const SHIRTS = [0xe10600, 0xf2f2f2, 0xffd400, 0x2a5bff, 0xff7a00, 0x0e6b3a, 0x16181d, 0xc8102e, 0x00b2a9, 0x7b2ff7, 0xd92b2b, 0xf5a623, 0x2e8b57, 0x9b6bff, 0x39b5e0];
     const shirt = new THREE.Color();
     fans = [];
     for (let k = 0; k < take; k++) {
