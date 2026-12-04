@@ -1036,6 +1036,13 @@ export class Race {
     if (c.player) { this.pitRequest = false; this.say(`${TEAMS[c.team].name} · ${c.team + 1}번 박스로 진입`); }
   }
 
+  // Where the pit-out merge finishes: 50 m after the pit exit line, but never so close that the
+  // car has to slide several metres sideways at racing speed to get back on the road.
+  private pitMergeEnd(c: Car) {
+    const P = this.track.pit;
+    return Math.max(P.sOut, P.wallB + Math.max(120, c.v * 1.4));
+  }
+
   // Pit lane on rails: in, limiter, stop in the box, new tyres, out.
   private stepPit(c: Car, dt: number) {
     const tr = this.track, P = tr.pit, rel = tr.rel(c.s), hw = tr.hw;
@@ -1047,7 +1054,13 @@ export class Race {
     if (rel < P.wallA) {
       const u = (rel - c.pitS0) / Math.max(14, P.wallA - c.pitS0);
       dGoal = c.pitD0 + (P.dFast - c.pitD0) * sm(u);
-    } else if (rel > P.wallB) dGoal = P.dFast + (hw - 2.5 - P.dFast) * sm((rel - P.wallB) / (P.sOut - P.wallB));
+    } else if (rel > P.wallB) {
+      // 피트 아웃 병합: 예전에는 벽이 끝나는 50m 안에 8m를 옮기느라 초당 14m로 옆으로
+      // 날아가 차가 흔들렸다. 출구 선을 지나서까지 레일 위에서 부드럽게 합류하고, 남은
+      // 거리에 맞춘 속도로만 움직인다.
+      const mergeEnd = this.pitMergeEnd(c);
+      dGoal = P.dFast + (hw - 2.5 - P.dFast) * sm((rel - P.wallB) / Math.max(1, mergeEnd - P.wallB));
+    }
     const toBox = c.pitBox - rel;
     if ((c.pit === "in" || c.pit === "box") && toBox < 25 && toBox > -2) dGoal = P.dFast + (P.dBox - P.dFast) * sm((25 - toBox) / 18);
     if (c.pit === "out" && -toBox < 22 && -toBox > -1) dGoal = P.dBox + (P.dFast - P.dBox) * sm(-toBox / 20);
@@ -1074,7 +1087,7 @@ export class Race {
       if (c.pit === "in") vT = Math.min(vT, Math.sqrt(2 * 8 * Math.max(0, toBox)) + 0.3);
       if (c.v < vT) c.v = Math.min(vT, c.v + accelLimit(c.v) * dt);
       else c.v = Math.max(vT, c.v - brakeLimit(c.v) * 0.8 * dt);
-      if (c.pit === "out" && rel >= P.sOut) {
+      if (c.pit === "out" && rel >= this.pitMergeEnd(c)) {
         // 피트 레인을 벗어나는 순간 차를 트랙 방향으로 바로 세운다. 레인에서 옆으로 붙이느라
         // 쌓인 각도(psi)를 그대로 물려주면 차가 20~30° 틀어진 채 트랙에 나와 좌우로 흔들리고
         // 벽을 스쳤다. 각도·조향·옆 속도를 모두 지우고, 보간이 한 프레임 튀지 않도록
@@ -1097,9 +1110,13 @@ export class Race {
     c.dPrev = c.d;
     // Sideways speed is whatever it takes to be fully in the pit lane by the time the pit wall
     // starts: a late "box box" still merges in front of the wall instead of through it.
-    const mergeLeft = Math.max(0.5, P.wallA - rel - 6);
+    // 피트 인은 벽이 시작되기 전까지, 피트 아웃은 출구 병합이 끝날 때까지의 남은 거리로
+    // 옆으로 필요한 속도를 구한다. 아웃에서는 상한을 낮춰 고속에서도 차가 옆으로 날아가지 않게.
+    const mergeLeft = c.pit === "out"
+      ? Math.max(4, this.pitMergeEnd(c) - rel)
+      : Math.max(0.5, P.wallA - rel - 6);
     const need = Math.abs(P.side * dGoal - c.d) / Math.max(0.3, mergeLeft / Math.max(c.v, 6));
-    const rate = Math.max(1.5 + c.v * 0.12, Math.min(14, need));
+    const rate = Math.max(1.5 + c.v * 0.12, Math.min(c.pit === "out" ? 6 : 14, need));
     c.d += Math.max(-rate * dt, Math.min(rate * dt, P.side * dGoal - c.d));
     const travel = c.pit === "in" ? Math.min(c.v * dt, Math.max(0, toBox)) : c.v * dt;
     c.s += travel;
