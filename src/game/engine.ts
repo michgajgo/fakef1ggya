@@ -254,7 +254,6 @@ export class Race {
   private bestSector = [Infinity, Infinity, Infinity];
   private raf = 0;
   private last = 0;
-  private nextFrame = 0;
   // leftover time the fixed physics step has not used yet (see frame)
   private acc = 0;
   private readonly stepSeconds: number;
@@ -265,7 +264,7 @@ export class Race {
     if (document.hidden) return;
     const now = performance.now();
     this.last = this.previousRaf = this.fpsT = now;
-    this.nextFrame = this.acc = this.renderAcc = this.fpsN = 0;
+    this.acc = this.renderAcc = this.fpsN = 0;
     for (const car of this.cars) {
       car.prevS = car.s;
       car.prevD = car.d;
@@ -278,6 +277,8 @@ export class Race {
   }
   private previousRaf = 0;
   private refreshMs = 1000 / 60;
+  // counts display frames so a 240 Hz panel is drawn every other frame and nothing in between
+  private paceN = 0;
   private stableSeconds = 0;
   private hudT = 0;
   private fpsN = 0;
@@ -408,10 +409,13 @@ export class Race {
     this.practice = !!opts.practice;
     this.tt = !!opts.tt && this.practice;
     this.solo = !!opts.solo;
-    // Keep the tuned 120 Hz path for normal play and rooms. Only offline practice opts in.
-    const experiment = this.practice && !this.tt && !this.solo && opts.physicsHz === 500;
-    this.stepSeconds = experiment ? 1 / 500 : 1 / 120;
-    this.maxSteps = Math.round((8 / 120) / this.stepSeconds);
+    // Physics runs at 500 Hz in every mode: the driver's inputs, the tyres and the contacts are
+    // all stepped five hundred times a second, and the picture is interpolated between steps at
+    // the display rate (placeCars). The old 120 Hz step showed up as a coarse, jittery car in
+    // the camera view; four extra steps a frame cost a fraction of a millisecond.
+    this.stepSeconds = 1 / 500;
+    // at most 80 ms of catch-up: enough to swallow one slow frame without a visible jump
+    this.maxSteps = 40;
     this.track = new Track(meta, raw);
     this.hour = opts.startHour;
     // MSAA up to a 2x screen: a tablet used to get neither the extra pixels nor the smoothing,
@@ -674,7 +678,8 @@ export class Race {
     // over the next seconds on a fast machine instead of starting heavy and dropping frames.
     if (!this.linesSet) {
       this.linesSet = true;
-      this.lines = Math.min(this.lineCap, 1000);
+      // start below the ceiling so the first seconds are already smooth, then climb if there is room
+      this.lines = Math.min(this.lineCap, this.opts.perf ? 900 : 960);
     }
     this.renderer.setPixelRatio(Math.max(0.75, Math.min(dpr, this.lines / h)));
     this.renderer.setSize(w, h, false);
@@ -710,9 +715,11 @@ export class Race {
     const interval = now - this.previousRaf;
     this.previousRaf = now;
     if (interval >= 4 && interval < this.refreshMs) this.refreshMs = interval;
-    const period = 1000 / 120;
-    if (now + 0.5 < this.nextFrame) return;
-    this.nextFrame = now - this.nextFrame > period ? now + period : this.nextFrame + period;
+    // Draw on every display frame. A fixed 120 Hz schedule on a 144 Hz screen produced an
+    // uneven rhythm (render, render, skip) and that reads as a stutter even when the average
+    // frame rate looks right. Only panels faster than ~200 Hz are halved, and there the split
+    // is exact: every second frame is 120 fps at 240 Hz.
+    if (this.refreshMs < 4.6 && (this.paceN = (this.paceN + 1) & 1) === 0) return;
     const work0 = performance.now();
     let dt = (now - this.last) / 1000;
     this.last = now;
@@ -730,11 +737,14 @@ export class Race {
       this.fpsT = now;
       // a smoothed reading for the readout, so the number does not flicker frame to frame
       this.fps = Math.round(this.fps ? this.fps * 0.4 + rate * 0.6 : rate);
-      const budget = this.opts.perf ? Math.max(1000 / 120, this.refreshMs) : 1000 / 60;
+      // Both quality modes aim at the display's own rate, but never below 60: the picture is
+      // reduced until the frame time fits 120, and only when that is not enough does the guard
+      // settle for 60 without ever dropping frames on purpose.
+      const budget = Math.max(1000 / 120, Math.min(1000 / 60, this.refreshMs));
       const target = 1000 / budget;
-      // a machine that stays well under its frame rate loses the bloom before it loses its lines
-      if (this.phase !== "grid" && this.post.isOn && this.fps < target * 0.7) {
-        if ((this.postSlowT += 0.25) > 1.25) this.post.setEnabled(false);
+      // a machine that stays under its frame rate loses the bloom before it loses its lines
+      if (this.phase !== "grid" && this.post.isOn && this.fps < target * 0.85) {
+        if ((this.postSlowT += 0.25) > 0.75) this.post.setEnabled(false);
       } else if (this.postSlowT > 0) this.postSlowT = Math.max(0, this.postSlowT - 0.25);
       // A machine that stays under its frame rate gives up shadow resolution before it gives up
       // shadows: the map is reallocated once at 1024 and every material keeps its program.
@@ -749,8 +759,10 @@ export class Race {
           this.stableSeconds = 0;
           // a badly missed frame rate is corrected in bigger steps, so the picture settles on
           // something smooth within a couple of seconds instead of creeping down
-          const step = this.fps < target * 0.7 ? 256 : this.fps < target * 0.85 ? 128 : 64;
-          const floor = this.opts.perf ? 640 : 720;
+          const step = this.fps < target * 0.6 ? 320 : this.fps < target * 0.8 ? 192 : 96;
+          // High quality keeps its floor low enough that 60 fps is reachable on a weaker GPU:
+          // the resolution falls first, the frame rate is what the eye actually notices.
+          const floor = this.opts.perf ? 640 : 540;
           if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
         } else if (this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
           if (++this.stableSeconds >= 8 && this.lines < this.lineCap) {
@@ -1062,7 +1074,23 @@ export class Race {
       if (c.pit === "in") vT = Math.min(vT, Math.sqrt(2 * 8 * Math.max(0, toBox)) + 0.3);
       if (c.v < vT) c.v = Math.min(vT, c.v + accelLimit(c.v) * dt);
       else c.v = Math.max(vT, c.v - brakeLimit(c.v) * 0.8 * dt);
-      if (c.pit === "out" && rel >= P.sOut) { c.pit = "none"; c.laneOff = c.d - tr.sample(tr.raceD, c.s); }
+      if (c.pit === "out" && rel >= P.sOut) {
+        // 피트 레인을 벗어나는 순간 차를 트랙 방향으로 바로 세운다. 레인에서 옆으로 붙이느라
+        // 쌓인 각도(psi)를 그대로 물려주면 차가 20~30° 틀어진 채 트랙에 나와 좌우로 흔들리고
+        // 벽을 스쳤다. 각도·조향·옆 속도를 모두 지우고, 보간이 한 프레임 튀지 않도록
+        // 이전 상태도 같이 맞춘다.
+        c.pit = "none";
+        c.psi = 0;
+        c.steer = 0;
+        c.kYaw = 0;
+        c.vd = 0;
+        c.bump = 0;
+        c.d = Math.max(-hw + 1.5, Math.min(hw - 1.5, c.d));
+        c.laneOff = c.d - tr.sample(tr.raceD, c.s);
+        c.prevS = c.s;
+        c.prevD = c.d;
+        c.prevPsi = 0;
+      }
       c.throttle = c.v < vT - 0.3 ? 1 : 0;
       c.brake = c.v > vT + 0.3 ? 1 : 0;
     }
@@ -1092,8 +1120,9 @@ export class Race {
     const dDot = dt > 1e-6 ? (c.d - c.dPrev) / dt : 0;
     const wantPsi = Math.atan2(dDot, Math.max(c.v, 16));
     c.psi += (wantPsi - c.psi) * Math.min(1, dt * 6);
-    c.psi = Math.max(-0.5, Math.min(0.5, c.psi));
-    c.steer = Math.max(-0.7, Math.min(0.7, -tr.sample(tr.raceK, c.s + 8) * 9 - c.psi * 1.05));
+    // 레인 안에서는 각도를 작게 유지한다: 출구에서 차가 옆으로 누운 채 나오지 않게.
+    c.psi = Math.max(-0.22, Math.min(0.22, c.psi));
+    c.steer = Math.max(-0.35, Math.min(0.35, -tr.sample(tr.raceK, c.s + 8) * 9 - c.psi * 1.05));
     c.vd = 0;
     c.bump = 0;
   }
