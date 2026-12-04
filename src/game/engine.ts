@@ -17,7 +17,6 @@ export type RaceOptions = {
   laps: number;
   gridSlot: number; // 0 = pole
   difficulty: Level;
-  assist: boolean;
   tire: Compound;
   driver: string; // the player's seat: a driver code from DRIVERS
   startHour: number; // local time at the lights, 0..24
@@ -69,7 +68,7 @@ type Car = {
   throttle: number;
   brake: number;
   drs: boolean; // the rear wing is open; a rival works its own out from the zone it is in
-  skill: number;
+  pace: Float32Array;
   style: "attack" | "defend" | "balanced";
   moveUntil: number;
   nextDefense: number;
@@ -189,15 +188,13 @@ export function fmtTime(t: number) {
 const STEER_BITE = 1.80;
 const MAX_STEER_CURVATURE = 0.185; // about a 5.4 m radius at low speed
 
-function playerLateralLimit(speed: number, assist = 0) {
+function playerLateralLimit(speed: number) {
   // Give the player more front-end grip through the corners: the biggest gain in the slow ones
   // (hairpins, chicanes) and a smaller one in the medium-speed bends, tapering back as speed
   // rises so small corrections still feel controlled on fast straights.
   const slow = 1 - Math.max(0, Math.min(1, (speed - 18) / 32));
   const highSpeed = Math.max(0, Math.min(1, (speed - 55) / 35));
-  // A camera or a phone gives less lock than a wheel, so those modes get a little more of the
-  // grip the tyres really have: mostly in the slow corners, where turning was the hardest.
-  return latLimit(speed) * (1.12 + 0.06 * slow - 0.03 * highSpeed + assist * (0.10 + 0.06 * slow));
+  return latLimit(speed) * (1.12 + 0.06 * slow - 0.03 * highSpeed);
 }
 const SPRAY_C = new THREE.Color(), SPRAY_W = new THREE.Color(0.9, 0.92, 0.95);
 // Apex GP (F1 The Movie) puts a little more straight-line speed on the car than the rest of the grid
@@ -207,9 +204,7 @@ const speedCap = (team: number, drs: boolean) =>
   TEAMS[team]?.id === "apex" ? (drs ? TOP_SPEED_DRS : TOP_SPEED) : drs ? RIVAL_TOP_DRS : RIVAL_TOP;
 export class Race {
   track: Track;
-  // cornerAssist: 0..1, how much the corner line the car learned helps the driver. It is only
-  // raised for the camera and the touch screen, where full lock is hardest to give in time.
-  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: false, steerAssist: false, drs: false, cornerAssist: 0 };
+  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: false, drs: false };
   phase: Hud["phase"] = "grid";
   onHud?: (h: Hud) => void;
   onLap?: (lap: LapEntry) => void;
@@ -319,7 +314,7 @@ export class Race {
   private pitNext: Compound = "medium";
   private sparks: Sparks;
   // when each pair of cars last touched: one contact must land one impulse, not one per step
-  private contactPairT = new Map<string, number>();
+  private contactPairT = new Float64Array(0);
   private camYaw = 0;
   private tSec = 0;
   // picture quality: the scene is drawn at a fixed line count whatever the window size, so the
@@ -513,6 +508,7 @@ export class Race {
     let ai = 0;
     let player!: Car;
     const slots = rivals.length + 1;
+    this.contactPairT = new Float64Array(slots * slots).fill(-9);
     const gridSlot = solo ? 0 : Math.max(0, Math.min(slots - 1, this.opts.gridSlot));
     for (let slot = 0; slot < slots; slot++) {
       const isPlayer = slot === gridSlot;
@@ -528,7 +524,7 @@ export class Race {
         s: s0, d: d0, v: 0, psi: 0, steer: 0, throttle: 0, brake: 0, drs: false,
         prevS: s0, prevD: d0, prevPsi: 0, heave: 0, heaveV: 0,
         style: (["attack", "defend", "balanced"] as const)[drv.num % 3], moveUntil: 0, nextDefense: 0,
-        skill: isPlayer ? 1 : skills[ai], laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), targetV: 0, latV: 0, react: 0.15 + Math.random() * 0.35,
+        pace: isPlayer ? this.track.vProfile : this.track.paceProfile(skills[ai]), laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), targetV: 0, latV: 0, react: 0.15 + Math.random() * 0.35,
         lapStart: 0, lastLap: 0, bestLap: Infinity, laps: 0, sectorStart: 0, sector: 0, sectors: ["none", "none", "none"], bestSectors: [Infinity, Infinity, Infinity], sectorTimes: [0, 0, 0],
         finished: 0, rig, wheelRot: 0, dPrev: 0, bump: 0, started: false,
         compound: isPlayer ? this.opts.tire : this.aiStartTire(), wear: 0, pit: "none", pitT: 0, pitBox: this.track.pit.boxes[team], pitS0: 0, pitD0: 0, pitNext: "medium", pitWant: false, stops: 0,
@@ -1298,7 +1294,6 @@ export class Race {
     const gripMul = surfaceGrip * tg * tb * dg * wg;
     if (this.autopilot || this.apLog) { this.apStat.offT += off ? dt : 0; (window as any).__ap = { ...this.apStat, s: c.s, v: c.v, t: this.raceTime }; }
     let { steer, throttle, brake } = this.input;
-    const cornerAssist = Math.max(0, Math.min(1, this.input.cornerAssist));
     if (this.autopilot) {
       const look = 6 + c.v * 0.35;
       const dGoal = tr.sample(tr.raceD, c.s + look);
@@ -1307,9 +1302,6 @@ export class Race {
       const kMaxA = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v)) / v2a);
       steer = Math.max(-1, Math.min(1, -kWant / kMaxA));
     } else if (this.human && this.phase === "racing") steer = this.humanSteer(c, dt);
-    // Camera and touch drivers cannot always wind on full lock in time. The car adds the lock it
-    // learned from the racing line through this corner, on top of the driver's own input.
-    if (!this.autopilot && this.phase === "racing" && cornerAssist > 0) steer = this.learnedCornerSteer(c, steer, cornerAssist);
     if (this.input.auto) {
       // with the wing open the assist aims a little higher too, so DRS is worth a real gain even
       // when the driver lets the car do the throttle
@@ -1348,7 +1340,7 @@ export class Race {
     const v2 = Math.max(c.v * c.v, 1);
     // Full lock asks for a tighter arc and the tyres below allow more of it, so turning the
     // hands in a corner actually turns the car instead of running wide.
-    const lateralLimit = playerLateralLimit(c.v, cornerAssist);
+    const lateralLimit = playerLateralLimit(c.v);
     const kMax = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * lateralLimit) / v2);
     const turnIn = Math.min(1, Math.abs(steer) / 0.55);
     // The lane-keeping term that used to sit here fed the car's own yaw back into the steering.
@@ -1429,26 +1421,6 @@ export class Race {
     c.bump = rimEdge > -0.15 && rimEdge < 1.5 ? 1 : 0;
   }
 
-  // The racing line an F1 driver takes through the corner, read a little way ahead of the nose:
-  // the same line the computer cars follow. When the driver's wheel is short of it, a share of
-  // the missing lock is added. It never takes lock away, so a deliberate correction still wins.
-  private learnedCornerSteer(c: Car, steer: number, assist: number) {
-    const tr = this.track;
-    const look = 9 + c.v * 0.32;
-    const dGoal = tr.sample(tr.raceD, c.s + look);
-    const kWant = tr.sample(tr.raceK, c.s + look * 0.5) + ((dGoal - c.d) * 1.6) / (look * look) - (c.psi * 1.8) / look;
-    // a straight needs no help: the driver's own small corrections stay the driver's
-    if (Math.abs(kWant) < 1 / 400) return steer;
-    const v2 = Math.max(c.v * c.v, 1);
-    const kMax = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v, assist)) / v2);
-    const want = Math.max(-1, Math.min(1, -kWant / kMax));
-    const miss = want - steer;
-    // how much of the missing lock is given back: a small nudge in a real corner, so the hands
-    // stay in charge of the wheel instead of the car steering itself
-    const help = Math.min(1, Math.abs(want) * 2.2) * 0.16 * assist;
-    return steer + Math.max(-0.2, Math.min(0.2, miss * help));
-  }
-
   private humanSteer(c: Car, dt: number) {
     const tr = this.track;
     const look = 12 + c.v * 0.55;
@@ -1480,7 +1452,7 @@ export class Race {
     const relS = tr.rel(c.s);
     c.drs = this.phase === "racing" && this.rainRate <= 0.13 && this.wetness <= 0.23 && c.pit === "none" && !c.broken.rw &&
       tr.drsZones.some((z) => ((relS - z.a) % tr.length + tr.length) % tr.length < z.len);
-    let target = tr.sample(tr.paceProfile(c.skill), c.s + 5 + c.v * 0.05) * gripPace * 1.008 * (c.drs ? 1.03 : 1);
+    let target = tr.sample(c.pace, c.s + 5 + c.v * 0.05) * gripPace * 1.008 * (c.drs ? 1.03 : 1);
     // off the racing line the corner is tighter: a car going round another lifts a little
     target *= 1 - Math.min(0.045, Math.abs(c.laneOff) * Math.abs(tr.sample(tr.raceK, c.s + 10)) * 0.55);
     if (c.finished) target *= 0.6;
@@ -1604,9 +1576,9 @@ export class Race {
       const withPlayer = A.player || B.player;
       // rivals bump each other more than real drivers would; let those touches cost less
       const hurtK = withPlayer ? 1 : 0.3;
-      const pairKey = A.idx < B.idx ? `${A.idx}:${B.idx}` : `${B.idx}:${A.idx}`;
-      const fresh = this.raceTime - (this.contactPairT.get(pairKey) ?? -9) > 0.35;
-      if (fresh) this.contactPairT.set(pairKey, this.raceTime);
+      const pairKey = a * cars.length + b;
+      const fresh = this.raceTime - this.contactPairT[pairKey] > 0.35;
+      if (fresh) this.contactPairT[pairKey] = this.raceTime;
       let hard = 0;
       if (penD < penS * 0.5) {
         // side by side: shove apart sideways, twitch the heading, rock the bodies
@@ -1655,9 +1627,9 @@ export class Race {
         }
         hard = 1 + hit * 0.5;
       }
-      if (fresh || !withPlayer) {
-        const q = tr.pos((A.s + tr.rel(B.s - A.s) / 2), (A.d + B.d) / 2);
-        if (fresh) this.sparks.emit(q.x, q.y + 0.3, q.z, Math.min(36, Math.round(6 + hard * 10)), -q.hx, -q.hz, 4);
+      if (fresh) {
+        const q = tr.pos(A.s + tr.rel(B.s - A.s) / 2, (A.d + B.d) / 2, this.tmp);
+        this.sparks.emit(q.x, q.y + 0.3, q.z, Math.min(36, Math.round(6 + hard * 10)), -q.hx, -q.hz, 4);
       }
       if (withPlayer && fresh) {
         this.shake = Math.max(this.shake, Math.min(1, 0.3 + hard * 0.25));
@@ -1841,10 +1813,10 @@ export class Race {
       const lm = c.rig.light.material as THREE.MeshStandardMaterial;
       const warning = this.sky.dark > 0.5 || this.sky.rain > 0.001;
       const pulse = (this.tSec * 2 + c.idx * 0.13) % 1 < 0.45;
-      lm.emissiveIntensity = warning && pulse ? 12 + this.sky.dark * 10 : 0;
+      lm.emissiveIntensity = warning && pulse ? 12 + this.sky.dark * 17 : 0;
       const glow = c.rig.lightGlow.material as THREE.MeshBasicMaterial;
-      c.rig.lightGlow.scale.set(1 + this.sky.dark * 0.3, 1, 1);
-      glow.opacity = Math.min(0.9, Math.max(0, lm.emissiveIntensity - 1.2) / 6);
+      c.rig.lightGlow.scale.set(1 + this.sky.dark * 0.48, 1, 1);
+      glow.opacity = warning && pulse ? 0.78 + 0.20 * this.sky.dark : 0;
       c.rig.lightGlow.visible = glow.opacity > 0.02;
     }
   }
@@ -1852,7 +1824,7 @@ export class Race {
   // The mirror is not a picture of the car: it is the road behind, drawn through a narrow lens
   // into the top centre of the canvas. Scissoring keeps it to that one rectangle and costs no
   // extra texture or read-back — the scene is simply drawn a second time, clipped.
-  private renderMirror(root: THREE.Object3D, fwd: THREE.Vector3) {
+  private renderMirror(root: THREE.Object3D, fwd: THREE.Vector3, refresh: boolean, now: number) {
     const r = this.renderer, cv = r.domElement;
     // A renderer viewport is given in CSS pixels and multiplied by the pixel ratio by three
     // itself. Handing it the drawing buffer's size scaled the picture a second time, which is
@@ -1861,19 +1833,12 @@ export class Race {
     if (!W || !H || !this.mirrorRT) return;
     const mw = Math.round(W * 0.22), mh = Math.round(mw / 3.4);
     const x = Math.round((W - mw) / 2), y = H - mh - Math.round(H * 0.012);
-    const m = this.mirrorCam;
-    m.position.set(root.position.x - fwd.x * 0.34, root.position.y + 1.2, root.position.z - fwd.z * 0.34);
-    m.lookAt(root.position.x - fwd.x * 60, root.position.y + 1.0, root.position.z - fwd.z * 60);
-    m.aspect = mw / mh;
-    m.updateProjectionMatrix();
-    // the mirror scene itself is redrawn every other frame: the picture in the mirror stays, only the
-    // cars behind move at 60 a second, which the eye cannot tell from the main picture
-    // A whole second pass of the scene is the most expensive thing in a corner. The mirror is a
-    // narrow strip in the middle of the screen, so 30 a second (20 when the frame rate is already
-    // short) is indistinguishable from 60, and it costs a fraction of it.
-    const mirrorHz = this.fps > 0 && this.fps < 70 ? 20 : 30;
-    const now = performance.now();
-    if (now - this.mirrorTime >= 1000 / mirrorHz - 0.5) {
+    if (refresh) {
+      const m = this.mirrorCam;
+      m.position.set(root.position.x - fwd.x * 0.34, root.position.y + 1.2, root.position.z - fwd.z * 0.34);
+      m.lookAt(root.position.x - fwd.x * 60, root.position.y + 1.0, root.position.z - fwd.z * 60);
+      m.aspect = mw / mh;
+      m.updateProjectionMatrix();
       this.mirrorTime = now;
       const target = r.getRenderTarget();
       const scissor = r.getScissorTest();
@@ -1996,13 +1961,18 @@ export class Race {
     const shadowHz = this.opts.perf || this.workMs > 10.5 ? 40 : 60;
     const shadowNow = performance.now();
     this.renderer.shadowMap.autoUpdate = false;
-    if (shadowNow - this.shadowAt >= 1000 / shadowHz - 0.5) {
+    const showMirror = hasMirror(mode);
+    const mirrorHz = this.fps > 0 && this.fps < 70 ? 20 : 30;
+    const refreshMirror = showMirror && shadowNow - this.mirrorTime >= 1000 / mirrorHz - 0.5;
+    const shadowAge = shadowNow - this.shadowAt;
+    const shadowInterval = 1000 / shadowHz;
+    if (shadowAge >= shadowInterval - 0.5 && (!refreshMirror || shadowAge >= shadowInterval * 2)) {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowAt = shadowNow;
     }
     this.post.render(this.scene, cam);
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
-    if (hasMirror(mode)) this.renderMirror(root, fwd);
+    if (showMirror) this.renderMirror(root, fwd, refreshMirror, shadowNow);
     // night: the floodlights, the boards and the wet road bloom harder, which is what makes a
     // dark race read as floodlit instead of flat grey
     this.post.setNight(this.sky.dark);

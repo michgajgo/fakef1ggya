@@ -152,8 +152,13 @@ export class Track {
   // lap distance folded around the start line: -L/2 .. L/2
   rel(s: number) {
     const L = this.length;
-    let m = ((s % L) + L) % L;
-    if (m > L / 2) m -= L;
+    // Nearby cars use the same lap distance in most comparisons, including across the start line.
+    // Only a gap of more than a lap needs a remainder operation.
+    const half = L / 2;
+    if (s > -half && s <= half) return s;
+    let m = s > -L && s < L ? s : s % L;
+    if (m <= -half) m += L;
+    else if (m > half) m -= L;
     return m;
   }
 
@@ -203,10 +208,12 @@ export class Track {
 
   idx(s: number) {
     const L = this.length;
-    const m = ((s % L) + L) % L;
+    let m = s >= 0 && s < L ? s : s % L;
+    if (m < 0) m += L;
     const f = m / this.step;
-    const i = Math.floor(f) % this.n;
-    return { i, j: (i + 1) % this.n, t: f - Math.floor(f) };
+    const base = Math.floor(f);
+    const i = base === this.n ? 0 : base;
+    return { i, j: i + 1 === this.n ? 0 : i + 1, t: f - base };
   }
   sample(arr: Float32Array, s: number) {
     const { i, j, t } = this.idx(s);

@@ -57,6 +57,7 @@ try {
       const begin = race.simulationTiming;
       for (let i = 0; i < fps * 3; i++) frame();
       const end = race.simulationTiming;
+      if (Math.abs(player.steer) > 1e-6) throw new Error("Neutral steering input turned the wheel");
       const result = { speed: player.v * 3.6, distance: player.s - initialS,
         rate: end.stepHz, steps: end.steps - begin.steps, lost: end.droppedSeconds - begin.droppedSeconds };
       player.s = race.track.drsZones[0].a + 5;
@@ -75,9 +76,10 @@ try {
     return result;
   };
 
-  for (const rate of [120, 500]) {
+  {
+    const rate = 500;
     const results = [];
-    for (const fps of [30, 60, 144]) {
+    for (const fps of [30, 60, 120, 144]) {
       const result = await run(rate, fps);
       assert.equal(result.rate, rate);
       assert.equal(result.steps, 3 * rate);
@@ -90,7 +92,7 @@ try {
       assert(Math.abs(result.distance - results[0].distance) < 0.2, "distance varies with display cadence");
     }
   }
-  assert.equal((await run(500, 60, "&room=ABC123&name=Test")).rate, 120);
+  assert.equal((await run(500, 60, "&room=ABC123&name=Test")).rate, 500);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

@@ -81,7 +81,6 @@ export default function RacePage() {
   const [muted, setMuted] = useState(false);
   const [vis, setVis] = useState<Pick<VisionState, "hands" | "source" | "gesture" | "drs" | "fps" | "lostFor" | "turn" | "quality">>({ hands: 0, source: "none", gesture: "none", drs: false, fps: 0, lostFor: 0, turn: 0, quality: { light: "ok", distance: null, twoHands: 0 } });
   const [runKey, setRunKey] = useState(0);
-  const [assist, setAssist] = useState(true);
   // team radio: say "박스 박스" to pit, "취소" to stay out; the engineer answers out loud
   const radioRef = useRef<TeamRadio | null>(null);
   if (!radioRef.current) radioRef.current = new TeamRadio();
@@ -131,7 +130,7 @@ export default function RacePage() {
     let race: Race | null = null, gone = false;
     loadTrack(meta.id).then((raw) => {
       if (gone) return;
-      race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, assist, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, mist: mistRef.current, practice, tt, perf, solo: inRoom, physicsHz }, raw, miniRef.current!);
+      race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, mist: mistRef.current, practice, tt, perf, solo: inRoom, physicsHz }, raw, miniRef.current!);
       // the race opens on the broadcast T-cam: airbox height behind the halo, nose and both front
       // tyres in frame, with the rear-view mirror at the top. C still cycles the other views.
       race.cameraMode = "tcam";
@@ -280,14 +279,8 @@ export default function RacePage() {
       checkTick.current(dt);
       // holding the brake at a standstill selects reverse, like a road car's automatic
       revHold = brk && !gas && r.playerSpeed < 0.4 ? revHold + dt : brk && revHold > 0.45 ? revHold : 0;
-      // On keys and touch the car is driven, not driven for you: no automatic throttle and no
-      // automatic steering, even with the assist setting on. That assist only helps the hands.
       const manual = control === "keyboard";
-      // With the camera there is no pedal to press, so the car always keeps its automatic
-      // throttle: the assist box then only changes how much steering help the hands get. Unchecking
-      // it used to leave a camera driver with a car that could not move at all. A touch screen is
-      // the same: the screen buttons steer and brake, the car drives itself, so a tablet never
-      // sits on the grid because there is no accelerator to hold.
+      // Camera and touch supply steering while the game manages speed.
       const touch = touchDrive.current;
       let steer = kSteer, throttle = gas ? 1 : 0, brake = brk ? 1 : 0, auto = !gas && (!manual || touch), reverse = revHold > 0.45;
       // Blend the tracker samples into a smooth wheel movement. Clearly tracked
@@ -323,8 +316,7 @@ export default function RacePage() {
           // the driver's own pedal (keys, touch or pad) is never overruled.
           if (r.playerSpeed > 2.5 && !gas && !padLive) { auto = false; throttle = 0; brake = Math.max(brake, 0.25); }
         }
-      } else if (!v?.ready && control === "keyboard" && !assist && !touch) {
-        auto = false;
+
       }
       if (reverse) auto = false;
       if (pad) {
@@ -354,10 +346,6 @@ export default function RacePage() {
       r.input.brake = brake;
       r.input.reverse = reverse;
       r.input.auto = auto;
-      r.input.steerAssist = assist && !manual && !(v?.ready && v.source === "none" && v.lostFor > 700);
-      // The camera and the touch screen get the corner line the car learned: full lock in a
-      // hairpin is the one thing a hand in front of a webcam or a thumb button cannot give.
-      r.input.cornerAssist = v?.ready ? (assist ? 0.55 : 0.3) : touch ? (assist ? 0.5 : 0.28) : 0;
       // DRS is held while the open hand is up, and the engine decides whether it may open.
       // The touch button writes its own flag, so a tap never steers the car (K is steering too).
       r.input.drs = !!(v?.ready && v.drs) || !!k.DRS || (control === "keyboard" && !!k.KeyD) || !!pad?.drs;
@@ -375,7 +363,7 @@ export default function RacePage() {
     raf = requestAnimationFrame(tick);
     return () => { cancelAnimationFrame(raf); window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assist, control]);
+  }, [control]);
 
   useEffect(() => { raceRef.current?.audio?.mute(muted); }, [muted]);
 
@@ -659,7 +647,7 @@ export default function RacePage() {
   }, []);
   const uiScale = vp.w ? Math.max(0.72, Math.min(1, vp.w / 1700, vp.h / 1000)) : 1;
 
-  const view = { COMPOUNDS, LEVELS, WEATHER, allReady, assist, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, mist, setMistLevel, setRainLevel, vis, visionRef, voiceCheck, voiceTest, vp, weather };
+  const view = { COMPOUNDS, LEVELS, WEATHER, allReady, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, mist, setMistLevel, setRainLevel, vis, visionRef, voiceCheck, voiceTest, vp, weather };
   return (
     <RaceCtx.Provider value={view}>
       <RaceView />

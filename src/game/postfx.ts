@@ -64,6 +64,11 @@ export class PostFX {
       samples,
     });
     this.composer = new EffectComposer(renderer, target);
+    // Only the scene buffer carries geometry. The output pass writes into the other buffer,
+    // and the final grade presents it. Those two swaps return the scene buffer to readBuffer.
+    // The output pass shades a full-screen triangle, so resolving MSAA and depth here is wasted.
+    this.composer.writeBuffer.samples = 0;
+    this.composer.writeBuffer.depthBuffer = false;
     this.composer.addPass(new RenderPass(scene, camera));
     // only the genuinely hot things bloom: a sunlit white wall sits around 1.0 in linear light, so
     // the threshold is set well above it and only glints, lamps and the sun disc catch

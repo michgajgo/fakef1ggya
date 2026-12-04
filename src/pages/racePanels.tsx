@@ -10,7 +10,7 @@ import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, MicIcon, PracticeResul
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RacePanels() {
   const c = useContext(RaceCtx);
-  const { LEVELS, WEATHER, allReady, assist, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
+  const { LEVELS, WEATHER, allReady, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
   const rainLevel = weather === "rain" ? 1 : weather === "drizzle" ? 0.45 : 0;
   // a finger on any screen button is touch driving: from then on the car accelerates itself
   const touched = (e: TouchEvent) => { e.preventDefault(); touchDrive.current = true; };
@@ -336,10 +336,7 @@ export function RacePanels() {
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>타이어는 달릴수록 닳아 코너에서 미끄러져요. 레이스 중 피트 인(P 키, 화면 버튼, “박스 박스”)으로 바꿀 수 있어요. 부서진 윙도 그때 갈아요.</p>
                 </fieldset>
-                <label className="flex items-start gap-2">
-                  <input type="checkbox" checked={assist} onChange={(e) => setAssist(e.target.checked)} className="mt-1 h-4 w-4 accent-[#e10600]" />
-                  <span style={{ wordBreak: "keep-all" }}>주행 보조: 자동 가속·감속과 직선 차로 유지. 코너 조향은 직접 해요</span>
-                </label>
+                <p className="text-xs text-[#8a93a6]">핸들은 직접 조종해요. 카메라·터치 조작에서는 속도를 자동으로 조절해요.</p>
                 <div>
                   <label className={`flex items-start gap-2 ${radioStatus === "unsupported" ? "opacity-60" : ""}`}>
                     <input type="checkbox" checked={radioOn} disabled={radioStatus === "unsupported"} onChange={(e) => setRadioOn(e.target.checked)} className="mt-1 h-4 w-4 accent-[#e10600]" />
