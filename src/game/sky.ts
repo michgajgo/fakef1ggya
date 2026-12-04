@@ -170,8 +170,8 @@ export function applyWeather(out: SkyState, w: Weather, rain = WEATHER[w].rain, 
   // hazy and the next is a proper pea-souper where the car in front fades out.
   if (rain > 0.02 && mist > 0) {
     const m = mist * Math.min(1, 0.45 + 0.55 * rain);
-    out.fogNear = Math.max(40, out.fogNear * (1 - 0.58 * m));
-    out.fogFar = Math.max(120, out.fogFar * (1 - 0.72 * m));
+    out.fogNear = Math.max(35, out.fogNear * (1 - 0.70 * m));
+    out.fogFar = Math.max(90, out.fogFar * (1 - 0.82 * m));
     // Thick mist is not a dark haze: it washes the whole horizon toward a pale grey, the way a
     // real fog bank does. Kept dimmer at night so the floodlights still read.
     if (m > 0.4) {

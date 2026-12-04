@@ -198,13 +198,13 @@ export default function Home() {
   return (
     <main className="surface-light min-h-screen text-white">
       {/* 기본 배경화면: APXGP 사진 */}
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#0b0d10]/45">
-        <img src={`${import.meta.env.BASE_URL}wallpaper-apxgp.webp`} alt="" className="wallpaper-image absolute inset-0 h-full w-full object-cover object-center opacity-65" />
-        <div className="wallpaper-shade absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(11,13,16,0.22) 0%, rgba(11,13,16,0.32) 45%, rgba(11,13,16,0.46) 100%)" }} />
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#0b0d10]/40">
+        <img src={`${import.meta.env.BASE_URL}wallpaper-apxgp.webp`} alt="" className="wallpaper-image absolute inset-0 h-full w-full object-cover object-center opacity-55" />
+        <div className="wallpaper-shade absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(11,13,16,0.12) 0%, rgba(11,13,16,0.20) 45%, rgba(11,13,16,0.32) 100%)" }} />
       </div>
       <div className="relative z-10 mx-auto grid max-w-7xl gap-10 px-5 py-8 md:px-8 lg:grid-cols-[1.1fr_1fr] lg:py-12">
         <section className="lg:sticky lg:top-8 lg:self-start">
-          <div className="lg flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
             <img src={`${import.meta.env.BASE_URL}profile.png`} alt="게임 프로필" className="h-11 w-11 shrink-0 rounded-lg border border-white/10 object-cover" />
             <div className="whitespace-nowrap font-display text-2xl font-bold tracking-tight md:text-4xl">에쁘 <span className="text-[#e10600]">1</span> 시뮬 ㅠㅠㅠ</div>
             <div className="text-sm text-[#8a93a6]">카메라 핸들 F1</div>
