@@ -580,7 +580,7 @@ function textTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) =
 
 // Paint with the livery drawn in the shader from the body's own coordinates:
 // carbon below the sidepod line, an accent sweep, spine stripe, nose tip, team name and number.
-function liveryMaterial(primary: string, secondary: string, team: string, num: number, alt: string | null) {
+function liveryMaterial(primary: string, secondary: string, team: string, num: number, alt: string | null, cheap = false) {
   const ink = lum(primary) > 0.62 ? "#15161a" : "#ffffff";
   const decal = textTexture(512, 96, (g) => {
     g.fillStyle = ink;
@@ -596,7 +596,11 @@ function liveryMaterial(primary: string, secondary: string, team: string, num: n
     g.textBaseline = "middle";
     g.fillText(String(num), 64, 68, 124);
   });
-  const m = new THREE.MeshPhysicalMaterial({ color: primary, roughness: 0.24, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.07, envMapIntensity: 1.0 });
+  // Rivals use the cheaper standard shader. Clearcoat is only worth its cost on the car the
+  // camera is sitting on; in a pack of twenty it was the most expensive surface on the screen.
+  const m = cheap
+    ? new THREE.MeshStandardMaterial({ color: primary, roughness: 0.24, metalness: 0.32, envMapIntensity: 1.0 })
+    : new THREE.MeshPhysicalMaterial({ color: primary, roughness: 0.24, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.07, envMapIntensity: 1.0 });
   const uniforms = {
     uSecond: { value: new THREE.Color(secondary) },
     uThird: { value: new THREE.Color(0x121316) },
@@ -704,10 +708,18 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const g = carGeometry();
   const m = sharedMat();
   const second = seat === 1;
-  const paint = liveryMaterial(team.primary, team.secondary, team.livery ?? team.name, num, second ? team.accent : null);
-  const plain = new THREE.MeshPhysicalMaterial({ color: team.primary, roughness: 0.24, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.07, envMapIntensity: 1.0, side: THREE.DoubleSide });
-  const accent = new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.secondary, roughness: 0.26, metalness: 0.28, clearcoat: 1, clearcoatRoughness: 0.09, envMapIntensity: 1.0, side: THREE.DoubleSide });
-  const helmet = new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.helmet, roughness: 0.22, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05 });
+  // the clearcoat paint is kept for the player's car only: a field of twenty clearcoat cars is
+  // what made a pack cost more than a lone lap
+  const paint = liveryMaterial(team.primary, team.secondary, team.livery ?? team.name, num, second ? team.accent : null, !player);
+  const plain: THREE.Material = player
+    ? new THREE.MeshPhysicalMaterial({ color: team.primary, roughness: 0.24, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.07, envMapIntensity: 1.0, side: THREE.DoubleSide })
+    : new THREE.MeshStandardMaterial({ color: team.primary, roughness: 0.24, metalness: 0.32, envMapIntensity: 1.0, side: THREE.DoubleSide });
+  const accent: THREE.Material = player
+    ? new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.secondary, roughness: 0.26, metalness: 0.28, clearcoat: 1, clearcoatRoughness: 0.09, envMapIntensity: 1.0, side: THREE.DoubleSide })
+    : new THREE.MeshStandardMaterial({ color: second ? team.accent : team.secondary, roughness: 0.26, metalness: 0.28, envMapIntensity: 1.0, side: THREE.DoubleSide });
+  const helmet: THREE.Material = player
+    ? new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.helmet, roughness: 0.22, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05 })
+    : new THREE.MeshStandardMaterial({ color: second ? team.accent : team.helmet, roughness: 0.22, metalness: 0.1 });
   const stripe = new THREE.MeshStandardMaterial({ color: second ? team.secondary : team.primary, roughness: 0.3 });
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -803,6 +815,9 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     add(spin, g.steering.screen, new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), false);
   } else add(spin, g.steering.screen, m.screenOff, false);
   body.add(wheel);
+  // only the car the camera can sit inside needs its steering wheel: nineteen rivals' wheels are
+  // three draws each that no camera in the game ever sees
+  if (!player) wheel.visible = false;
 
   const wheels: THREE.Group[] = [];
   const steer: THREE.Group[] = [];

@@ -346,6 +346,9 @@ export default function RacePage() {
       r.input.reverse = reverse;
       r.input.auto = auto;
       r.input.steerAssist = assist && !manual && !(v?.ready && v.source === "none" && v.lostFor > 700);
+      // The camera and the touch screen get the corner line the car learned: full lock in a
+      // hairpin is the one thing a hand in front of a webcam or a thumb button cannot give.
+      r.input.cornerAssist = v?.ready ? (assist ? 1 : 0.55) : touch ? (assist ? 0.9 : 0.5) : 0;
       // DRS is held while the open hand is up, and the engine decides whether it may open.
       // The touch button writes its own flag, so a tap never steers the car (K is steering too).
       r.input.drs = !!(v?.ready && v.drs) || !!k.DRS || (control === "keyboard" && !!k.KeyD) || !!pad?.drs;

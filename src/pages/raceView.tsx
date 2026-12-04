@@ -107,14 +107,14 @@ export function RaceView() {
 
       {/* timing tower: broadcast style, dark rows, red leader, white player row */}
       <div className={`pointer-events-none absolute left-0 top-[3.5rem] hidden max-h-[calc(100dvh-4.5rem)] w-[12rem] overflow-hidden text-xs shadow-[0_14px_34px_rgba(0,0,0,0.55)] ${practice || inRoom ? "" : "md:block"}`}>
-        <div className="flex items-stretch justify-between bg-[#0b0c10]/95 px-2 py-1.5">
+        <div className="flex items-stretch justify-between bg-[#0b0c10]/80 px-2 py-1.5">
           <span className="font-display text-[13px] font-black italic leading-none tracking-tight">에쁘 <span className="text-[#e10600]">1</span></span>
           <span className="self-center text-[10px] font-semibold uppercase tracking-[0.16em] text-[#aab2c3]">
             {tt ? "타임 트라이얼" : practice ? "연습" : <>LAP {hud?.lap ?? 1}/{laps}</>}
           </span>
         </div>
         {towerRows(hud?.tower ?? [], player).map(({ t, k, gap }) => (
-          <div key={t.code + k} className={`flex items-center gap-1.5 border-b border-black/50 px-1.5 py-[1.5px] leading-[1.4] ${t.player ? "bg-white text-[#0d0f14]" : k === 0 ? "bg-[#e10600] text-white" : "bg-[#0e1014]/88 text-white"} ${gap ? "border-t border-dashed border-white/25" : ""}`}>
+          <div key={t.code + k} className={`flex items-center gap-1.5 border-b border-black/50 px-1.5 py-[1.5px] leading-[1.4] ${t.player ? "bg-white text-[#0d0f14]" : k === 0 ? "bg-[#e10600] text-white" : "bg-[#0e1014]/72 text-white"} ${gap ? "border-t border-dashed border-white/25" : ""}`}>
             <span className="w-5 text-center font-display text-[11px] font-bold tabular-nums">{k + 1}</span>
             <span className="h-3.5 w-[3px] rounded-sm" style={{ background: `linear-gradient(${t.color} 55%, ${t.color2} 55%)` }} />
             <span className="w-9 font-display font-bold">{t.code}</span>
@@ -125,7 +125,7 @@ export function RaceView() {
 
       {/* driver card, bottom left over the minimap: position, name, tyre, gap, sectors */}
       {hud && phase !== "grid" && (
-        <div className="pointer-events-none absolute left-2 bottom-[calc(12.6rem+env(safe-area-inset-bottom))] hidden w-[13.5rem] overflow-hidden bg-[#0b0c10]/88 shadow-[0_10px_28px_rgba(0,0,0,0.5)] md:block [@media(max-height:640px)]:hidden">
+        <div className="pointer-events-none absolute left-2 bottom-[calc(12.6rem+env(safe-area-inset-bottom))] hidden w-[13.5rem] overflow-hidden bg-[#0b0c10]/72 shadow-[0_10px_28px_rgba(0,0,0,0.5)] md:block [@media(max-height:640px)]:hidden">
           <div className="flex items-stretch border-b border-white/10">
             <div className="grid w-8 place-items-center bg-white/12 font-display text-base font-bold tabular-nums">{hud.position}</div>
             <div className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1">

@@ -904,7 +904,11 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     }
     const tufts = new THREE.InstancedMesh(tg, keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide })), spots.length);
     spots.forEach((m, k) => tufts.setMatrixAt(k, m));
-    tufts.frustumCulled = false;
+    // one instanced draw covers the whole circuit, so before this every blade cluster on the map
+    // was submitted even when it stood behind the camera. The bounding sphere lets the verge that
+    // is in view be drawn and the rest be skipped.
+    tufts.computeBoundingSphere();
+    tufts.frustumCulled = true;
     tufts.name = "Verge grass";
     scene.add(tufts);
   }

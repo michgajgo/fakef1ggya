@@ -167,13 +167,15 @@ export function fmtTime(t: number) {
 const STEER_BITE = 1.80;
 const MAX_STEER_CURVATURE = 0.185; // about a 5.4 m radius at low speed
 
-function playerLateralLimit(speed: number) {
+function playerLateralLimit(speed: number, assist = 0) {
   // Give the player more front-end grip through the corners: the biggest gain in the slow ones
   // (hairpins, chicanes) and a smaller one in the medium-speed bends, tapering back as speed
   // rises so small corrections still feel controlled on fast straights.
   const slow = 1 - Math.max(0, Math.min(1, (speed - 18) / 32));
   const highSpeed = Math.max(0, Math.min(1, (speed - 55) / 35));
-  return latLimit(speed) * (1.10 + 0.05 * slow - 0.03 * highSpeed);
+  // A camera or a phone gives less lock than a wheel, so those modes get a little more of the
+  // grip the tyres really have: mostly in the slow corners, where turning was the hardest.
+  return latLimit(speed) * (1.10 + 0.05 * slow - 0.03 * highSpeed + assist * (0.10 + 0.06 * slow));
 }
 const SPRAY_C = new THREE.Color(), SPRAY_W = new THREE.Color(0.9, 0.92, 0.95);
 // Apex GP (F1 The Movie) puts a little more straight-line speed on the car than the rest of the grid
@@ -183,7 +185,9 @@ const speedCap = (team: number, drs: boolean) =>
   TEAMS[team]?.id === "apex" ? (drs ? TOP_SPEED_DRS : TOP_SPEED) : drs ? RIVAL_TOP_DRS : RIVAL_TOP;
 export class Race {
   track: Track;
-  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: true, steerAssist: true, drs: false };
+  // cornerAssist: 0..1, how much the corner line the car learned helps the driver. It is only
+  // raised for the camera and the touch screen, where full lock is hardest to give in time.
+  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: true, steerAssist: true, drs: false, cornerAssist: 0 };
   phase: Hud["phase"] = "grid";
   onHud?: (h: Hud) => void;
   onLap?: (lap: LapEntry) => void;
@@ -647,7 +651,7 @@ export class Race {
       const target = 1000 / budget;
       // a machine that stays well under its frame rate loses the bloom before it loses its lines
       if (this.phase !== "grid" && this.post.isOn && this.fps < target * 0.7) {
-        if ((this.postSlowT += 0.25) > 3) this.post.setEnabled(false);
+        if ((this.postSlowT += 0.25) > 1.25) this.post.setEnabled(false);
       } else if (this.postSlowT > 0) this.postSlowT = Math.max(0, this.postSlowT - 0.25);
       if (this.phase !== "grid") {
         if (this.workMs > budget * 0.92 || this.fps < target * 0.9) {
@@ -1074,6 +1078,7 @@ export class Race {
     const gripMul = (offRoad ? 0.74 : 1) * tg * tb * dg * wg;
     if (this.autopilot || this.apLog) { this.apStat.offT += off ? dt : 0; (window as any).__ap = { ...this.apStat, s: c.s, v: c.v, t: this.raceTime }; }
     let { steer, throttle, brake } = this.input;
+    const cornerAssist = Math.max(0, Math.min(1, this.input.cornerAssist));
     if (this.autopilot) {
       const look = 6 + c.v * 0.35;
       const dGoal = tr.sample(tr.raceD, c.s + look);
@@ -1082,6 +1087,9 @@ export class Race {
       const kMaxA = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v)) / v2a);
       steer = Math.max(-1, Math.min(1, -kWant / kMaxA));
     } else if (this.human && this.phase === "racing") steer = this.humanSteer(c, dt);
+    // Camera and touch drivers cannot always wind on full lock in time. The car adds the lock it
+    // learned from the racing line through this corner, on top of the driver's own input.
+    if (!this.autopilot && this.phase === "racing" && cornerAssist > 0) steer = this.learnedCornerSteer(c, steer, cornerAssist);
     if (this.input.auto) {
       // with the wing open the assist aims a little higher too, so DRS is worth a real gain even
       // when the driver lets the car do the throttle
@@ -1112,7 +1120,7 @@ export class Race {
     const v2 = Math.max(c.v * c.v, 1);
     // Full lock asks for a tighter arc and the tyres below allow more of it, so turning the
     // hands in a corner actually turns the car instead of running wide.
-    const lateralLimit = playerLateralLimit(c.v);
+    const lateralLimit = playerLateralLimit(c.v, cornerAssist);
     const kMax = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * lateralLimit) / v2);
     const turnIn = Math.min(1, Math.abs(steer) / 0.55);
     // The lane-keeping term that used to sit here fed the car's own yaw back into the steering.
@@ -1182,6 +1190,25 @@ export class Race {
       if (hit > 0.05 && c.v >= 0) { this.audio?.thud(0.2 + hit * 2); if (performance.now() - this.messageT > 2200 || this.message === "벽에 닿았어요") this.say("벽에 닿았어요"); if (this.autopilot || this.apLog) this.apStat.walls.push(Math.round(c.s % tr.length)); }
     }
     c.bump = Math.abs(c.d) > tr.hw - 0.2 && Math.abs(c.d) < tr.hw + 1.4 && tr.sample(tr.kappa, c.s) !== 0 ? 1 : 0;
+  }
+
+  // The racing line an F1 driver takes through the corner, read a little way ahead of the nose:
+  // the same line the computer cars follow. When the driver's wheel is short of it, a share of
+  // the missing lock is added. It never takes lock away, so a deliberate correction still wins.
+  private learnedCornerSteer(c: Car, steer: number, assist: number) {
+    const tr = this.track;
+    const look = 9 + c.v * 0.32;
+    const dGoal = tr.sample(tr.raceD, c.s + look);
+    const kWant = tr.sample(tr.raceK, c.s + look * 0.5) + ((dGoal - c.d) * 1.6) / (look * look) - (c.psi * 1.8) / look;
+    // a straight needs no help: the driver's own small corrections stay the driver's
+    if (Math.abs(kWant) < 1 / 400) return steer;
+    const v2 = Math.max(c.v * c.v, 1);
+    const kMax = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v, assist)) / v2);
+    const want = Math.max(-1, Math.min(1, -kWant / kMax));
+    const miss = want - steer;
+    // how much of the missing lock is given back: up to a third, only in a real corner
+    const help = Math.min(1, Math.abs(want) * 2.2) * 0.34 * assist;
+    return steer + Math.max(-0.35, Math.min(0.35, miss * help));
   }
 
   private humanSteer(c: Car, dt: number) {
@@ -1560,7 +1587,10 @@ export class Race {
     m.updateProjectionMatrix();
     // the mirror scene itself is redrawn every other frame: the picture in the mirror stays, only the
     // cars behind move at 60 a second, which the eye cannot tell from the main picture
-    const mirrorHz = this.opts.perf || (this.fps > 0 && this.fps < 64) ? 30 : 60;
+    // A whole second pass of the scene is the most expensive thing in a corner. The mirror is a
+    // narrow strip in the middle of the screen, so 30 a second (20 when the frame rate is already
+    // short) is indistinguishable from 60, and it costs a fraction of it.
+    const mirrorHz = this.fps > 0 && this.fps < 70 ? 20 : 30;
     const now = performance.now();
     if (now - this.mirrorTime >= 1000 / mirrorHz - 0.5) {
       this.mirrorTime = now;

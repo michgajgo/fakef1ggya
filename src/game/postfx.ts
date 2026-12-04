@@ -86,7 +86,10 @@ export class PostFX {
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(w, h);
     (this.grade.uniforms.uRes.value as THREE.Vector2).set(w * pixelRatio, h * pixelRatio);
-    this.bloom.setSize(w * pixelRatio, h * pixelRatio);
+    // Bloom is a blur: drawing it at 60% of the picture's pixels is invisible in the result and
+    // takes a large slice off the most expensive pass, which is what a corner or a pack of cars
+    // used to pay for.
+    this.bloom.setSize(w * pixelRatio * 0.6, h * pixelRatio * 0.6);
   }
 
   // a machine that cannot hold the frame rate loses the bloom before it loses its resolution
