@@ -188,7 +188,9 @@ export class Track {
     // A longer pit entry (70 m of open lane before the wall starts) gives the car room to merge
     // off the racing line smoothly instead of reaching the wall while it is still moving over.
     const pit = { side, sIn, sOut, wallA: sIn + 70, wallB: sOut - 50, dWall: hw + 2.5, dFast: hw + 5.5, dBox: hw + 8.8, dOuter, boxes: [] as number[] };
-    const boxA = sIn + 75, boxB = sOut - 75;
+    // 박스 줄을 입구 쪽으로 당겨 출구까지의 여유를 넓혔다: 마지막 박스에서도 출구 선까지
+    // 110m가 남아, 정지 후 가속하며 트랙으로 합류할 공간이 충분하다.
+    const boxA = sIn + 75, boxB = sOut - 110;
     for (let t = 0; t < BOXES; t++) pit.boxes.push(boxA + ((t + 0.5) * (boxB - boxA)) / BOXES);
     // open the run-off out to the back of the pit lane
     const w = side > 0 ? this.wallL : this.wallR;

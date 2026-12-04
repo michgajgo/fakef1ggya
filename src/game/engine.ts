@@ -359,6 +359,10 @@ export class Race {
   private mistSet: number | null = null;
   private rainRate = 0;
   private startRain = 0;
+  // 이 레이스에서 날씨가 바뀌는지, 바뀐다면 언제인지. 판마다 다르게 뽑되 서킷과 출발
+  // 시각으로 정해 두어 같은 방의 사람들은 같은 날씨를 본다.
+  private weatherChanges = true;
+  private weatherAt = 0;
   private surfaceWater = 0;
   private weatherStage = 0;
   private startsWet = false;
@@ -454,6 +458,18 @@ export class Race {
     this.startRain = WEATHER[this.weather].rain;
     this.rainRate = this.surfaceWater = this.startRain;
     this.startsWet = this.startRain > 0.05;
+    // 날씨는 판마다 다르다: 절반 남짓은 시작한 날씨 그대로 끝나고, 나머지는 한 번 바뀐다.
+    {
+      let diceSeed = 17;
+      for (const ch of meta.id) diceSeed = (diceSeed * 31 + ch.charCodeAt(0)) | 0;
+      diceSeed = (diceSeed + Math.round(opts.startHour * 60) * 13) | 0;
+      const dice = (k: number) => {
+        const x = Math.sin(diceSeed * 0.017 + k * 91.7) * 43758.5453;
+        return x - Math.floor(x);
+      };
+      this.weatherChanges = dice(1) < 0.55;
+      this.weatherAt = 18 + dice(2) * 55;
+    }
     this.mistSet = opts.mist ?? null;
     if (this.mistSet !== null) this.mist = this.mistSet;
     this.rain = new Rain(this.scene, opts.perf ? 2600 : 4600);
@@ -880,7 +896,9 @@ export class Race {
   private updateWeather(dt: number) {
     // The same circuit and starting weather give guests the same sequence in race time.
     const initialRain = this.startsWet;
-    const firstChange = Math.max(16, Math.min(58, this.track.length / 95));
+    // 어떤 레이스는 시작한 날씨 그대로 끝난다: 비가 오지도, 그치지도 않는다.
+    if (!this.weatherChanges) return;
+    const firstChange = Math.max(16, Math.min(120, this.weatherAt));
     const rainStops = initialRain ? firstChange : firstChange + 70;
     if (!initialRain && this.weatherStage === 0 && this.raceTime >= firstChange) {
       this.weatherStage = 1;
@@ -1038,9 +1056,11 @@ export class Race {
 
   // Where the pit-out merge finishes: 50 m after the pit exit line, but never so close that the
   // car has to slide several metres sideways at racing speed to get back on the road.
-  private pitMergeEnd(c: Car) {
+  private pitMergeEnd() {
     const P = this.track.pit;
-    return Math.max(P.sOut, P.wallB + Math.max(120, c.v * 1.4));
+    // Fixed length, not a function of the current speed: a merge distance that grew and shrank
+    // with every step made the target wander and the car squirm on the way out.
+    return Math.max(P.sOut, P.wallB + 170);
   }
 
   // Pit lane on rails: in, limiter, stop in the box, new tyres, out.
@@ -1058,12 +1078,16 @@ export class Race {
       // 피트 아웃 병합: 예전에는 벽이 끝나는 50m 안에 8m를 옮기느라 초당 14m로 옆으로
       // 날아가 차가 흔들렸다. 출구 선을 지나서까지 레일 위에서 부드럽게 합류하고, 남은
       // 거리에 맞춘 속도로만 움직인다.
-      const mergeEnd = this.pitMergeEnd(c);
+      const mergeEnd = this.pitMergeEnd();
       dGoal = P.dFast + (hw - 2.5 - P.dFast) * sm((rel - P.wallB) / Math.max(1, mergeEnd - P.wallB));
     }
     const toBox = c.pitBox - rel;
     if ((c.pit === "in" || c.pit === "box") && toBox < 25 && toBox > -2) dGoal = P.dFast + (P.dBox - P.dFast) * sm((25 - toBox) / 18);
     if (c.pit === "out" && -toBox < 22 && -toBox > -1) dGoal = P.dBox + (P.dFast - P.dBox) * sm(-toBox / 20);
+    // 피트 아웃 중 트랙 차와 겹치지 않게: 앞차가 있으면 속도를 맞추고, 차가 내 옆·병합
+    // 자리에 있으면 잠시 레인에 머문다. 레일이 끝나는 순간 겹친 채로 충돌 판정이 들어와
+    // 앞차를 받아 버리던 것을 막는다.
+    let blockedOut = false;
     if (c.pit === "box") {
       c.v = 0;
       c.pitT += dt;
@@ -1087,7 +1111,19 @@ export class Race {
       if (c.pit === "in") vT = Math.min(vT, Math.sqrt(2 * 8 * Math.max(0, toBox)) + 0.3);
       if (c.v < vT) c.v = Math.min(vT, c.v + accelLimit(c.v) * dt);
       else c.v = Math.max(vT, c.v - brakeLimit(c.v) * 0.8 * dt);
-      if (c.pit === "out" && rel >= this.pitMergeEnd(c)) {
+      if (c.pit === "out") {
+        // 병합 목표 자리나 지금 내 자리에 트랙 차가 있으면 기다린다.
+        const mergeTo = P.side * dGoal;
+        for (const o of this.cars) {
+          if (o === c || o.pit !== "none") continue;
+          const ds = tr.rel(o.s - c.s);
+          if (ds < -12 || ds > 34) continue;
+          if (Math.abs(o.d - c.d) > 3.4 && Math.abs(o.d - mergeTo) > 3.4) continue;
+          blockedOut = true;
+          if (ds > 0) c.v = Math.min(c.v, Math.max(0, o.v - 1.5));
+        }
+      }
+      if (c.pit === "out" && rel >= this.pitMergeEnd() && !blockedOut) {
         // 피트 레인을 벗어나는 순간 차를 트랙 방향으로 바로 세운다. 레인에서 옆으로 붙이느라
         // 쌓인 각도(psi)를 그대로 물려주면 차가 20~30° 틀어진 채 트랙에 나와 좌우로 흔들리고
         // 벽을 스쳤다. 각도·조향·옆 속도를 모두 지우고, 보간이 한 프레임 튀지 않도록
@@ -1113,11 +1149,11 @@ export class Race {
     // 피트 인은 벽이 시작되기 전까지, 피트 아웃은 출구 병합이 끝날 때까지의 남은 거리로
     // 옆으로 필요한 속도를 구한다. 아웃에서는 상한을 낮춰 고속에서도 차가 옆으로 날아가지 않게.
     const mergeLeft = c.pit === "out"
-      ? Math.max(4, this.pitMergeEnd(c) - rel)
+      ? Math.max(4, this.pitMergeEnd() - rel)
       : Math.max(0.5, P.wallA - rel - 6);
     const need = Math.abs(P.side * dGoal - c.d) / Math.max(0.3, mergeLeft / Math.max(c.v, 6));
     const rate = Math.max(1.5 + c.v * 0.12, Math.min(c.pit === "out" ? 6 : 14, need));
-    c.d += Math.max(-rate * dt, Math.min(rate * dt, P.side * dGoal - c.d));
+    if (!blockedOut) c.d += Math.max(-rate * dt, Math.min(rate * dt, P.side * dGoal - c.d));
     const travel = c.pit === "in" ? Math.min(c.v * dt, Math.max(0, toBox)) : c.v * dt;
     c.s += travel;
     if (c.pit === "in" && toBox <= travel + 1e-6) {
@@ -1137,9 +1173,11 @@ export class Race {
     const dDot = dt > 1e-6 ? (c.d - c.dPrev) / dt : 0;
     const wantPsi = Math.atan2(dDot, Math.max(c.v, 16));
     c.psi += (wantPsi - c.psi) * Math.min(1, dt * 6);
-    // 레인 안에서는 각도를 작게 유지한다: 출구에서 차가 옆으로 누운 채 나오지 않게.
-    c.psi = Math.max(-0.22, Math.min(0.22, c.psi));
-    c.steer = Math.max(-0.35, Math.min(0.35, -tr.sample(tr.raceK, c.s + 8) * 9 - c.psi * 1.05));
+    // 레인 안에서는 각도를 작게 유지하고, 병합이 끝나갈수록 0으로 줄인다: 레일이 끝나는
+    // 순간 각도가 남아 있으면 차가 꿈틀거리며 트랙으로 나온다.
+    const taper = c.pit === "out" ? Math.min(1, Math.max(0, this.pitMergeEnd() - rel) / 26) : 1;
+    c.psi = Math.max(-0.16, Math.min(0.16, c.psi)) * taper;
+    c.steer = Math.max(-0.2, Math.min(0.2, -tr.sample(tr.raceK, c.s + 8) * 9 - c.psi * 1.05));
     c.vd = 0;
     c.bump = 0;
   }

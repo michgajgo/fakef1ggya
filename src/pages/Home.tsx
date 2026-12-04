@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Braces, Volume2, VolumeX } from "lucide-react";
-import { canDriveApex, findDriver, unlockApex, CIRCUITS, DRIVERS, GRID_SIZE, TEAMS, type Team } from "../game/circuits";
+import { findDriver, CIRCUITS, DRIVERS, GRID_SIZE, TEAMS, type Team } from "../game/circuits";
 import { outlinePath } from "../game/outline";
 import { LEVELS, RACE_LAP_OPTIONS } from "../game/settings";
 import { COMPOUNDS, TIRES, type Compound } from "../game/tires";
@@ -44,9 +44,6 @@ export default function Home() {
     const saved = localStorage.getItem("airgrid.circuit");
     return CIRCUITS.some((c) => c.id === saved) ? saved! : "suzuka";
   });
-  const [apexAccess, setApexAccess] = useState(canDriveApex);
-  const [apexPin, setApexPin] = useState("");
-  const [wrongPin, setWrongPin] = useState(false);
   const [driver, setDriver] = useState(() => {
     const saved = localStorage.getItem("airgrid.driver");
     return findDriver(saved).code;
@@ -89,7 +86,7 @@ export default function Home() {
         </div>
         <div className="grid grid-cols-2 gap-1 p-1">
           {DRIVERS.filter((d) => d.team === t.id).map((d) => (
-            <button disabled={t.id === "apex" && !apexAccess} key={d.code} type="button" onClick={() => setDriver(d.code)} aria-pressed={driver === d.code}
+            <button key={d.code} type="button" onClick={() => setDriver(d.code)} aria-pressed={driver === d.code}
               className={`flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1.5 text-left text-[13px] transition-colors ${driver === d.code ? "bg-white text-[#0d0f14]" : "text-[#c8cfdc] hover:bg-white/5"}`}>
               <span className="w-6 shrink-0 text-right font-display font-bold tabular-nums">{d.num}</span>
               <span className="truncate">{d.name}</span>
@@ -159,17 +156,6 @@ export default function Home() {
 
   const host = lobby ? lobby.players.find((p) => p.host && p.settings) ?? lobby.players.find((p) => p.settings) : undefined;
   const circuitName = (id: string) => CIRCUITS.find((x) => x.id === id)?.name ?? id;
-
-  function submitApexPin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!unlockApex(apexPin)) {
-      setWrongPin(true);
-      return;
-    }
-    setApexPin("");
-    setWrongPin(false);
-    setApexAccess(true);
-  }
 
   function start() {
     localStorage.setItem("airgrid.circuit", c.id);
@@ -268,23 +254,10 @@ export default function Home() {
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {lineup.map(teamCard)}
             </div>
-            <h3 className="mb-2 mt-4 text-sm text-[#c9a227]">F1 더 무비 · 에이펙스 GP <span className="text-[11px] text-[#8a93a6]">{apexAccess ? "제작자 차량 사용 가능" : "제작자 전용 · 잠김"}</span></h3>
+            <h3 className="mb-2 mt-4 text-sm text-[#c9a227]">F1 더 무비 · 에이펙스 GP</h3>
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {movie.map(teamCard)}
             </div>
-            {!apexAccess && (
-              <form onSubmit={submitApexPin} className="mt-2">
-                <label htmlFor="apex-pin" className="text-sm text-[#c8cfdc]">에이펙스 비밀번호</label>
-                <div className="mt-1 flex items-center gap-2">
-                  <input id="apex-pin" type="password" inputMode="numeric" autoComplete="off" maxLength={4}
-                    value={apexPin} onChange={(event) => { setApexPin(event.target.value); setWrongPin(false); }}
-                    aria-invalid={wrongPin} aria-describedby={wrongPin ? "apex-pin-error" : undefined}
-                    className="lg-field w-28 px-3 py-2 text-base" />
-                  <button type="submit" disabled={apexPin.length !== 4} className="lg-btn px-3 py-2 text-sm disabled:opacity-50">잠금 해제</button>
-                </div>
-                {wrongPin && <p id="apex-pin-error" role="alert" className="mt-1 text-sm text-red-300">비밀번호가 맞지 않아요.</p>}
-              </form>
-            )}
             <p className="mt-2 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
               {me.name}({me.country}) · {myTeam.name} {myTeam.car}, {myTeam.engine} 엔진. {mode !== "race" ? "연습에선 혼자 달려요." : <>나머지 {rivalCount}명은 상대 차로 달려요. 상대는 에이펙스 GP를 타지 않아요.{me.team === "apex" ? " 에이펙스는 직선이 조금 더 빨라요." : ""}</>}
             </p>

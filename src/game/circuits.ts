@@ -135,18 +135,8 @@ export const DRIVERS: Driver[] = [
 ];
 
 export const teamIndex = (id: string) => Math.max(0, TEAMS.findIndex((t) => t.id === id));
-const APEX_ACCESS_KEY = "airgrid.apexUnlocked";
-let apexUnlocked = false;
-
+// 에이펙스 GP는 비밀번호 없이 누구나 고를 수 있다(사용자 요청).
 export function canDriveApex() {
-  if (import.meta.env.VITE_CREATOR_GRID === "true" || apexUnlocked) return true;
-  try { return sessionStorage.getItem(APEX_ACCESS_KEY) === "1"; } catch { return false; }
-}
-
-export function unlockApex(pin: string) {
-  if (pin !== "0000") return false;
-  apexUnlocked = true;
-  try { sessionStorage.setItem(APEX_ACCESS_KEY, "1"); } catch { /* Memory fallback for this page. */ }
   return true;
 }
 
