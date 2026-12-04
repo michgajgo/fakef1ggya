@@ -1105,11 +1105,16 @@ export class Race {
       // is done and the car leaves the box there is no 80 limit: full throttle onto the straight
       let vT = c.pit === "out" ? OUT_LIM : rel < P.wallA ? Math.sqrt(LIM * LIM + 2 * 16 * Math.max(0, P.wallA - rel)) : LIM;
       if (c.pit === "in") vT = Math.min(vT, Math.sqrt(2 * 8 * Math.max(0, toBox)) + 0.3);
-      // 같은 레인 앞차를 뒤에서 받지 않게: 앞차가 느리면 그 속도에 맞춘다.
+      // 같은 레인 앞차를 뒤에서 받지 않게: 앞차가 느리면 그 속도에 맞춘다. 16m 앞만 보던
+      // 때는 220km/h로 나가는 차가 박스로 들어가며 서는 차를 피하지 못했다. 지금은 남은
+      // 거리에서 8m/s²로 줄일 수 있는 속도까지만 달린다.
       for (const o of this.cars) {
         if (o === c || o.pit === "none") continue;
         const dsn = tr.rel(o.s - c.s);
-        if (dsn > 0 && dsn < 16 && Math.abs(o.d - c.d) < 2.6) vT = Math.min(vT, Math.max(0, o.v - 2));
+        if (dsn <= 0 || Math.abs(o.d - c.d) > 2.6) continue;
+        const gap = dsn - 6;
+        const safe = Math.sqrt(Math.max(0, o.v * o.v + 16 * Math.max(0, gap)));
+        if (safe < vT) vT = Math.max(0, safe);
       }
       if (c.v < vT) c.v = Math.min(vT, c.v + accelLimit(c.v) * dt);
       else c.v = Math.max(vT, c.v - brakeLimit(c.v) * 0.8 * dt);
