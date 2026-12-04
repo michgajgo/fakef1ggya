@@ -65,9 +65,11 @@ export function parseWeather(v: string | null): Weather | null {
 // during a shower. 0 = no fog, 1 = thick fog with the far side of the circuit swallowed.
 export function randomMist() {
   const r = Math.random();
-  if (r < 0.3) return 0;
-  if (r < 0.7) return 0.55;
-  return 1;
+  if (r < 0.2) return 0; // a clean wet race: rain without mist
+  if (r < 0.5) return 0.45; // a light haze over the wet road
+  if (r < 0.8) return 0.8; // proper fog: the next corner goes soft at the edges
+  if (r < 0.93) return 1.05; // thick: the braking boards come out of the grey
+  return 1.35; // a bank so dense the car ahead can disappear from view
 }
 
 // sun height in degrees: rises around 6:10, sets around 18:50, 64° at noon
@@ -163,11 +165,21 @@ export function applyWeather(out: SkyState, w: Weather, rain = WEATHER[w].rain, 
     out.dark = Math.max(out.dark, (0.12 + 0.18 * rain) * heavy);
   }
   // Rain mist, on top of the sky haze: from none to a bank thick enough to hide the next corner.
-  // Only while it actually rains, so a dry race never picks up fog it did not have.
+  // Only while it actually rains, so a dry race never picks up fog it did not have. The bank is
+  // rolled per race (and again when a shower starts), so one wet race is clear, the next is
+  // hazy and the next is a proper pea-souper where the car in front fades out.
   if (rain > 0.02 && mist > 0) {
-    const m = mist * Math.min(1, 0.4 + 0.6 * rain);
-    out.fogNear = Math.max(60, out.fogNear * (1 - 0.5 * m));
-    out.fogFar = Math.max(300, out.fogFar * (1 - 0.62 * m));
+    const m = mist * Math.min(1, 0.45 + 0.55 * rain);
+    out.fogNear = Math.max(40, out.fogNear * (1 - 0.58 * m));
+    out.fogFar = Math.max(120, out.fogFar * (1 - 0.72 * m));
+    // Thick mist is not a dark haze: it washes the whole horizon toward a pale grey, the way a
+    // real fog bank does. Kept dimmer at night so the floodlights still read.
+    if (m > 0.4) {
+      const w = Math.min(0.55, (m - 0.4) * 0.7);
+      ca.setRGB(0.80, 0.82, 0.85).multiplyScalar(0.35 + 0.65 * (1 - out.dark));
+      out.fog.lerp(ca, w);
+      out.hor.lerp(ca, w * 0.75);
+    }
   }
   return out;
 }

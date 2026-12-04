@@ -175,7 +175,7 @@ function playerLateralLimit(speed: number, assist = 0) {
   const highSpeed = Math.max(0, Math.min(1, (speed - 55) / 35));
   // A camera or a phone gives less lock than a wheel, so those modes get a little more of the
   // grip the tyres really have: mostly in the slow corners, where turning was the hardest.
-  return latLimit(speed) * (1.10 + 0.05 * slow - 0.03 * highSpeed + assist * (0.10 + 0.06 * slow));
+  return latLimit(speed) * (1.12 + 0.06 * slow - 0.03 * highSpeed + assist * (0.10 + 0.06 * slow));
 }
 const SPRAY_C = new THREE.Color(), SPRAY_W = new THREE.Color(0.9, 0.92, 0.95);
 // Apex GP (F1 The Movie) puts a little more straight-line speed on the car than the rest of the grid
@@ -1130,9 +1130,11 @@ export class Race {
     // instead of the car taking half a second to build its turn-in.
     c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (21 + 9 * turnIn)));
     const kCmd = -c.steer * kMax;
-    // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a little
-    const longUse = Math.min(1, (brake * brakeLimit(c.v)) / Math.max(1, brakeLimit(c.v) * 1.25));
-    const kGrip = (lateralLimit * gripMul * Math.max(0.72, Math.sqrt(1 - longUse * longUse))) / v2;
+    // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a
+    // little. Only real braking pressure takes front grip away now, so a light trail of brake
+    // through the apex keeps the nose planted instead of pushing the car wide.
+    const longUse = Math.min(1, (brake * brakeLimit(c.v)) / Math.max(1, brakeLimit(c.v) * 1.45));
+    const kGrip = (lateralLimit * gripMul * Math.max(0.80, Math.sqrt(1 - longUse * longUse))) / v2;
     let kAct = kCmd;
     this.slip = 0;
     if (Math.abs(kCmd) > kGrip && c.v > 0) {
@@ -1140,7 +1142,7 @@ export class Race {
       this.slip = Math.min(1, (Math.abs(kCmd) - kGrip) / kGrip);
       // asking for more than the tyres have slides the car a little instead of scrubbing it to
       // a halt: the old 6 m/s² penalty made a slightly wide corner feel like hitting the brakes
-      c.v -= this.slip * 4 * dt;
+      c.v -= this.slip * 3.2 * dt;
     }
     // Let the tyres take up the steering smoothly. Use the same tangent as the
     // rendered car so crossing a track sample cannot inject its own turn.
