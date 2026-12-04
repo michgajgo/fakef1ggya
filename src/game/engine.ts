@@ -439,6 +439,7 @@ export class Race {
     const coarsePointer = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
     this.post = new PostFX(r, this.scene, this.camera, coarsePointer || opts.perf ? 0 : 2);
     this.post.setEnabled(supportsHdr);
+    if (coarsePointer) this.post.reduceBloomCost();
     this.shadowSize = opts.perf ? 1024 : 1536;
     this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
@@ -765,7 +766,7 @@ export class Race {
       const target = 1000 / budget;
       // a machine that stays under its frame rate loses the bloom before it loses its lines
       if (this.phase !== "grid" && this.post.isOn && this.fps < target * 0.85) {
-        if ((this.postSlowT += 0.25) > 0.75) this.post.setEnabled(false);
+        if ((this.postSlowT += 0.25) > 0.75) this.post.reduceBloomCost();
       } else if (this.postSlowT > 0) this.postSlowT = Math.max(0, this.postSlowT - 0.25);
       // A machine that stays under its frame rate gives up shadow resolution before it gives up
       // shadows: the map is reallocated once at 1024 and every material keeps its program.

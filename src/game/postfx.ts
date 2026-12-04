@@ -53,6 +53,9 @@ export class PostFX {
   private bloom: UnrealBloomPass;
   private grade: ShaderPass;
   private enabled = true;
+  private bloomScale = 0.6;
+  private pixelWidth = 1;
+  private pixelHeight = 1;
 
   constructor(private renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, samples = 4) {
     // a float, multisampled target: the scene keeps its clean antialiased edges while bloom works
@@ -96,10 +99,18 @@ export class PostFX {
     // Bloom is a blur: drawing it at 60% of the picture's pixels is invisible in the result and
     // takes a large slice off the most expensive pass, which is what a corner or a pack of cars
     // used to pay for.
-    this.bloom.setSize(w * pixelRatio * 0.6, h * pixelRatio * 0.6);
+    this.pixelWidth = w * pixelRatio;
+    this.pixelHeight = h * pixelRatio;
+    this.bloom.setSize(this.pixelWidth * this.bloomScale, this.pixelHeight * this.bloomScale);
   }
 
   // a machine that cannot hold the frame rate loses the bloom before it loses its resolution
+  reduceBloomCost() {
+    if (this.bloomScale <= 0.25) return;
+    this.bloomScale = 0.25;
+    this.bloom.setSize(this.pixelWidth * this.bloomScale, this.pixelHeight * this.bloomScale);
+  }
+
   setEnabled(on: boolean) {
     this.enabled = on;
   }
