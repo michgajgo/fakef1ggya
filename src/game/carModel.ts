@@ -623,6 +623,22 @@ function liveryMaterial(primary: string, secondary: string, team: string, num: n
     g.textBaseline = "middle";
     g.fillText(String(num), 64, 68, 124);
   });
+  // APX GP: the reference renders paint the number black on the gold nose panel
+  const numberDark = textTexture(128, 128, (g) => {
+    g.fillStyle = "#15161a";
+    g.font = "italic 900 104px Arial, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(String(num), 64, 68, 124);
+  });
+  // "APXGP" on the nose tip, as in the reference renders
+  const badge = textTexture(256, 64, (g) => {
+    g.fillStyle = "#15161a";
+    g.font = "800 40px 'Titillium Web', Arial, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText("APXGP", 128, 34, 236);
+  });
   // Rivals use the cheaper standard shader. Clearcoat is only worth its cost on the car the
   // camera is sitting on; in a pack of twenty it was the most expensive surface on the screen.
   const m = cheap
@@ -633,6 +649,8 @@ function liveryMaterial(primary: string, secondary: string, team: string, num: n
     uThird: { value: new THREE.Color(0x121316) },
     uDecal: { value: decal },
     uNum: { value: number },
+    uNumDark: { value: numberDark },
+    uBadge: { value: badge },
     uAlt: { value: new THREE.Color(alt ?? secondary) },
     uAltOn: { value: alt ? 1 : 0 },
     // APX GP: the reference renders show a wide gold panel from the nose over the engine cover
@@ -645,7 +663,7 @@ function liveryMaterial(primary: string, secondary: string, team: string, num: n
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLp = position;\nvLn = objectNormal;");
     sh.fragmentShader = sh.fragmentShader
       .replace("#include <common>", `#include <common>
-uniform vec3 uSecond; uniform vec3 uThird; uniform sampler2D uDecal; uniform sampler2D uNum; uniform vec3 uAlt; uniform float uAltOn; uniform float uWide;
+uniform vec3 uSecond; uniform vec3 uThird; uniform sampler2D uDecal; uniform sampler2D uNum; uniform sampler2D uNumDark; uniform sampler2D uBadge; uniform vec3 uAlt; uniform float uAltOn; uniform float uWide;
 varying vec3 vLp; varying vec3 vLn;
 float lineAA(float d, float w) { float a = fwidth(d) + 1e-4; return 1.0 - smoothstep(w - a, w + a, abs(d)); }
 float stepAA(float e, float v) { float a = fwidth(v) + 1e-4; return smoothstep(e - a, e + a, v); }
@@ -664,9 +682,13 @@ float inRect(vec2 uv) { return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.
   c = mix(c, uAlt, uAltOn * lineAA(p.x, 0.12) * step(0.5, n.y) * step(p.z, -0.15) * step(-2.6, p.z));
   c = mix(c, uAlt, uAltOn * lineAA(p.x, 0.08) * step(0.6, n.y) * step(0.9, p.z) * step(p.z, 1.6));
   c = mix(c, uAlt, uAltOn * stepAA(2.2, p.z));
-  // 에이펙스 GP: 코끝에서 엔진 커버까지 넓은 금색 패널 (참고 렌더와 같은 검정+금색 배색)
-  c = mix(c, uSecond, uWide * stepAA(0.42, n.y) * stepAA(-2.6, p.z) * stepAA(p.z, 2.45) * (1.0 - smoothstep(0.22, 0.3, abs(p.x))) * 0.78);
-  c = mix(c, uSecond, uWide * stepAA(0.55, n.y) * stepAA(p.z, 0.45) * stepAA(-2.2, p.z) * lineAA(abs(p.x) - 0.42, 0.07) * 0.9);
+  // 에이펙스 GP: 참고 렌더처럼 코끝에서 엔진 커버까지 이어지는 넓은 금색 패널.
+  // 금색은 상면 가운데 띠로만 흐르고 옆면·사이드포드는 검정으로 남긴다.
+  c = mix(c, uSecond, uWide * stepAA(0.28, n.y) * stepAA(-2.65, p.z) * stepAA(p.z, 2.5) * (1.0 - smoothstep(0.3, 0.4, abs(p.x))) * 0.95);
+  // 코끝은 금색으로 감싸고, 그 위에 검정 APXGP 배지를 얹는다.
+  c = mix(c, uSecond, uWide * stepAA(2.16, p.z) * 0.95);
+  // 사이드포드 어깨를 따라 얇게 흐르는 금색 라인
+  c = mix(c, uSecond, uWide * stepAA(0.38, n.y) * stepAA(p.z, 0.2) * stepAA(-2.3, p.z) * lineAA(abs(p.x) - 0.46, 0.05) * 0.9);
   if (abs(n.x) > 0.45 && abs(p.x) > 0.12) {
     vec2 uv = vec2(p.x > 0.0 ? (-0.42 - p.z) / 1.3 : (p.z + 1.72) / 1.3, (p.y - 0.5) / 0.24);
     vec4 d = texture(uDecal, uv);
@@ -674,7 +696,13 @@ float inRect(vec2 uv) { return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.
   }
   if (n.y > 0.5 && p.z > 1.6 && p.z < 2.0 && abs(p.x) < 0.2) {
     vec2 uv = vec2((0.11 - p.x) / 0.22, (p.z - 1.72) / 0.24);
-    vec4 d = texture(uNum, uv);
+    vec4 d = uWide > 0.5 ? texture(uNumDark, uv) : texture(uNum, uv);
+    c = mix(c, d.rgb, d.a * inRect(uv));
+  }
+  // 코끝의 APXGP 배지 (참고 렌더의 노즈 끝 마킹)
+  if (uWide > 0.5 && n.y > 0.2 && p.z > 2.03 && p.z < 2.31 && abs(p.x) < 0.2) {
+    vec2 uv = vec2((p.x + 0.2) / 0.4, (p.z - 2.03) / 0.28);
+    vec4 d = texture(uBadge, uv);
     c = mix(c, d.rgb, d.a * inRect(uv));
   }
   if (abs(p.x) < 0.03 && abs(n.x) > 0.6 && p.z < -1.2) {
@@ -693,7 +721,7 @@ float inRect(vec2 uv) { return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.
   totalEmissiveRadiance += vec3(0.42, 0.52, 0.78) * (rim * 0.075);
 }`);
   };
-  m.customProgramCacheKey = () => "livery-v3";
+  m.customProgramCacheKey = () => "livery-v4";
   return m;
 }
 

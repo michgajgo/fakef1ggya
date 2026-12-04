@@ -1826,7 +1826,16 @@ export class Race {
     this.smoke.update(dt);
     this.sparks.update(dt);
     this.debris.update(dt);
-    this.crew.update(dt, this.player.pit === "box", this.player.repair.length > 0);
+    // 피트 크루: 정지 시간 진행도(0~1)를 넘겨 타이어가 빠지고 새 타이어가 들어가는 순서,
+    // 앞날개를 떼어 내고 새 날개를 끼우는 순서를 실제 스톱처럼 나눈다.
+    const fix = this.player.repair;
+    this.crew.update(
+      dt,
+      this.player.pit === "box",
+      fix.length > 0,
+      this.player.pit === "box" ? Math.min(1, this.player.pitT / Math.max(0.6, this.player.stopTime)) : 0,
+      fix.some((k) => k !== "rw"),
+    );
     const mode = this.cameraMode;
     const speedRatio = Math.min(1, Math.abs(p.v) / 90);
     const insideHead = mode === "dash";

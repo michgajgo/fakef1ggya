@@ -102,9 +102,13 @@ export class PostFX {
   // rather than merely dark.
   setNight(n: number) {
     const k = Math.max(0, Math.min(1, n));
-    this.bloom.strength = 0.17 + 0.55 * k;
-    this.bloom.radius = 0.37 + 0.26 * k;
-    this.bloom.threshold = 1.55 - 0.78 * k;
+    // Only lamps and lit boards may bloom. The threshold stays above white paint (about 1.0 in
+    // linear light), so the white kerbs, line markings, gloves and the steering wheel no longer
+    // get the shader blur that used to sit on every white surface after dark. The floodlights and
+    // LED panels are many times brighter than white, so they still bleed.
+    this.bloom.strength = 0.17 + 0.36 * k;
+    this.bloom.radius = 0.37 + 0.09 * k;
+    this.bloom.threshold = 1.55 - 0.16 * k;
     (this.grade.uniforms.uContrast as { value: number }).value = 1.0 + 0.07 * k;
     (this.grade.uniforms.uSaturation as { value: number }).value = 1.015 + 0.06 * k;
   }

@@ -256,6 +256,22 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     mesh.castShadow = true;
     scene.add(mesh);
   };
+  const unitCyl = keep(new THREE.CylinderGeometry(0.5, 0.5, 1, 14));
+  const batchCylinders = (name: string, material: THREE.MeshStandardMaterial, boxes: Box[]) => {
+    if (!boxes.length) return;
+    const mesh = keep(new THREE.InstancedMesh(unitCyl, material, boxes.length));
+    mesh.name = name;
+    boxes.forEach((b, i) => {
+      dummy.position.set(b.x, b.y, b.z);
+      dummy.rotation.set(0, b.yaw, 0);
+      dummy.scale.set(b.w, b.h, b.d);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setColorAt(i, tint.set(b.color));
+    });
+    mesh.computeBoundingSphere();
+    scene.add(mesh);
+  };
   const boxAt = (s: number, lateral: number, y: number, w: number, h: number, d: number, color: THREE.ColorRepresentation): Box => {
     const q = track.pos(s, lateral);
     return { x: q.x, y: q.y + y, z: q.z, w, h, d, yaw: Math.atan2(q.hx, q.hz), color };
@@ -723,6 +739,11 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     const roofBays: Box[] = [];
     // 문 앞에서 기다리는 각 팀 정비사: 수리할 때 차 쪽으로 나온다.
     const garageCrew: Box[] = [];
+    // 열린 차고 안: 바닥·벽·공구·타이어·조명·안에서 일하는 사람들
+    const garageInside: Box[] = [];
+    const garageTyres: Box[] = [];
+    const garageLights: Box[] = [];
+    const garageScreens: Box[] = [];
     pit.boxes.forEach((s, bay) => {
       const team = TEAMS[bay % TEAMS.length];
       const teamColor = new THREE.Color(team.primary).toArray();
@@ -742,34 +763,88 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         door.scale.y = 0.02;
         door.visible = false;
         pitDoors.push({ mesh: door, closedY, open: 1 });
+        // 말려 올라간 셔터와 그 덮개를 문 위에 남긴다: 문이 없는 게 아니라 열려 있는 것으로 보이게.
+        garageInside.push(
+          boxAt(s, side * (pit.dOuter + 0.42), 4.42, 0.62, 0.44, gap * 0.86, 0x3f464d),
+          boxAt(s, side * (pit.dOuter + 0.34), 4.68, 0.92, 0.34, gap * 0.9, 0x6d747a),
+        );
       }
       // 팀 정비사 두 명이 열린 문 앞에 서 있다
       {
         const suit = bay % 2 ? 0x23272d : 0x2e333a;
         for (const o of [-1.5, 1.7]) {
           const px = track.pos(s + o, side * (pit.dOuter + 0.2));
-          if (onTrack(px.x, px.z, track, 0.6)) continue;
+          // 차고는 트랙 밖에 지어지므로 onTrack 검사를 하지 않는다. 피트 월이 dOuter까지
+          // 밀려 있는 서킷에서는 이 검사가 정비사를 전부 걸러 내 아무도 서지 않았다.
           const yaw = Math.atan2(px.hx, px.hz);
           garageCrew.push({ x: px.x, y: px.y + 0.62, z: px.z, w: 0.44, h: 1.06, d: 0.3, yaw, color: suit });
           garageCrew.push({ x: px.x, y: px.y + 1.34, z: px.z, w: 0.27, h: 0.27, d: 0.25, yaw, color: 0xe6c8a6 });
         }
       }
+      // 열린 문 너머의 차고 안: 어두운 방에 작업대·공구함·타이어 더미·모니터를 두고
+      // 사람들이 안에서 일하는 모습이 보이게 한다. 차가 박스에 없어도 열린 문 안이 비지 않는다.
+      {
+        const inside = (x: number, y: number, w: number, h: number, d: number, z: number, color: number) =>
+          garageInside.push(boxAt(s + z, side * (pit.dOuter + x), y, w, h, d, color));
+        const width = gap * 0.82;
+        // 방: 바닥, 뒤벽, 옆벽, 천장
+        inside(2.55, 0.05, 3.9, 0.1, width, 0, 0x6f7276);
+        inside(4.5, 2.25, 0.16, 4.5, width + 0.1, 0, 0x24282d);
+        for (const z of [-width * 0.5, width * 0.5]) inside(2.55, 2.25, 3.9, 4.5, 0.14, z, 0x2b2f34);
+        inside(2.55, 4.55, 3.9, 0.14, width + 0.1, 0, 0x30343a);
+        // 작업대·공구함·카트
+        inside(4.05, 0.45, 0.75, 0.9, width * 0.34, -width * 0.26, 0x8f2b25);
+        inside(4.05, 0.96, 0.82, 0.08, width * 0.36, -width * 0.26, 0xd6d8da);
+        inside(4.18, 1.75, 0.5, 0.5, 1.1, -width * 0.26, 0x33383d);
+        inside(3.9, 0.78, 0.9, 0.06, 2.4, width * 0.24, 0xa9adb1);
+        inside(3.9, 0.39, 0.82, 0.72, 2.16, width * 0.24, 0x3a3f45);
+        inside(1.55, 0.5, 0.75, 0.86, 0.9, width * 0.34, 0x202429);
+        inside(1.55, 0.96, 0.62, 0.1, 0.7, width * 0.34, 0xc9ccce);
+        // 벽에 건 화면과 천장 조명 두 줄
+        garageScreens.push(
+          boxAt(s - width * 0.3, side * (pit.dOuter + 4.36), 2.5, 0.06, 0.9, 1.5, 0xa8d8ff),
+          boxAt(s + width * 0.28, side * (pit.dOuter + 4.36), 2.3, 0.06, 0.7, 1.1, 0x9fd0f5),
+        );
+        for (const x of [1.35, 3.5]) garageLights.push(boxAt(s, side * (pit.dOuter + x), 4.4, 0.5, 0.08, width * 0.72, 0xfff1d2));
+        // 타이어 더미: 바닥에 눕혀 쌓는다
+        for (const [x, z] of [[1.5, -width * 0.2], [1.5, width * 0.16], [3.1, width * 0.32]] as [number, number][]) {
+          for (let k = 0; k < 3; k++) garageTyres.push(boxAt(s + z, side * (pit.dOuter + x), 0.14 + k * 0.24, 0.66, 0.22, 0.66, 0x15171b));
+        }
+        // 안에서 일하는 사람들: 서서 공구를 만지거나 작업대에 몸을 숙인다.
+        for (const [x, z, h, suit] of [
+          [2.6, -width * 0.22, 1.05, 0x262b31],
+          [2.15, width * 0.12, 1.02, 0x30363c],
+          [3.55, width * 0.28, 0.92, 0x23272c],
+        ] as [number, number, number, number][]) {
+          const px = track.pos(s + z, side * (pit.dOuter + x));
+          const yaw = Math.atan2(px.hx, px.hz);
+          garageCrew.push({ x: px.x, y: px.y + h * 0.5, z: px.z, w: 0.44, h, d: 0.3, yaw, color: suit });
+          garageCrew.push({ x: px.x, y: px.y + h + 0.17, z: px.z, w: 0.27, h: 0.27, d: 0.25, yaw, color: 0xe6c8a6 });
+        }
+      }
       const start = s - gap * 0.5;
-      for (let k = 0; k < 4; k++) {
-        const a = start + gap * k / 4, b = start + gap * (k + 1) / 4;
-        addQuad(facadeStrip, facadePoint(a, 0.03), facadePoint(b, 0.03), facadePoint(a, 11.8), facadePoint(b, 11.8),
-          [[k / 4, 0], [(k + 1) / 4, 0], [k / 4, 1], [(k + 1) / 4, 1]]);
+      // 차고 문 자리는 파사드를 비워 둔다: 그래야 열린 셔터 너머로 안이 실제로 보인다.
+      const openA = s - gap * 0.42, openB = s + gap * 0.42;
+      for (const [a, b, full] of [[start, openA, true], [openA, openB, false], [openB, start + gap, true]] as [number, number, boolean][]) {
+        if (b - a < 0.01) continue;
+        const u0 = (a - start) / gap, u1 = (b - start) / gap;
+        if (full) addQuad(facadeStrip, facadePoint(a, 0.03), facadePoint(b, 0.03), facadePoint(a, 11.8), facadePoint(b, 11.8),
+          [[u0, 0], [u1, 0], [u0, 1], [u1, 1]]);
+        else addQuad(facadeStrip, facadePoint(a, 4.62), facadePoint(b, 4.62), facadePoint(a, 11.8), facadePoint(b, 11.8),
+          [[u0, 0.39], [u1, 0.39], [u0, 1], [u1, 1]]);
       }
       const signPoint = (z: number, h: number) => {
         const q = track.pos(s + side * z, side * (pit.dOuter + 0.12));
         return [q.x, q.y + h, q.z];
       };
       const uTop = 1 - bay / TEAMS.length, uBottom = 1 - (bay + 1) / TEAMS.length;
-      addQuad(signs, signPoint(-4, 3.36), signPoint(4, 3.36), signPoint(-4, 4.36), signPoint(4, 4.36),
+      // 팀 간판은 열린 문 위로 올린다: 문 안을 가리지 않게.
+      addQuad(signs, signPoint(-4, 4.78), signPoint(4, 4.78), signPoint(-4, 5.78), signPoint(4, 5.78),
         [[0, uBottom], [1, uBottom], [0, uTop], [1, uTop]]);
       const edge = pit.dOuter + 0.6;
       const pieces = [
-        boxAt(s, side * (edge + 6.3), 5.8, 11.7, 11.6, gap + 0.15, 0x9b988e),
+        // 차고 안을 3.6m 깊이로 비워 두고, 그 뒤에 건물 본체를 세운다.
+        boxAt(s, side * (edge + 8.35), 5.8, 8.5, 11.6, gap + 0.15, 0x9b988e),
         boxAt(s, side * (edge - 0.38), 4.7, 1.4, 0.35, gap + 0.15, 0xb2afa4),
         boxAt(s, side * (edge - 0.76), 8.1, 2.2, 0.34, gap + 0.22, 0x424d56),
         boxAt(s, side * (edge + 5.7), 11.86, 13.1, 0.42, gap + 0.3, 0xcecbc0),
@@ -816,6 +891,11 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     toMesh(facadeStrip, facadeMat);
     toMesh(boxFrames, boxPaint);
     batchBoxes("Garage crew", garageCrewMat, garageCrew);
+    const garageTyreMat = keep(new THREE.MeshStandardMaterial({ roughness: 0.94 }));
+    batchBoxes("Garage interior", circuitMetal, garageInside);
+    batchCylinders("Garage tyre stacks", garageTyreMat, garageTyres);
+    batchBoxes("Garage ceiling lights", glow(keep(new THREE.MeshStandardMaterial({ color: 0x3a3833, emissive: 0xfff1d2, emissiveIntensity: 0 })), 3.4, 1.1), garageLights);
+    batchBoxes("Garage screens", glow(keep(new THREE.MeshStandardMaterial({ color: 0x1b2228, emissive: 0x9fd8ff, emissiveIntensity: 0 })), 2.0, 0.8), garageScreens);
   }
 
   // ---------- people standing along the barriers, cheering as the field goes by

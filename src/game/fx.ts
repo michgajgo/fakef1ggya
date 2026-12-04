@@ -71,6 +71,7 @@ type Kind = "wheel" | "jack" | "lollipop";
 type Mech = {
   m: THREE.Group;
   arms: THREE.Group[];
+  elbows: THREE.Group[];
   gun: THREE.Mesh | null;
   jack: THREE.Mesh | null;
   lolli: THREE.Group | null;
@@ -84,8 +85,10 @@ export class Crew {
   group = new THREE.Group();
   private people: Mech[] = [];
   // two more mechanics carry a new front wing when the stop includes a repair
-  private wingCrew: { m: THREE.Group; arms: THREE.Group[]; rest: THREE.Vector3; work: THREE.Vector3 }[] = [];
+  private wingCrew: { m: THREE.Group; arms: THREE.Group[]; elbows: THREE.Group[]; rest: THREE.Vector3; work: THREE.Vector3 }[] = [];
   private spare: THREE.Mesh;
+  private oldWing: THREE.Mesh;
+  private out = 1;
   private t = 0; // 0: waiting beside the box, 1: standing at the car
   private w = 0; // 1: in the middle of the stop (guns on, jacks up)
   private tw = 0;
@@ -136,29 +139,42 @@ export class Crew {
     const wingGeo = new THREE.BoxGeometry(1.9, 0.05, 0.42);
     this.geos.push(wingGeo);
 
-    // arms hang from a shoulder pivot, so they can reach forward and be thrown up
-    const makeArms = (m: THREE.Group) => [-1, 1].map((sg) => {
-      const pivot = new THREE.Group();
-      pivot.position.set(sg * 0.24, 1.02, 0);
-      const a = new THREE.Mesh(arm, suit);
-      a.position.y = -0.26;
-      pivot.add(a);
-      m.add(pivot);
-      return pivot;
-    });
+    // arms hang from a shoulder pivot and bend at an elbow, so they reach forward to the wheel
+    // hub, pull a gun in, or go straight up when the car is sent away
+    const makeArms = (m: THREE.Group) => {
+      const elbows: THREE.Group[] = [];
+      const arms = [-1, 1].map((sg) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(sg * 0.24, 1.02, 0);
+        const a = new THREE.Mesh(arm, suit);
+        a.position.y = -0.26;
+        pivot.add(a);
+        const elbow = new THREE.Group();
+        elbow.position.set(0, -0.44, 0);
+        const fore = new THREE.Mesh(arm, suit);
+        fore.position.y = -0.18;
+        fore.scale.set(0.86, 0.82, 0.86);
+        elbow.add(fore);
+        pivot.add(elbow);
+        m.add(pivot);
+        elbows.push(elbow);
+        return pivot;
+      });
+      return { arms, elbows };
+    };
     const person = (kind: Kind, rest: THREE.Vector3, work: THREE.Vector3, carry: boolean) => {
       const m = new THREE.Group();
       // no shadow for the crew: at a pit stop they are small in the frame, and their draws are
       // better spent on the cars and the circuit in the shadow pass
       const b = new THREE.Mesh(body, uniform);
       m.add(b);
-      const arms = makeArms(m);
+      const { arms, elbows } = makeArms(m);
       let g: THREE.Mesh | null = null, j: THREE.Mesh | null = null, lolli: THREE.Group | null = null, tyre: THREE.Mesh | null = null;
       if (kind === "wheel") {
         g = new THREE.Mesh(gun, dark);
-        g.position.set(0, -0.56, 0.04);
+        g.position.set(0, -0.42, 0.03);
         g.rotation.x = Math.PI / 2;
-        arms[1].add(g);
+        elbows[1].add(g);
         if (carry) {
           tyre = new THREE.Mesh(tyreGeo, rubber);
           tyre.rotation.y = Math.PI / 2;
@@ -181,15 +197,17 @@ export class Crew {
       }
       m.position.copy(rest);
       this.group.add(m);
-      this.people.push({ m, arms, gun: g, jack: j, lolli, tyre, rest, work, kind });
+      this.people.push({ m, arms, elbows, gun: g, jack: j, lolli, tyre, rest, work, kind });
     };
 
     // car's local frame: x = left/right, z = forward; the crew waits on the garage side
     const out = side; // +x of the group points to the track's left normal
+    this.out = out;
     const wheels = [[0.95, 1.8], [-0.95, 1.8], [0.95, -1.8], [-0.95, -1.8]];
     // 대기 위치는 열린 차고 문 앞이다: 스톱이 시작되면 문 안에서 밖으로 걸어 나온다.
+    // 네 명 모두 새 타이어를 들고 나온다.
     wheels.forEach(([x, z], k) => {
-      person("wheel", new THREE.Vector3(out * (k % 2 ? 2.58 : 2.02), 0, z * (k % 2 ? 1.16 : 0.8)), new THREE.Vector3(x * 1.55, 0, z), k > 1);
+      person("wheel", new THREE.Vector3(out * (k % 2 ? 2.58 : 2.02), 0, z * (k % 2 ? 1.16 : 0.8)), new THREE.Vector3(x * 1.55, 0, z), true);
     });
     person("jack", new THREE.Vector3(out * 2.52, 0, 3.2), new THREE.Vector3(0, 0, 3.4), false);
     person("jack", new THREE.Vector3(out * 2.52, 0, -3.2), new THREE.Vector3(0, 0, -3.3), false);
@@ -197,24 +215,31 @@ export class Crew {
 
     this.spare = new THREE.Mesh(wingGeo, dark);
     this.group.add(this.spare);
+    // the broken nose wing: pulled off, dropped and dragged out of the box during a repair
+    this.oldWing = new THREE.Mesh(wingGeo, dark);
+    this.oldWing.visible = false;
+    this.group.add(this.oldWing);
     for (const x of [1.05, -1.05]) {
       const g = new THREE.Group();
       const b = new THREE.Mesh(body, uniform);
       g.add(b);
-      const arms = makeArms(g);
+      const { arms, elbows } = makeArms(g);
       const rest = new THREE.Vector3(out * 2.5, 0, 5.9 + x * 0.4);
       const work = new THREE.Vector3(x, 0, 3.0);
       g.position.copy(rest);
       g.visible = false;
       this.group.add(g);
-      this.wingCrew.push({ m: g, arms, rest, work });
+      this.wingCrew.push({ m: g, arms, elbows, rest, work });
     }
     this.spare.visible = false;
     scene.add(this.group);
   }
 
-  // working: car is in the box; repair: the stop also changes the front wing
-  update(dt: number, working: boolean, repair = false) {
+  // working: car is in the box; repair: the stop also changes a wing; progress: 0..1 through the
+  // stop (the engine's stop timer). The order is the real one: run in, guns on and wheels off,
+  // new tyres on, wing fitted, then arms up and the car away. frontRepair says the broken wing is
+  // at the front, so the old nose wing is pulled off and dragged aside.
+  update(dt: number, working: boolean, repair = false, progress = 0, frontRepair = repair) {
     this.clock += dt;
     const prev = this.t;
     // in a little slower than out, so the guns are on the wheels before the car has settled
@@ -229,56 +254,91 @@ export class Crew {
       if (e > 0.15) this.wave = Math.min(1, this.wave + dt * 3);
       else { this.wave = Math.max(0, this.wave - dt * 2.6); if (this.wave === 0) this.had = false; }
     }
+    // wheels come off first, then go on: the gun works the nut for the first half of the stop,
+    // and the new tyre only reaches the hub after that. That order is what the eye reads.
+    const prog = Math.max(0, Math.min(1, progress));
+    const onGun = working ? 1 - Math.min(1, Math.max(0, (prog - 0.55) / 0.16)) : 0;
+    const tyreOn = working ? Math.min(1, Math.max(0, (prog - 0.38) / 0.28)) : 0;
 
     for (const [k, p] of this.people.entries()) {
       p.m.position.lerpVectors(p.rest, p.work, e);
-      // face the car while working
-      p.m.rotation.y = Math.atan2(-p.m.position.x, -p.m.position.z);
+      // face the car while working, turned a little into the wheel
+      const toCar = Math.atan2(-p.m.position.x, -p.m.position.z);
+      p.m.rotation.y = toCar + (p.kind === "wheel" ? (k % 2 ? 0.28 : -0.28) * e : 0);
       // running across the box: a short bob and a forward lean
       const bob = running ? Math.abs(Math.sin(this.clock * 15 + k)) * 0.09 * (e < 0.97 ? 1 : 0) : 0;
       p.m.position.y = bob;
-      p.m.rotation.x = running ? 0.2 * Math.min(1, e * 2) : 0;
+      const lean = p.kind === "wheel" ? 0.4 : p.kind === "jack" ? 0.3 : 0.03;
+      p.m.rotation.x = running ? 0.2 * Math.min(1, e * 2) : lean * this.w;
       // deep in the stop: the wheel men kneel, the jack men bend over, the lollipop stands tall
-      const crouch = p.kind === "wheel" ? 0.34 : p.kind === "jack" ? 0.22 : 0.04;
+      const crouch = p.kind === "wheel" ? 0.36 : p.kind === "jack" ? 0.3 : 0.04;
       p.m.scale.y = 1 - crouch * this.w;
       const idle = -0.12 + Math.sin(this.clock * 1.6 + k) * 0.04;
-      const reach = p.kind === "wheel" ? -1.3 : p.kind === "jack" ? -0.95 : -1.35;
-      const jig = Math.sin(this.clock * (p.kind === "wheel" ? 13 : 6.5) + k * 1.7) * (p.kind === "wheel" ? 0.15 : 0.1);
+      const reach = p.kind === "wheel" ? -0.98 : p.kind === "jack" ? -0.86 : -1.32;
+      const jig = Math.sin(this.clock * (p.kind === "wheel" ? 9 : 6.5) + k * 1.7) * (p.kind === "wheel" ? 0.1 : 0.06);
       p.arms.forEach((a, j) => {
         const base = idle + (reach + jig - idle) * this.w;
         // a stop is over: hands in the air, waving the car out
         const cheer = -2.5 + Math.sin(this.clock * 8 + k + j) * 0.32;
         a.rotation.x = p.kind === "lollipop" ? -1.3 : base + (cheer - base) * this.wave;
-        a.rotation.z = (j ? 1 : -1) * 0.09;
+        a.rotation.z = (j ? 1 : -1) * (0.09 + 0.1 * this.w);
       });
-      // the wheel gun chatters against the nut while the gunner works it
-      if (p.gun) p.gun.rotation.x = Math.PI / 2 + this.w * Math.sin(this.clock * 34 + k) * 0.16;
+      // elbows: pulled in around the gun, straight again when the hands go up
+      p.elbows.forEach((el, j) => {
+        const bend = p.kind === "wheel" ? -0.3 : p.kind === "jack" ? -0.42 : -0.18;
+        const wave = -0.3 + Math.sin(this.clock * 8 + k + j) * 0.12;
+        el.rotation.x = bend * this.w + wave * this.wave;
+        el.rotation.z = (j ? 1 : -1) * 0.05 * this.w;
+      });
+      // the wheel gun chatters against the nut while the gunner works it, then comes off
+      if (p.gun) {
+        p.gun.rotation.x = Math.PI / 2 + (onGun * 1 + this.w * 0.35) * Math.sin(this.clock * 30 + k) * 0.14;
+        p.gun.position.z = 0.03 + onGun * 0.05;
+      }
       if (p.jack) {
+        // the jack goes under the car and the handle is pushed down as the car lifts
         p.jack.position.y = 0.05 + this.w * 0.33;
+        p.jack.position.z = 0.16 + this.w * 0.1;
         p.jack.rotation.z = this.w * 0.14;
       }
-      if (p.lolli) p.lolli.rotation.x = -0.12 - this.w * 1.2;
+      if (p.lolli) p.lolli.rotation.x = -0.12 - this.w * 1.2 - this.wave * 0.18;
       if (p.tyre) {
-        // the new tyre is carried in from the garage and handed over at the wheel
-        p.tyre.visible = e > 0.05 && e < 0.92;
-        if (p.tyre.visible) p.tyre.position.y = 0.78 + Math.abs(Math.sin(this.clock * 15 + k)) * 0.06;
+        // carried at the chest, lowered onto the hub, then released on the wheel
+        p.tyre.visible = !working || tyreOn < 0.99;
+        p.tyre.position.set(0, 0.78 - 0.34 * tyreOn, 0.34 + 0.16 * tyreOn);
+        p.tyre.rotation.y = Math.PI / 2;
+        p.tyre.rotation.z = (1 - tyreOn) * 0.12 + Math.sin(this.clock * 15 + k) * 0.03;
       }
     }
 
-    this.tw += (working && repair ? 1 : -1) * dt * 1.6;
+    this.tw += (working && repair ? 1 : -1) * dt * 1.9;
     this.tw = Math.max(0, Math.min(1, this.tw));
     const ew = this.tw * this.tw * (3 - 2 * this.tw);
+    // the new wing is lowered into place in the middle of the stop, then the carriers step back
+    const fitting = working ? Math.max(0, Math.min(1, (progress - 0.3) / 0.4)) : 0;
     for (const p of this.wingCrew) {
       p.m.visible = ew > 0.001;
       p.m.position.lerpVectors(p.rest, p.work, ew);
       p.m.rotation.y = Math.atan2(-p.m.position.x, 3.4 - p.m.position.z);
-      p.arms.forEach((a, j) => { a.rotation.x = -0.12 - ew * 1.2 + Math.sin(this.clock * 9 + j) * 0.06 * ew; });
+      p.m.rotation.x = 0.18 * ew * (1 - fitting) + 0.4 * fitting;
+      p.m.scale.y = 1 - 0.18 * fitting;
+      p.arms.forEach((a, j) => { a.rotation.x = -0.25 - ew * 0.9 + Math.sin(this.clock * 7 + j) * 0.04 * ew; });
+      p.elbows.forEach((el, j) => { el.rotation.x = -0.45 * ew - Math.sin(this.clock * 5 + j) * 0.05; });
     }
     this.spare.visible = ew > 0.001;
     if (this.spare.visible) {
       const a = this.wingCrew[0].m.position, b = this.wingCrew[1].m.position;
-      this.spare.position.set((a.x + b.x) / 2, 0.75 - ew * 0.55, (a.z + b.z) / 2 + 0.25);
+      this.spare.position.set((a.x + b.x) / 2, 0.92 - ew * 0.55 - 0.12 * fitting, (a.z + b.z) / 2 + 0.25);
       this.spare.rotation.y = Math.atan2(a.z - b.z, b.x - a.x);
+      this.spare.rotation.z = 0.2 * (1 - fitting) + Math.sin(this.clock * 6) * 0.04 * fitting;
+    }
+    // the broken nose wing comes off first, drops to the floor and is pulled out of the box
+    this.oldWing.visible = frontRepair && working && progress > 0.02 && progress < 0.95;
+    if (this.oldWing.visible) {
+      const off = Math.max(0, Math.min(1, progress / 0.36));
+      const slide = Math.max(0, Math.min(1, (progress - 0.36) / 0.5));
+      this.oldWing.position.set(this.out * (0.15 + slide * 1.6), 0.5 - off * 0.36 + slide * 0.02, 3.15 + slide * 0.5);
+      this.oldWing.rotation.set(off * 0.25, 0.25 + slide * 0.7, slide * 0.35 + off * 0.2);
     }
   }
 
