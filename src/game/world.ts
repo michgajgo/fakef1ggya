@@ -171,7 +171,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   }
   const ground = new THREE.Mesh(keep(new THREE.PlaneGeometry(span + 6000, span + 6000, groundSeg, groundSeg)), groundMat);
   ground.rotation.x = -Math.PI / 2;
-  ground.position.set(cx, -0.06, cz);
+  // A circuit with its own model brings its own valley floor; this plane only fills the far edge
+  ground.position.set(cx, track.meta.model ? -72 : -0.06, cz);
   ground.receiveShadow = true;
   scene.add(ground);
 
@@ -278,6 +279,189 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   };
   const circuitMetal = keep(new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.1 }));
   const garageCrewMat = keep(new THREE.MeshStandardMaterial({ roughness: 0.82 }));
+
+  // ---------- a circuit that brings its own 3D model: the model is the world
+  // Imola is drawn from the circuit's own model (public/models/imola.glb). The model already holds
+  // the tarmac, kerbs, barriers, garages, grandstands, trees and the hills around the valley, so the
+  // generator leaves all of that to it and adds only what the race needs: the start gantry and its
+  // lights, the grid and finish line, the pit boxes, the pit board and the time-trial guide.
+  if (track.meta.model) {
+    const guideMat = offsetMat(new THREE.MeshBasicMaterial({ color: 0xffcf24, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false }), 5);
+    const guideCoreMat = offsetMat(new THREE.MeshBasicMaterial({ color: 0xffe04a, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }), 6);
+    const guideWide: Strip = { pos: [], uv: [] }, guideCore: Strip = { pos: [], uv: [] };
+    for (let i = 0; i < n; i += 2) {
+      const j = (i + 2) % n;
+      const a = track.raceD[i], b = track.raceD[j];
+      addQuad(guideWide, P(i, a - 0.72, 0.045), P(j, b - 0.72, 0.045), P(i, a + 0.72, 0.045), P(j, b + 0.72, 0.045), [[0, 0], [0, 1], [1, 0], [1, 1]]);
+      addQuad(guideCore, P(i, a - 0.18, 0.05), P(j, b - 0.18, 0.05), P(i, a + 0.18, 0.05), P(j, b + 0.18, 0.05), [[0, 0], [0, 1], [1, 0], [1, 1]]);
+    }
+    const guide = toMesh(guideWide, guideMat, false);
+    guide.name = "Time trial racing guide";
+    const guideCoreMesh = toMesh(guideCore, guideCoreMat, false);
+    guideCoreMesh.name = "Time trial racing guide core";
+    guide.add(guideCoreMesh);
+    guide.visible = false;
+
+    // ---------- start / finish, grid boxes, gantry (the model's own bridge sits at the same spot)
+    const checker = keep(T.checkerTexture());
+    const p0 = track.pos(0, 0);
+    const yaw0 = Math.atan2(p0.hx, p0.hz);
+    const fin = new THREE.Mesh(keep(new THREE.PlaneGeometry(hw * 2, 1.6)), offsetMat(new THREE.MeshStandardMaterial({ map: checker, roughness: 0.6 }), 4));
+    fin.rotation.set(-Math.PI / 2, 0, yaw0);
+    fin.position.set(p0.x, p0.y + 0.04, p0.z);
+    scene.add(fin);
+    const gridMat = offsetMat(new THREE.MeshStandardMaterial({ color: 0xf2f2f2 }), 4);
+    const gridGeo = keep(new THREE.PlaneGeometry(1.8, 0.25));
+    for (let k = 0; k < 20; k++) {
+      const p = track.pos(-12 - k * 10, k % 2 ? -3.0 : 3.0);
+      const m = new THREE.Mesh(gridGeo, gridMat);
+      m.rotation.set(-Math.PI / 2, 0, Math.atan2(p.hx, p.hz));
+      m.position.set(p.x, p.y + 0.04, p.z);
+      scene.add(m);
+    }
+    const gantry = new THREE.Group();
+    const steel = keep(new THREE.MeshStandardMaterial({ color: 0x2a2d33, metalness: 0.7, roughness: 0.4 }));
+    // across the road only: the pit lane is 23 m out here and must stay open
+    const wl0 = Math.min(track.wallL[0], hw + 1.4), wr0 = Math.min(track.wallR[0], hw + 1.4);
+    const beam = new THREE.Mesh(keep(new THREE.BoxGeometry(wl0 + wr0, 1.4, 0.8)), steel);
+    beam.position.set((wl0 - wr0) / 2, 7.2, 0);
+    beam.castShadow = true;
+    gantry.add(beam);
+    for (const x of [wl0, -wr0]) {
+      const post = new THREE.Mesh(keep(new THREE.BoxGeometry(0.6, 7.6, 0.6)), steel);
+      post.position.set(x, 3.8, 0);
+      post.castShadow = true;
+      gantry.add(post);
+    }
+    const startLights: THREE.MeshStandardMaterial[] = [];
+    const lampGeo = keep(new THREE.CircleGeometry(0.22, 16));
+    for (let k = 0; k < 5; k++) {
+      const mat = keep(new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff0000, emissiveIntensity: 0 }));
+      startLights.push(mat);
+      for (const row of [0, 1]) for (const face of [1, -1]) {
+        const l = new THREE.Mesh(lampGeo, mat);
+        l.position.set(1.6 - k * 0.8, 7.45 - row * 0.55, 0.41 * face);
+        if (face < 0) l.rotation.y = Math.PI;
+        gantry.add(l);
+      }
+    }
+    gantry.position.set(p0.x, p0.y, p0.z);
+    gantry.rotation.y = yaw0;
+    scene.add(gantry);
+
+    // ---------- pit boxes along the model's real garages
+    const pit = track.pit, side = pit.side;
+    const boxPaint = offsetMat(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, emissive: 0x242424 }), 3) as THREE.MeshStandardMaterial;
+    const frames: Box[] = [], pylons: Box[] = [];
+    const glowStrip = keep(new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.6 }));
+    pit.boxes.forEach((s, bay) => {
+      const team = TEAMS[bay % TEAMS.length];
+      const at = (x: number, z: number, w: number, d: number) => {
+        const q = track.pos(s + z, side * (pit.dBox + x));
+        return { x: q.x, y: q.y + 0.035, z: q.z, w, h: 0.035, d, yaw: Math.atan2(q.hx, q.hz), color: 0xf0f0ec };
+      };
+      frames.push(at(0, -4.0, 3.72, 0.14), at(0, 4.0, 3.72, 0.14), at(-1.86, 0, 0.14, 8.14), at(1.86, 0, 0.14, 8.14));
+      frames.push({ ...at(0, 3.55, 3.5, 0.9), color: team.primary });
+      // 팀 색 판을 피트 월 위에 세워 어느 박스인지 트랙에서도 보이게 한다
+      pylons.push(boxAt(s, side * (pit.dWall - 0.16), 1.0, 0.18, 0.72, 2.6, team.primary));
+    });
+    batchBoxes("Pit box floor markings", boxPaint, frames);
+    batchBoxes("Pit wall team panels", glowStrip, pylons);
+    {
+      const pitTex = keep(T.boardTexture("PIT"));
+      const bq = track.pos(pit.wallA, side * (pit.dWall + 0.4));
+      const board = new THREE.Mesh(keep(new THREE.PlaneGeometry(3.2, 1.5)), glow(keep(new THREE.MeshStandardMaterial({ map: pitTex, emissive: 0xffffff, emissiveMap: pitTex, emissiveIntensity: 0 })), 1.6, 0.5));
+      board.position.set(bq.x, bq.y + 2.9, bq.z);
+      board.rotation.y = Math.atan2(bq.hx, bq.hz) + Math.PI;
+      const bar = new THREE.Mesh(keep(new THREE.BoxGeometry(4.6, 0.3, 0.22)), glow(keep(new THREE.MeshStandardMaterial({ color: 0x2a7cff, emissive: 0x2a7cff, emissiveIntensity: 0 })), 2.4, 1.6));
+      bar.position.set(bq.x, bq.y + 4.1, bq.z);
+      bar.rotation.y = Math.atan2(bq.hx, bq.hz);
+      const post0 = new THREE.Mesh(keep(new THREE.BoxGeometry(0.16, 4.4, 0.16)), steel);
+      post0.position.set(bq.x, bq.y + 2.2, bq.z);
+      scene.add(board, bar, post0);
+    }
+
+    // ---------- the model itself. Its grid is already in world metres, so it is added as it is.
+    const group = new THREE.Group();
+    group.name = "Imola circuit model";
+    scene.add(group);
+    let dead = false;
+    const url = `${import.meta.env.BASE_URL}models/imola.glb`;
+    void import("three/examples/jsm/loaders/GLTFLoader.js").then(async ({ GLTFLoader }) => {
+      const { DRACOLoader } = await import("three/examples/jsm/loaders/DRACOLoader.js");
+      const draco = new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
+      new GLTFLoader().setDRACOLoader(draco).load(url, (gltf) => {
+        draco.dispose();
+        if (dead) return;
+        const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+        gltf.scene.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          // 1.1M triangles twice over (shadow map + camera) would cost more than it shows; the
+          // road still receives the car's shadow, which keeps the car planted on the tarmac.
+          m.castShadow = false;
+          m.receiveShadow = true;
+          for (const mm of Array.isArray(m.material) ? m.material : [m.material]) {
+            const sm = mm as THREE.MeshStandardMaterial;
+            if (sm.map) sm.map.anisotropy = aniso;
+            if ("envMapIntensity" in sm) sm.envMapIntensity = 0.5;
+          }
+        });
+        group.add(gltf.scene);
+      }, undefined, (err) => {
+        draco.dispose();
+        console.error("이몰라 3D 맵을 불러오지 못했습니다", err);
+      });
+    });
+
+    return {
+      sun,
+      startLights,
+      guide,
+      setSky(k) {
+        renderer.toneMappingExposure = k.exposure;
+        scene.environmentIntensity = k.env;
+        fog.color.copy(k.fog); fog.near = k.fogNear; fog.far = k.fogFar;
+        const u = skyMat.uniforms;
+        u.top.value.copy(k.top); u.hor.value.copy(k.hor); u.stars.value = k.stars; u.sunDir.value.copy(k.sunDir);
+        u.sunCol.value.copy(k.sun); u.glow.value.copy(k.glow);
+        hemi.color.copy(k.hemiSky); hemi.groundColor.copy(k.hemiGround); hemi.intensity = k.hemiI;
+        sun.color.copy(k.sun); sun.intensity = k.sunI;
+        sunOffset.copy(k.lightDir).multiplyScalar(220);
+        for (const [m, night, day] of glows) m.emissiveIntensity = day + (night - day) * k.lamps;
+      },
+      setShadowSize(size) {
+        const s = Math.max(512, Math.min(2048, Math.round(size)));
+        if (sun.shadow.mapSize.x === s) return;
+        sun.shadow.mapSize.set(s, s);
+        sun.shadow.map?.dispose();
+        sun.shadow.map = null;
+      },
+      setPitDoor() {},
+      setFlash(f) { skyMat.uniforms.flash.value = f; },
+      update(focus) {
+        sun.position.copy(focus).add(sunOffset);
+        sun.target.position.copy(focus);
+        sky.position.copy(focus);
+      },
+      dispose() {
+        dead = true;
+        sun.shadow.dispose();
+        for (const d of disposables) d.dispose();
+        disposables.length = 0;
+        group.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.geometry?.dispose();
+          for (const mm of Array.isArray(m.material) ? m.material : [m.material]) {
+            for (const v of Object.values(mm)) if (v && (v as THREE.Texture).isTexture) (v as THREE.Texture).dispose();
+            mm.dispose();
+          }
+        });
+        group.removeFromParent();
+      },
+    };
+  }
 
   // road surface with rubbered-in racing line (vertex colours)
   const asphalt = keep(T.asphaltTexture());

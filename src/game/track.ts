@@ -6,7 +6,14 @@ export const BOXES = TEAMS.length; // one garage per team
 // work with, and a wider ribbon reads better from the chase camera.
 export const ROAD_SCALE = 1.34;
 
-export type RawTrack = { official: number; pts: number[][]; elev?: number[] };
+export type RawTrack = {
+  official: number;
+  pts: number[][];
+  elev?: number[];
+  // optional hand-placed pit lane and DRS zones, in lap metres (used by the Imola model)
+  pit?: { side?: 1 | -1; wall?: number; fast?: number; box?: number; outer?: number; sIn?: number; sOut?: number; boxA?: number; boxB?: number };
+  drs?: [number, number][];
+};
 
 // each circuit's centre line is its own file, fetched only when that race starts
 const files = import.meta.glob<RawTrack>("./tracks/*.json", { import: "default" });
@@ -71,7 +78,9 @@ export class Track {
     const n = (this.n = pts.length);
     this.length = r.official;
     this.step = r.official / n;
-    this.hw = (meta.width / 2) * ROAD_SCALE;
+    // The 3D-model circuits are drawn at their real width: the model's own tarmac, kerbs and
+    // barriers are the picture, so the road must not be widened under them.
+    this.hw = (meta.width / 2) * (meta.model ? 1 : ROAD_SCALE);
     this.px = new Float32Array(n); this.pz = new Float32Array(n); this.py = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       this.px[i] = pts[i][0];
@@ -100,8 +109,10 @@ export class Track {
     this.raceK = this.curvature(rx, rz, 7);
     this.vProfile = this.speedProfile(this.raceK);
     this.findCorners();
-    this.computePit();
-    this.computeDrsZones();
+    this.computePit(r);
+    // a circuit whose real DRS zones are known uses them; every other one finds its own
+    if (r.drs?.length) this.drsZones = r.drs.map(([a, len]) => ({ a, len }));
+    else this.computeDrsZones();
   }
 
   // DRS zones: the fastest parts of the lap, where a real race would put them. They are found
@@ -162,7 +173,7 @@ export class Track {
     return m;
   }
 
-  private computePit() {
+  private computePit(r: RawTrack) {
     const k = (s: number) => { let x = 0; for (let q = -20; q <= 20; q += 5) x += this.sample(this.kappa, s + q); return Math.abs(x / 9); };
     let a = 0; while (a > -460 && k(a - 5) < 1 / 120) a -= 5;
     let b = 0; while (b < 360 && k(b + 5) < 1 / 120) b += 5;
@@ -170,7 +181,8 @@ export class Track {
     while (b - a < 420 && (k(a - 5) < 1 / 45 || k(b + 5) < 1 / 45)) {
       if (k(a - 5) < 1 / 45 && (b - a) % 10 === 0) a -= 5; else if (k(b + 5) < 1 / 45) b += 5; else a -= 5;
     }
-    const sIn = a + 10, sOut = b - 10;
+    const ov = r.pit;
+    const sIn = ov?.sIn ?? a + 10, sOut = ov?.sOut ?? b - 10;
     const hw = this.hw;
     // free room on each side: half the distance to any other part of the track
     const room = (side: number) => {
@@ -188,16 +200,20 @@ export class Track {
       }
       return m;
     };
-    const side: 1 | -1 = room(1) >= room(-1) ? 1 : -1;
+    const side: 1 | -1 = ov?.side ?? (room(1) >= room(-1) ? 1 : -1);
     // 피트 차고를 트랙에서 더 뒤로 물린다: 박스와 차고 사이가 넓어져 차가 박스를 나설 때
     // 건물에 붙지 않고, 레인 자체도 조금 넓어진다. 다른 구간과 겹치지 않게 남는 공간까지만.
-    const dOuter = hw + Math.min(15, Math.max(11, room(side) - 1.5));
+    const dOuter = ov?.outer ?? hw + Math.min(15, Math.max(11, room(side) - 1.5));
     // A longer pit entry (70 m of open lane before the wall starts) gives the car room to merge
     // off the racing line smoothly instead of reaching the wall while it is still moving over.
-    const pit = { side, sIn, sOut, wallA: sIn + 70, wallB: sOut - 50, dWall: hw + 2.5, dFast: hw + 5.5, dBox: hw + 8.8, dOuter, boxes: [] as number[] };
+    const pit = {
+      side, sIn, sOut, wallA: sIn + 70, wallB: sOut - 50,
+      dWall: ov?.wall ?? hw + 2.5, dFast: ov?.fast ?? hw + 5.5, dBox: ov?.box ?? hw + 8.8, dOuter,
+      boxes: [] as number[],
+    };
     // 박스 줄을 입구 쪽으로 당겨 출구까지의 여유를 넓혔다: 마지막 박스에서도 출구 선까지
     // 110m가 남아, 정지 후 가속하며 트랙으로 합류할 공간이 충분하다.
-    const boxA = sIn + 75, boxB = sOut - 110;
+    const boxA = ov?.boxA ?? sIn + 75, boxB = ov?.boxB ?? sOut - 110;
     for (let t = 0; t < BOXES; t++) pit.boxes.push(boxA + ((t + 0.5) * (boxB - boxA)) / BOXES);
     // open the run-off out to the back of the pit lane
     const w = side > 0 ? this.wallL : this.wallR;
@@ -248,7 +264,10 @@ export class Track {
   // parallel sections and around the Suzuka crossover.
   private computeWalls() {
     const n = this.n, hw = this.hw;
-    const desired = this.meta.street ? hw + 1.4 : hw + 13;
+    // A circuit drawn from its own model has real barriers close to the white line, not a 13 m
+    // run-off. Three metres of kerb and grass still give the car room to run wide without
+    // touching a wall the model draws several metres away.
+    const desired = this.meta.model ? hw + 3.2 : this.meta.street ? hw + 1.4 : hw + 13;
     this.wallL = new Float32Array(n).fill(desired);
     this.wallR = new Float32Array(n).fill(desired);
     const cell = 40;

@@ -384,7 +384,7 @@ export default function Home() {
           <li>실시간 멀티플레이 서버: Hono (MIT License).</li>
           <li>음악·효과음: 제작자가 준비해 준 f1-intro.mp3, box-box.mp3. 엔진·충돌음은 게임 안에서 직접 합성.</li>
           <li>글꼴: Pretendard(SIL Open Font License 1.1), Titillium Web(Google Fonts, SIL Open Font License 1.1).</li>
-          <li>차량·트랙·관중석 3D 모델과 아스팔트·연석·하늘 텍스처: 이 프로젝트에서 코드로 직접 제작.</li>
+          <li>차량·트랙·관중석 3D 모델과 아스팔트·연석·하늘 텍스처: 이 프로젝트에서 코드로 직접 제작. 이몰라 서킷의 3D 지도는 제작자가 제공한 Sketchfab 모델(imola_circuit_2024_layout)을 Draco로 압축해 사용했어요.</li>
         </ul>
         <div className="mt-3">제작자: 성주현 · 인스타:{" "}
           <a href="https://www.instagram.com/innjuulmeee?lqvp=MWkyczdicXdteWlm&utm_source=qr" target="_blank" rel="noreferrer"

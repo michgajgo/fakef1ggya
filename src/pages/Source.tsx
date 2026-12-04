@@ -27,7 +27,7 @@ const LANG: Record<string, [string, string]> = {
   mjs: ["javascript", "JavaScript"], cjs: ["javascript", "JavaScript"], json: ["json", "JSON 데이터"], jsonc: ["json", "JSON 설정"],
   css: ["css", "CSS 스타일"], html: ["xml", "HTML"], svg: ["xml", "SVG 그림"], md: ["markdown", "문서"], sql: ["sql", "SQL"],
 };
-const BINARY_LABEL: Record<string, string> = { task: "AI 모델", wasm: "WebAssembly 실행 파일" };
+const BINARY_LABEL: Record<string, string> = { task: "AI 모델", wasm: "WebAssembly 실행 파일", glb: "3D 지도 모델", gltf: "3D 모델" };
 
 const FOLDER_NOTE: Record<string, string> = {
   src: "게임 화면과 게임 엔진",
@@ -43,6 +43,9 @@ const FOLDER_NOTE: Record<string, string> = {
   "public/mediapipe": "손·몸 인식 AI 모델과 실행 엔진 (Google MediaPipe)",
   "public/mediapipe/wasm": "인식 엔진 본체",
   "public/audio": "게임에서 나오는 음원 파일",
+  "public/models": "서킷 3D 지도 모델",
+  "public/models/imola.glb": "이몰라 서킷 3D 지도 (제작자 제공 Sketchfab 모델, Draco 압축)",
+  "public/draco": "3D 모델 압축 해제기 (Google Draco, Apache License 2.0)",
   "public/audio/f1-intro.mp3": "첫 화면부터 나오는 F1 배경 음악 (레이스를 시작하면 꺼져요)",
   "public/audio/box-box.mp3": "\"박스 박스\"라고 말했을 때 나오는 무전 음원",
   test: "점검 스크립트",

@@ -279,6 +279,9 @@ export class Race {
   private paceN = 0;
   private cadence: number[] = [];
   private stableSeconds = 0;
+  // when the drawing buffer was last resized: a flash is only worth it for a clear, lasting dip
+  private lastQualityDrop = 0;
+  private lastQualityUp = 0;
   // seconds the frames have been over budget in a row: one slow quarter second is a corner
   private slowT = 0;
   private readonly touchDisplay = matchMedia("(pointer: coarse)").matches;
@@ -779,9 +782,13 @@ export class Race {
         // texture upload, not a machine that cannot hold the frame rate.
         const slowNow = this.workMs > budget * 0.92 || this.fps < target * 0.9;
         this.slowT = slowNow ? this.slowT + 0.25 : 0;
-        if (this.slowT >= (this.tSec < 12 ? 1.5 : 3)) {
+        // A drop reallocates the whole drawing buffer, which is a visible flash. It is worth it
+        // only for a machine that is clearly failing, so the dip must last five seconds and the
+        // picture cannot climb back for a while after it.
+        if (this.slowT >= 5) {
           this.slowT = 0;
           this.stableSeconds = 0;
+          this.lastQualityDrop = now;
           // a badly missed frame rate is corrected in bigger steps, so the picture settles on
           // something smooth within a couple of seconds instead of creeping down
           const step = this.fps < target * 0.6 ? 320 : this.fps < target * 0.8 ? 192 : 96;
@@ -790,12 +797,13 @@ export class Race {
           const floor = this.opts.perf ? 720 : 960;
           if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
         } else if (!slowNow && this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
-          // Sharpness comes back when the frames fit again, including on a tablet: one wet corner
-          // used to pin the picture at the low setting for the rest of the race.
-          if (++this.stableSeconds >= (this.touchDisplay ? 24 : 12) && this.lines < this.lineCap) {
-            this.lines = Math.min(this.lineCap, this.lines + 64);
-            this.resize();
+          // Sharpness comes back when the frames fit again, but only after a long calm spell and
+          // at most once a minute: the old quick raise/lower cycle was itself a slow flicker.
+          if (++this.stableSeconds >= (this.touchDisplay ? 160 : 80) && this.lines < this.lineCap && now - this.lastQualityDrop > 45000 && now - this.lastQualityUp > 60000) {
+            this.lines = Math.min(this.lineCap, this.lines + 32);
             this.stableSeconds = 0;
+            this.lastQualityUp = now;
+            this.resize();
           }
         } else this.stableSeconds = 0;
       }
@@ -1817,7 +1825,7 @@ export class Race {
           this.sparks.emit(q.x, q.y + 0.05, q.z, 3, q.hx, q.hz, c.v * 0.6);
         }
       }
-      // wet road: spray off the rear tyres (only near the camera), and the rain light blinks
+      // wet road: spray off the rear tyres (only near the camera); the rain light stays lit
       if (wet && c.v > 16 && Math.abs(tr.rel(c.s - this.player.s)) < 160) {
         // the player's own spray is lighter, or the chase view would see nothing but its own cloud
         const rate = Math.min(1, c.v / 75) * (c.player ? 9 : 30) * dt * this.wetness;
@@ -1828,12 +1836,13 @@ export class Race {
         }
       }
       const lm = c.rig.light.material as THREE.MeshStandardMaterial;
+      // A steady lamp, not a 2 Hz strobe: the pulse read as the whole screen blinking, and a
+      // brake light that never rests is easier to judge behind a car in the rain anyway.
       const warning = this.sky.dark > 0.5 || this.sky.rain > 0.001;
-      const pulse = (this.tSec * 2 + c.idx * 0.13) % 1 < 0.45;
-      lm.emissiveIntensity = warning && pulse ? 4 + this.sky.dark * 3 : 0;
+      lm.emissiveIntensity = warning ? 4 + this.sky.dark * 3 : 0;
       const glow = c.rig.lightGlow.material as THREE.MeshBasicMaterial;
       c.rig.lightGlow.scale.set(0.48 + this.sky.dark * 0.06, 0.55, 1);
-      glow.opacity = warning && pulse ? 0.14 + 0.06 * this.sky.dark : 0;
+      glow.opacity = warning ? 0.14 + 0.06 * this.sky.dark : 0;
       c.rig.lightGlow.visible = glow.opacity > 0.02;
     }
   }
