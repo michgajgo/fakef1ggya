@@ -2,7 +2,7 @@ import { useContext, useCallback } from "react";
 import { Link } from "react-router";
 import { RaceCtx } from "./raceCtx";
 import { RacePanels } from "./racePanels";
-import { CAM_NAMES, fmtTime } from "../game/engine";
+import { CAM_NAMES, hasMirror, fmtTime } from "../game/engine";
 import { WEATHER, fmtClock } from "../game/sky";
 import { TIRES } from "../game/tires";
 import SteeringWheel from "../components/SteeringWheel";
@@ -23,6 +23,17 @@ export function RaceView() {
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
       <div className="absolute left-0 top-0" style={{ width: `calc(100% / ${uiScale})`, height: `calc(100% / ${uiScale})`, transform: `scale(${uiScale})`, transformOrigin: "top left" }}>
 
+      {hud?.camera === "free" && (
+        <div className="absolute inset-0 touch-none cursor-grab" aria-label="자유 카메라 방향 조절"
+          onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+          onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) raceRef.current?.moveFreeCamera(e.movementX, e.movementY); }}
+          onWheel={e => raceRef.current?.moveFreeCamera(0, 0, -Math.sign(e.deltaY) * 2)}>
+          <div className="absolute left-1/2 bottom-32 flex -translate-x-1/2 gap-2" onPointerDown={e => e.stopPropagation()}>
+            <button className="lg-btn px-3 py-2" onClick={() => raceRef.current?.moveFreeCamera(0, 0, 3)}>앞으로</button>
+            <button className="lg-btn px-3 py-2" onClick={() => raceRef.current?.moveFreeCamera(0, 0, -3)}>뒤로</button>
+          </div>
+        </div>
+      )}
       {loading && (
         <div className="absolute inset-0 z-30 grid place-items-center bg-[#0d0f14]">
           <div className="text-center">
@@ -43,7 +54,7 @@ export function RaceView() {
           )}
           <button onClick={() => raceRef.current?.toggleCamera()} aria-label="시점 바꾸기" className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm">{CAM_NAMES[hud?.camera ?? "chase"]} ↻</button>
         </div>
-        {hud?.camera !== "tcam" && hud?.camera !== "cockpit" && (
+        {(!hud || !hasMirror(hud.camera)) && (
           <div className="pointer-events-none absolute left-1/2 top-1 hidden -translate-x-1/2 text-[11px] tabular-nums text-white/45 md:block">{hud?.fps ?? 0} fps{hud ? ` · ${hud.res}p` : ""}</div>
         )}
         <div className="lg-chip flex items-stretch overflow-hidden">
@@ -99,7 +110,7 @@ export function RaceView() {
       {/* rear-view mirror: the 3D canvas draws the road behind into the same rectangle, this is
           only the housing around it. Both use 22% of the width at 1.2% from the top (the mirror
           was 30%: smaller now, so it covers less of the road ahead). */}
-      {hud && (hud.camera === "tcam" || hud.camera === "cockpit") && (
+      {hud && hasMirror(hud.camera) && (
         <div className="pointer-events-none absolute left-1/2 -translate-x-1/2" style={{ top: "1.2%", width: "22%" }} aria-hidden="true">
           <div className="w-full rounded-[9px] border border-white/30 shadow-[0_8px_26px_rgba(0,0,0,0.6)] ring-1 ring-black/60" style={{ aspectRatio: "3.4 / 1" }} />
         </div>

@@ -311,8 +311,17 @@ export function carGeometry(): CarGeometry {
     // sidepod opening wraps around its outer shoulder
     b.carbon.push(frame(0.742, sx * 0.385, sx * 0.755, 0.435, 0.625, 0.022));
     b.carbon.push(box(0.39, 0.018, 0.05, sx * 0.575, 0.649, 0.715, 0.18));
+    // Recessed radiator slats, separated by the polished inlet lip.
+    for (let row = 0; row < 5; row++) {
+      b.carbon.push(box(0.31, 0.008, 0.023, sx * 0.572, 0.46 + 0.032 * row, 0.748, -0.16));
+    }
     // cooling louvres on top of the sidepods
     for (let k = 0; k < 4; k++) b.dark.push(box(0.16, 0.012, 0.022, sx * 0.42, 0.565 - k * 0.012, -0.55 - k * 0.07, -0.25));
+  }
+  // Nose-mounted pressure probe with two small angled pickup tubes.
+  b.metal.push(arm(V(0, 0.54, 1.53), V(0, 0.69, 1.51), 0.007, 0.85));
+  for (const side of [-1, 1]) {
+    b.metal.push(arm(V(0, 0.69, 1.51), V(side * 0.024, 0.70, 1.57), 0.004, 1));
   }
   // cockpit opening, its rim and the headrest pads
   {
@@ -822,6 +831,19 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
       }
     }
     spin.add(controls);
+    // Knurled rotary encoders and the two metal shift paddles share one mesh per finish.
+    const encoders: G[] = [], hardware: G[] = [];
+    for (const side of [-1, 1]) {
+      const x = side * 0.063, y = -0.043;
+      encoders.push(new THREE.CylinderGeometry(0.013, 0.016, 0.012, 12).rotateX(Math.PI / 2).translate(x, y, -0.025));
+      hardware.push(box(0.003, 0.009, 0.002, x, y + 0.004, -0.032));
+      hardware.push(box(0.032, 0.09, 0.009, side * 0.115, 0.02, 0.032, 0.12, 0, side * 0.16));
+      for (const height of [-0.04, 0.048]) {
+        hardware.push(new THREE.CylinderGeometry(0.0035, 0.0035, 0.002, 6).rotateX(Math.PI / 2).translate(side * 0.071, height, -0.023));
+      }
+    }
+    add(spin, merge(encoders), m.grip, false);
+    add(spin, merge(hardware), m.metal, false);
     display = { canvas, tex };
     add(spin, g.steering.screen, new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), false);
   } else add(spin, g.steering.screen, m.screenOff, false);
@@ -872,17 +894,26 @@ export function drawDisplay(d: NonNullable<CarRig["display"]>, gear: string, spe
     g.fillStyle = i >= lit ? "#1a1d22" : i < 5 ? "#26d65b" : i < 10 ? "#ff2a2a" : "#3b7bff";
     g.beginPath(); g.arc(14 + i * ((W - 28) / (n - 1)), 14, 6.5, 0, Math.PI * 2); g.fill();
   }
-  g.fillStyle = "#ffffff";
+  g.fillStyle = "#15202b";
+  g.fillRect(6, 28, W - 12, 2);
+  g.fillRect(81, 39, 1, 84);
+  g.fillRect(175, 39, 1, 84);
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.font = "900 72px Arial, sans-serif";
-  g.fillText(gear, W / 2, 82);
-  g.font = "700 26px Arial, sans-serif";
-  g.textAlign = "left";
-  g.fillStyle = "#c8cfdc";
-  g.fillText(String(speed), 12, 112);
-  g.textAlign = "right";
-  g.fillStyle = warn ? "#ff3b30" : "#26d65b";
-  g.fillText(warn ? "DMG" : "OK", W - 12, 112);
+  g.font = "bold 13px sans-serif";
+  g.fillStyle = "#9eafb7";
+  g.fillText("KM/H", 42, 49);
+  g.fillText("GEAR", 128, 45);
+  g.fillText("RPM", 214, 49);
+  g.font = "bold 72px sans-serif";
+  g.fillStyle = "#f5f8ff";
+  g.fillText(gear, 128, 90);
+  g.font = "bold 28px sans-serif";
+  g.fillText(String(speed), 42, 80);
+  g.font = "bold 19px monospace";
+  g.fillText(String(Math.round((6000 + 6000 * rpmFrac) / 50) * 50), 214, 80);
+  g.fillStyle = warn ? "#ff765c" : "#6ee8bd";
+  g.font = "bold 12px sans-serif";
+  g.fillText(warn ? "DAMAGE" : "RUN", 214, 110);
   d.tex.needsUpdate = true;
 }

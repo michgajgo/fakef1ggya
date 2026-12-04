@@ -34,9 +34,27 @@ export type RaceOptions = {
 export type LapEntry = { n: number; t: number; note: "" | "out" | "off" | "pit"; sectors: number[]; colors: SectorColor[] };
 
 export type SectorColor = "none" | "yellow" | "green" | "purple";
-export type CamMode = "chase" | "near" | "cockpit" | "tcam";
-export const CAM_NAMES: Record<CamMode, string> = { chase: "추격 시점", near: "근접 추격", cockpit: "운전석 시점", tcam: "T캠 시점" };
-const CAM_ORDER: CamMode[] = ["chase", "near", "cockpit", "tcam"];
+// Mounts adapted to this model's 3.6 m wheelbase. Reference: LibreCorsa camera-modes and chase-camera.
+const chaseMounts = {
+  near: [1.95, 0.98, -3.5, 62, 7.5], chase: [3, 1.24, -4, 60, 8],
+  far: [4.9, 1.88, -6.5, 58, 8], low: [2.55, 0.68, -1.8, 64, 7],
+} as const;
+const onboardMounts = {
+  // local left, height, forward, aim height, aim distance, vertical FOV
+  tcam: [0, 1.46, -0.62, 0.35, 6.8, 60],
+  shoulder: [0.26, 1.08, -0.16, 0.64, 6.2, 58],
+  cockpit: [0, 1.04, 0.04, 0.59, 8, 69],
+  dash: [0, 1.02, 0.25, 0.55, 7, 73],
+  nose: [0, 0.55, 1.69, 0.25, 18, 64],
+} as const;
+export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts | "helicopter" | "trackside" | "free";
+export const CAM_NAMES: Record<CamMode, string> = {
+  near: "근접 추격", chase: "추격 시점", far: "원거리 추격", low: "저상 추격", tcam: "T캠 시점",
+  shoulder: "어깨 시점", cockpit: "운전석 시점", dash: "대시보드", nose: "노즈캠",
+  helicopter: "헬기 시점", trackside: "트랙사이드 TV", free: "자유 카메라",
+};
+const CAM_ORDER = Object.keys(CAM_NAMES) as CamMode[];
+export const hasMirror = (mode: CamMode) => mode in onboardMounts;
 export type Part = "fl" | "fr" | "rw";
 export const PART_NAMES: Record<Part, string> = { fl: "프론트 윙 왼쪽", fr: "프론트 윙 오른쪽", rw: "리어 윙" };
 export type Damage = Record<Part, number>;
@@ -273,8 +291,6 @@ export class Race {
   private tow = 0;
   private message = "";
   private messageT = 0;
-  private camPos = new THREE.Vector3();
-  private camLook = new THREE.Vector3();
   private camInit = false;
   private mini: { ctx: CanvasRenderingContext2D; path: Path2D; scale: number; ox: number; oz: number; w: number; h: number } | null = null;
   private resizeObs: ResizeObserver;
@@ -363,14 +379,13 @@ export class Race {
   // camera maths reuses these instead of allocating a few vectors every frame: at 144 fps the
   // garbage a frame makes is one more small pause in the middle of the picture
   private tmpFwd = new THREE.Vector3();
-  private tmpLeft = new THREE.Vector3();
   private tmpWant = new THREE.Vector3();
   private tmpLook = new THREE.Vector3();
   private tmpUp = new THREE.Vector3();
   private tmpJitter = new THREE.Vector3();
   private tmpEye = new THREE.Vector3();
   // 1 at the lights, 0 once the car is away: the starting view looks a little further up
-  private tilt = 1;
+  private freeAngles = new THREE.Euler(0, 0, 0, "YXZ");
   // DRS state for the player
   private drsOn = false;
   private drsOk = false;
@@ -627,7 +642,17 @@ export class Race {
     this.phase = "finished";
   }
 
+  moveFreeCamera(dx: number, dy: number, distance = 0) {
+    if (this.cameraMode !== "free" || !this.camInit) return;
+    this.freeAngles.setFromQuaternion(this.camera.quaternion, "YXZ");
+    this.freeAngles.y -= dx * 0.004;
+    this.freeAngles.x = THREE.MathUtils.clamp(this.freeAngles.x - dy * 0.004, -1.48, 1.48);
+    this.camera.quaternion.setFromEuler(this.freeAngles);
+    this.camera.translateZ(-distance);
+  }
+
   toggleCamera() {
+    this.camInit = false;
     this.cameraMode = CAM_ORDER[(CAM_ORDER.indexOf(this.cameraMode) + 1) % CAM_ORDER.length];
   }
 
@@ -1765,23 +1790,16 @@ export class Race {
     const jitter = this.tmpJitter.set(
       (Math.sin(t * 37) + Math.sin(t * 61 + 1.7) * 0.6) * sh * 0.028,
       (Math.sin(t * 43 + 0.4) + Math.sin(t * 71 + 2.1) * 0.5) * sh * 0.028, 0);
-    // on the grid the view aims a little higher over the road ahead, then eases down as the car
-    // pulls away so the first metres are not a sudden tilt
-    const tiltWant = this.phase === "grid" || this.phase === "lights" ? 1 : 0;
-    this.tilt += (tiltWant - this.tilt) * (1 - Math.exp(-dt * 2.2));
     this.smoke.update(dt);
     this.sparks.update(dt);
     this.debris.update(dt);
     this.crew.update(dt, this.player.pit === "box", this.player.repair.length > 0);
-    // Both onboard views sit at or above the driver's eye, so the helmet is never in shot: it
-    // used to fill the bottom of the T-cam picture as a huge dome.
-    for (const o of p.rig.driver) o.visible = (this.cameraMode !== "cockpit" && this.cameraMode !== "tcam") || this.orbit;
-    // The halo is still left out of both onboard views: at this scale its hoop reads as a huge
-    // black ring across the picture rather than a thin bar, and it hid the circuit behind it.
-    p.rig.halo.visible = this.cameraMode !== "cockpit" && this.cameraMode !== "tcam" || this.orbit;
-    // The T-cam sits on top of the airbox, where a real broadcast camera never sees the wheel:
-    // hiding it leaves the nose, the front tyres and the circuit instead of a black arc.
-    p.rig.wheel.visible = this.cameraMode !== "tcam" || this.orbit;
+    const mode = this.cameraMode;
+    const speedRatio = Math.min(1, Math.abs(p.v) / 90);
+    const insideHead = mode === "cockpit" || mode === "dash";
+    for (const part of p.rig.driver) part.visible = !insideHead || this.orbit;
+    p.rig.halo.visible = true;
+    p.rig.wheel.visible = true;
     if (this.orbit) {
       const qa = this.orbitAng;
       this.orbitA = qa !== null && Number.isFinite(Number(qa)) ? Number(qa) : this.orbitA + dt * 0.25;
@@ -1789,38 +1807,50 @@ export class Race {
       cam.position.set(root.position.x + Math.cos(this.orbitA) * r0, root.position.y + 1.6, root.position.z + Math.sin(this.orbitA) * r0);
       cam.lookAt(root.position.x, root.position.y + 0.4, root.position.z);
       cam.fov = 40;
-    } else if (this.cameraMode === "chase" || this.cameraMode === "near") {
-      const near = this.cameraMode === "near";
-      const vf = Math.max(0, p.v);
-      const back = near ? 5.2 + vf * 0.008 : 7.9 + vf * 0.012;
-      const left = this.tmpLeft.set(Math.cos(yaw), 0, -Math.sin(yaw));
-      // seated higher than a roof camera: the road ahead and the next cars are in view from the grid
-      const want = this.tmpWant.copy(root.position).addScaledVector(fwd, -back).add(this.tmpUp.set(0, (near ? 1.9 : 3.25) + this.tilt * 0.35, 0));
-      // look a little into the corner the car is turning into
-      const look = this.tmpLook.copy(root.position).addScaledVector(fwd, near ? 7 : 8.6).addScaledVector(left, -p.steer * (near ? 0.9 : 1.4)).add(this.tmpUp.set(0, (near ? 1.0 : 1.5) + this.tilt * (near ? 0.6 : 0.95), 0));
-      if (!this.camInit) { this.camPos.copy(want); this.camLook.copy(look); this.camInit = true; }
-      this.camPos.lerp(want, 1 - Math.exp(-dt * (near ? 11 : 9)));
-      this.camLook.lerp(look, 1 - Math.exp(-dt * 14));
-      cam.position.copy(this.camPos).add(jitter);
-      cam.lookAt(this.camLook);
-      cam.near = 0.3;
-      cam.fov += ((near ? 64 : 60) + vf * (near ? 0.1 : 0.13) - cam.fov) * (1 - Math.exp(-dt * 4));
-    } else {
-      // Both mounts follow the road grade. Suspension motion stays on the visible car.
-      const roof = this.cameraMode === "tcam";
-      // T-cam: mounted above the airbox instead of just behind the driver's helmet, and looking a
-      // little further down the road. The nose and front tyres stay in frame, the car no longer
-      // fills the picture and more of the circuit is in view.
-      // cockpit: the real onboard - the eye sits well back from the wheel at helmet height, so the
-      // wheel reads at its true size with both front tyres at the bottom corners.
-      const eye = root.localToWorld(this.tmpEye.set(0, roof ? 1.46 : 1.0, roof ? -0.46 : -0.06));
-      const target = root.localToWorld(this.tmpLook.set(0, roof ? -0.5 : -0.5, roof ? 8.0 : 8.6));
-      cam.position.copy(eye);
+    } else if (mode in chaseMounts) {
+      const [base, height, pitch, fov, speedFov] = chaseMounts[mode as keyof typeof chaseMounts];
+      const distance = base + 1.8 + speedRatio * 0.4;
+      cam.position.copy(root.position).addScaledVector(fwd, -distance);
+      cam.position.y += height + 0.3;
+      cam.position.add(jitter);
+      const target = this.tmpLook.copy(cam.position).addScaledVector(fwd, 12);
+      target.y += Math.tan(THREE.MathUtils.degToRad(pitch)) * 12;
       cam.lookAt(target);
-      cam.near = roof ? 0.09 : 0.035;
-      cam.fov += ((roof ? 58 : 76) + Math.min(3, Math.abs(p.v) * 0.035) - cam.fov) * (1 - Math.exp(-dt * 5));
+      cam.near = 0.14;
+      cam.fov = fov + speedRatio * speedFov;
+      this.camInit = true;
+    } else if (mode === "helicopter") {
+      const want = this.tmpWant.copy(root.position).addScaledVector(fwd, -28);
+      want.add(this.tmpUp.set(14, 24, 14));
+      if (!this.camInit || cam.position.distanceToSquared(want) > 10000) cam.position.copy(want);
+      cam.position.lerp(want, 1 - Math.exp(-dt * 5));
+      cam.lookAt(this.tmpLook.copy(root.position).addScaledVector(fwd, 14));
+      cam.fov = 52;
+      cam.near = 0.3;
+      this.camInit = true;
+    } else if (mode === "trackside") {
+      const sector = Math.floor(p.s / 70);
+      const mount = tr.pos(sector * 70 + 48, (sector % 2 ? -1 : 1) * (tr.hw + 7));
+      cam.position.set(mount.x, mount.y + 7, mount.z);
+      cam.lookAt(this.tmpLook.copy(root.position).addScaledVector(fwd, 1));
+      cam.fov = THREE.MathUtils.clamp(2 * THREE.MathUtils.radToDeg(Math.atan(6 / Math.max(1, cam.position.distanceTo(root.position)))), 14, 54);
+      cam.near = 0.3;
+    } else if (mode === "free") {
+      if (!this.camInit) {
+        cam.position.copy(root.localToWorld(this.tmpEye.set(4, 3, -7)));
+        cam.lookAt(root.position);
+        this.camInit = true;
+      }
+      cam.near = 0.1;
+      cam.fov = 55;
+    } else {
+      const [x, y, z, aimHeight, ahead, fov] = onboardMounts[mode as keyof typeof onboardMounts];
+      cam.position.copy(root.localToWorld(this.tmpEye.set(x, y, z)));
+      cam.lookAt(root.localToWorld(this.tmpLook.set(0, aimHeight, ahead)));
+      cam.near = 0.025;
+      cam.fov = fov + speedRatio * 4;
       this.camInit = false;
-      if (p.rig.display && performance.now() - this.displayT > 66) {
+      if (mode !== "nose" && p.rig.display && performance.now() - this.displayT > 66) {
         this.displayT = performance.now();
         const gear = this.reversing ? "R" : this.phase === "racing" || this.phase === "finished" ? String(this.gear) : "N";
         drawDisplay(p.rig.display, gear, Math.round(Math.abs(p.v) * 3.6), Math.max(0, Math.min(1, (this.rpm - 6000) / 6000)), p.dmg.fl + p.dmg.fr + p.dmg.rw > 0.3);
@@ -1848,7 +1878,7 @@ export class Race {
     }
     this.post.render(this.scene, cam);
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
-    if (this.cameraMode === "tcam" || this.cameraMode === "cockpit") this.renderMirror(root, fwd);
+    if (hasMirror(mode)) this.renderMirror(root, fwd);
     // the mini map does not change fast enough to need every frame
     if ((this.miniT = (this.miniT + 1) % 3) === 0) this.drawMini();
     // engine
