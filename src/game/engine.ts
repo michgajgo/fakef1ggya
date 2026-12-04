@@ -1117,10 +1117,11 @@ export class Race {
         for (const o of this.cars) {
           if (o === c || o.pit !== "none") continue;
           const ds = tr.rel(o.s - c.s);
-          if (ds < -12 || ds > 34) continue;
+          if (ds < -8 || ds > 22) continue;
           if (Math.abs(o.d - c.d) > 3.4 && Math.abs(o.d - mergeTo) > 3.4) continue;
           blockedOut = true;
-          if (ds > 0) c.v = Math.min(c.v, Math.max(0, o.v - 1.5));
+          // 앞차와 같은 속도로 붙어 가지 않고 조금씩 뒤로 물러나 빈틈을 만든다.
+          if (ds > 0) c.v = Math.min(c.v, Math.max(0, o.v - 3));
         }
       }
       if (c.pit === "out" && rel >= this.pitMergeEnd() && !blockedOut) {
