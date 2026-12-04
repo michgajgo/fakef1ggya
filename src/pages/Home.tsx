@@ -289,9 +289,9 @@ export default function Home() {
           </div>
           <Seg label="조작" value={control} options={[["camera", "카메라 (손)"], ["keyboard", "키보드 · 터치"]]} onChange={setControl} />
           <div>
-            <Seg label="화질 · 프레임" value={perf ? "perf" : "auto"} options={[["auto", "고화질 (자동)"], ["perf", "120fps 우선"]]} onChange={(v) => setPerf(v === "perf")} />
+            <Seg label="화질 · 프레임" value={perf ? "perf" : "auto"} options={[["auto", "고화질 (자동)"], ["perf", "프레임 우선"]]} onChange={(v) => setPerf(v === "perf")} />
             <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
-              두 설정 모두 화면 주사율에 맞춰 120fps를 노려요. 게임이 스스로 해상도를 조절하는데, <b>120fps 우선</b>은 시작 해상도를 조금 낮춰 더 무거운 장면(비·야간·차량이 많을 때)에서도 프레임을 지키는 쪽이에요.
+              두 설정 모두 화면 주사율(60·120·144·240Hz, 최소 60fps)에 맞춰 그려요. <b>고화질</b>은 화면의 실제 해상도(레티나 아이패드는 기기 픽셀 그대로, 최대 2200줄)로 시작하고, 프레임이 모자라면 해상도만 한 단계씩 내렸다가 여유가 생기면 다시 올려요. <b>프레임 우선</b>은 시작 해상도를 조금 낮춰 더 무거운 장면에서도 프레임을 지키는 쪽이에요.
             </p>
           </div>
           <p className="-mt-3 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>

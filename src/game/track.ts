@@ -189,7 +189,9 @@ export class Track {
       return m;
     };
     const side: 1 | -1 = room(1) >= room(-1) ? 1 : -1;
-    const dOuter = hw + 11;
+    // 피트 차고를 트랙에서 더 뒤로 물린다: 박스와 차고 사이가 넓어져 차가 박스를 나설 때
+    // 건물에 붙지 않고, 레인 자체도 조금 넓어진다. 다른 구간과 겹치지 않게 남는 공간까지만.
+    const dOuter = hw + Math.min(15, Math.max(11, room(side) - 1.5));
     // A longer pit entry (70 m of open lane before the wall starts) gives the car room to merge
     // off the racing line smoothly instead of reaching the wall while it is still moving over.
     const pit = { side, sIn, sOut, wallA: sIn + 70, wallB: sOut - 50, dWall: hw + 2.5, dFast: hw + 5.5, dBox: hw + 8.8, dOuter, boxes: [] as number[] };

@@ -1,7 +1,8 @@
 import * as THREE from "three";
+import { PostFX } from "./postfx";
 import { SkyEnv } from "./env";
 import { DRIVERS, TEAMS, findCircuit, findDriver, seatOf, teamIndex, type CircuitMeta } from "./circuits";
-import { PHYS, RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, type RawTrack } from "./track";
+import { RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, type RawTrack } from "./track";
 import { CLOCK_SPEED, WEATHER, applyWeather, fmtClock, makeSky, randomMist, skyAt, type Weather } from "./sky";
 import { buildCar, drawDisplay, type CarRig } from "./carModel";
 import { buildWorld, type World } from "./world";
@@ -101,6 +102,8 @@ type Car = {
   pitS0: number; pitD0: number;
   pitNext: Compound;
   pitWant: boolean;
+  // seconds left where the car has just left the pit lane and must not be shunted by traffic
+  outGrace: number;
   stops: number;
   vd: number; // sideways shove from contact, m/s
   kYaw: number; // filtered path curvature: what the car is actually doing, not what was asked
@@ -221,6 +224,9 @@ export class Race {
   audio: EngineAudio | null = null;
 
   private renderer: THREE.WebGLRenderer;
+  // bloom and the grade shader (sharpen, contrast, saturation): this is what makes the picture
+  // look like a broadcast feed instead of a flat render, so it is not switched off for the race
+  private post: PostFX;
   // reflections that follow the sky: the paint, the kerbs and the wet road mirror the real time of day
   private env: SkyEnv | null;
   private scene = new THREE.Scene();
@@ -273,8 +279,9 @@ export class Race {
   private paceN = 0;
   private cadence: number[] = [];
   private stableSeconds = 0;
+  // seconds the frames have been over budget in a row: one slow quarter second is a corner
+  private slowT = 0;
   private readonly touchDisplay = matchMedia("(pointer: coarse)").matches;
-  private resolutionReduced = false;
   private hudT = 0;
   private fpsN = 0;
   private fpsT = 0;
@@ -428,6 +435,11 @@ export class Race {
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
     const supportsHdr = r.extensions.has("EXT_color_buffer_float") || r.extensions.has("EXT_color_buffer_half_float");
     this.env = supportsHdr ? new SkyEnv(r, this.scene) : null;
+    // Bloom plus the colour grade. A touch screen already runs at two device pixels per point,
+    // so it gets the grade and a cheaper bloom buffer instead of extra multisamples.
+    this.post = new PostFX(r, this.scene, this.camera, this.touchDisplay || opts.perf ? 0 : 2);
+    this.post.setEnabled(supportsHdr);
+    if (this.touchDisplay) this.post.reduceBloomCost();
     this.shadowSize = opts.perf ? 1024 : 1536;
     this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
@@ -519,7 +531,7 @@ export class Race {
         pace: isPlayer ? this.track.vProfile : this.track.paceProfile(skills[ai]), laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), targetV: 0, latV: 0, react: 0.15 + Math.random() * 0.35,
         lapStart: 0, lastLap: 0, bestLap: Infinity, laps: 0, sectorStart: 0, sector: 0, sectors: ["none", "none", "none"], bestSectors: [Infinity, Infinity, Infinity], sectorTimes: [0, 0, 0],
         finished: 0, rig, wheelRot: 0, dPrev: 0, bump: 0, started: false,
-        compound: isPlayer ? this.opts.tire : this.aiStartTire(), wear: 0, pit: "none", pitT: 0, pitBox: this.track.pit.boxes[team], pitS0: 0, pitD0: 0, pitNext: "medium", pitWant: false, stops: 0,
+        compound: isPlayer ? this.opts.tire : this.aiStartTire(), wear: 0, pit: "none", pitT: 0, pitBox: this.track.pit.boxes[team], pitS0: 0, pitD0: 0, pitNext: "medium", pitWant: false, outGrace: 0, stops: 0,
         vd: 0, kYaw: 0, yawKick: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0, vPrev: 0, aLong: 0,
         dmg: { fl: 0, fr: 0, rw: 0 }, broken: { fl: false, fr: false, rw: false }, repair: [], stopTime: 0, dmgSaid: { fl: 0, fr: 0, rw: 0 },
         knockT: { fl: -9, fr: -9, rw: -9 }, knockA: { fl: 0, fr: 0, rw: 0 },
@@ -675,17 +687,20 @@ export class Race {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     // "120 fps first" trades the top of the resolution range for headroom: the picture is still
     // sharp, but a weaker GPU cannot be pushed to 2200 lines it will never hold
+    // The ceiling is the panel's own pixels: on an iPad Air that is 1640-2048 lines, so the
+    // picture is drawn one device pixel per pixel. Starting at 960-1080 lines and stretching that
+    // over a retina screen is what made the road look grainy, like sand.
     this.lineCap = this.opts.perf
-      ? Math.max(900, Math.min(1200, Math.round(h * dpr)))
-      : Math.max(1080, Math.min(1800, Math.round(h * dpr)));
-    // Start at a resolution a laptop GPU can hold with shadows on; the frame-rate guard raises it
-    // over the next seconds on a fast machine instead of starting heavy and dropping frames.
+      ? Math.max(900, Math.min(1440, Math.round(h * dpr)))
+      : Math.max(1200, Math.min(2200, Math.round(h * dpr)));
     if (!this.linesSet) {
       this.linesSet = true;
-      // start below the ceiling so the first seconds are already smooth, then climb if there is room
-      this.lines = Math.min(this.lineCap, this.opts.perf ? 900 : 1080);
+      // open sharp at the screen's own resolution; the frame-rate guard below gives lines back in
+      // one step if the machine really cannot hold it
+      this.lines = this.opts.perf ? Math.min(this.lineCap, 900) : this.lineCap;
     }
     this.renderer.setDrawingBufferSize(w, h, Math.min(dpr, this.lines / h));
+    this.post.setSize(w, h, this.renderer.getPixelRatio());
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
     if (this.mirrorRT) {
       const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = this.renderer.getPixelRatio();
@@ -760,18 +775,25 @@ export class Race {
         }
       } else this.shadowSlowT = Math.max(0, this.shadowSlowT - 0.25);
       if (this.phase !== "grid") {
-        if (this.workMs > budget * 0.92 || this.fps < target * 0.9) {
+        // A dip has to last to count: one slow quarter second is a corner, a shader compile or a
+        // texture upload, not a machine that cannot hold the frame rate.
+        const slowNow = this.workMs > budget * 0.92 || this.fps < target * 0.9;
+        this.slowT = slowNow ? this.slowT + 0.25 : 0;
+        if (this.slowT >= (this.tSec < 12 ? 1.5 : 3)) {
+          this.slowT = 0;
           this.stableSeconds = 0;
           // a badly missed frame rate is corrected in bigger steps, so the picture settles on
           // something smooth within a couple of seconds instead of creeping down
           const step = this.fps < target * 0.6 ? 320 : this.fps < target * 0.8 ? 192 : 96;
-          // High quality keeps its floor low enough that 60 fps is reachable on a weaker GPU:
-          // the resolution falls first, the frame rate is what the eye actually notices.
-          const floor = this.opts.perf ? 640 : 540;
-          if (this.lines > floor) { this.resolutionReduced = true; this.lines = Math.max(floor, this.lines - step); this.resize(); }
-        } else if (this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
-          if (!(this.touchDisplay && this.resolutionReduced) && ++this.stableSeconds >= 40 && this.lines < this.lineCap) {
-            this.lines = Math.min(this.lineCap, this.lines + 48);
+          // The floor stays high enough that the picture never turns grainy: the frame rate is
+          // bought with fewer lines, not by dropping to a blurry 540-line image.
+          const floor = this.opts.perf ? 720 : 960;
+          if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
+        } else if (!slowNow && this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
+          // Sharpness comes back when the frames fit again, including on a tablet: one wet corner
+          // used to pin the picture at the low setting for the rest of the race.
+          if (++this.stableSeconds >= (this.touchDisplay ? 24 : 12) && this.lines < this.lineCap) {
+            this.lines = Math.min(this.lineCap, this.lines + 64);
             this.resize();
             this.stableSeconds = 0;
           }
@@ -932,6 +954,7 @@ export class Race {
     for (const c of this.cars) {
       // the picture is drawn between this step and the last one (placeCars), so both are kept
       c.prevS = c.s; c.prevD = c.d; c.prevPsi = c.psi;
+      if (c.outGrace > 0) c.outGrace = Math.max(0, c.outGrace - dt);
       if (!racing) { c.v = 0; continue; }
       const vBefore = c.v;
       this.pitTriggers(c);
@@ -1035,6 +1058,8 @@ export class Race {
   private stepPit(c: Car, dt: number) {
     const tr = this.track, P = tr.pit, rel = tr.rel(c.s), hw = tr.hw;
     const LIM = 80 / 3.6;
+    // 박스를 나설 때는 220km/h까지: 예전에는 나오자마자 최고 속도까지 가속해서 합류가 위험했다.
+    const OUT_LIM = 220 / 3.6;
     const sm = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
     let dGoal = P.dFast;
     // 피트 진입: 박스 콜이 들어온 지점의 차 위치에서 피트 레인까지 한 번에 부드럽게 넘어간다.
@@ -1047,7 +1072,10 @@ export class Race {
       // 날아가 차가 흔들렸다. 출구 선을 지나서까지 레일 위에서 부드럽게 합류하고, 남은
       // 거리에 맞춘 속도로만 움직인다.
       const mergeEnd = this.pitMergeEnd();
-      dGoal = P.dFast + (hw - 2.5 - P.dFast) * sm((rel - P.wallB) / Math.max(1, mergeEnd - P.wallB));
+      // 합류 목표는 트랙 가장자리가 아니라 그 지점의 레이싱 라인이다. 예전에는 hw-2.5에서
+      // 레일이 끝나, 다음 스텝에 차가 라인으로 다시 파고들며 좌우로 흔들렸다.
+      const line = Math.max(-hw + 2.2, Math.min(hw - 2.2, tr.sample(tr.raceD, rel)));
+      dGoal = P.dFast + (line - P.dFast) * sm((rel - P.wallB) / Math.max(1, mergeEnd - P.wallB));
     }
     const toBox = c.pitBox - rel;
     if ((c.pit === "in" || c.pit === "box") && toBox < 25 && toBox > -2) dGoal = P.dFast + (P.dBox - P.dFast) * sm((25 - toBox) / 18);
@@ -1075,8 +1103,14 @@ export class Race {
     } else {
       // brake down to the limiter by the start of the pit wall, then hold it — but once the stop
       // is done and the car leaves the box there is no 80 limit: full throttle onto the straight
-      let vT = c.pit === "out" ? PHYS.top : rel < P.wallA ? Math.sqrt(LIM * LIM + 2 * 16 * Math.max(0, P.wallA - rel)) : LIM;
+      let vT = c.pit === "out" ? OUT_LIM : rel < P.wallA ? Math.sqrt(LIM * LIM + 2 * 16 * Math.max(0, P.wallA - rel)) : LIM;
       if (c.pit === "in") vT = Math.min(vT, Math.sqrt(2 * 8 * Math.max(0, toBox)) + 0.3);
+      // 같은 레인 앞차를 뒤에서 받지 않게: 앞차가 느리면 그 속도에 맞춘다.
+      for (const o of this.cars) {
+        if (o === c || o.pit === "none") continue;
+        const dsn = tr.rel(o.s - c.s);
+        if (dsn > 0 && dsn < 16 && Math.abs(o.d - c.d) < 2.6) vT = Math.min(vT, Math.max(0, o.v - 2));
+      }
       if (c.v < vT) c.v = Math.min(vT, c.v + accelLimit(c.v) * dt);
       else c.v = Math.max(vT, c.v - brakeLimit(c.v) * 0.8 * dt);
       if (c.pit === "out") {
@@ -1108,6 +1142,9 @@ export class Race {
         c.prevS = c.s;
         c.prevD = c.d;
         c.prevPsi = 0;
+        // 레인을 막 벗어난 몇 초는 트랙 차의 접촉을 받지 않는다(플레이어만): 합류 지점에서
+        // 뒤에서 오던 차에 받혀 차가 돌고 계속 비틀비틀하던 문제를 막는다.
+        if (c.player) c.outGrace = 2.6;
       }
       c.throttle = c.v < vT - 0.3 ? 1 : 0;
       c.brake = c.v > vT + 0.3 ? 1 : 0;
@@ -1540,6 +1577,9 @@ export class Race {
       const A = cars[a], B = cars[b];
       // cars in the pit lane only meet each other
       if ((A.pit !== "none") !== (B.pit !== "none")) continue;
+      // 합류를 막 마친 차는 잠깐 접촉 판정에서 빠진다: 레인을 벗어나는 순간 뒤에서 오던 차가
+      // 그대로 받아 버려 차가 돌고 꿈틀거리던 문제. 벽·트랙 이탈 판정은 그대로다.
+      if (A.outGrace > 0 || B.outGrace > 0) continue;
       const ds = tr.rel(B.s - A.s);
       if (Math.abs(ds) > 5.4) continue;
       const dd = B.d - A.d;
@@ -1949,9 +1989,12 @@ export class Race {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowAt = shadowNow;
     }
-    this.renderer.render(this.scene, cam);
+    this.post.render(this.scene, cam);
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
     if (showMirror) this.renderMirror(root, fwd, refreshMirror, shadowNow);
+    // night: the floodlights, the boards and the wet road bloom harder, which is what makes a
+    // dark race read as floodlit instead of flat grey
+    this.post.setNight(this.sky.dark);
     // the mini map does not change fast enough to need every frame
     if ((this.miniT = (this.miniT + 1) % 3) === 0) this.drawMini();
     // engine
@@ -2131,6 +2174,7 @@ export class Race {
       }
     });
     this.env?.dispose();
+    this.post.dispose();
     this.mirrorRT?.dispose();
     (this.mirrorQuad?.material as THREE.Material | undefined)?.dispose();
     this.mirrorQuad?.geometry.dispose();
