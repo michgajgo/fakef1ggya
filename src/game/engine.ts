@@ -274,6 +274,7 @@ export class Race {
   private refreshMs = 1000 / 60;
   // counts display frames so a 240 Hz panel is drawn every other frame and nothing in between
   private paceN = 0;
+  private cadence: number[] = [];
   private stableSeconds = 0;
   private readonly touchDisplay = matchMedia("(pointer: coarse)").matches;
   private resolutionReduced = false;
@@ -727,7 +728,14 @@ export class Race {
     this.raf = requestAnimationFrame(this.frame);
     const interval = now - this.previousRaf;
     this.previousRaf = now;
-    if (interval >= 4 && interval < this.refreshMs) this.refreshMs = interval;
+    if (interval >= 3 && interval < 40) {
+      this.cadence.push(interval);
+      if (this.cadence.length === 60) {
+        this.cadence.sort((a, b) => a - b);
+        this.refreshMs = this.cadence[9];
+        this.cadence.length = 0;
+      }
+    }
     // Draw on every display frame. A fixed 120 Hz schedule on a 144 Hz screen produced an
     // uneven rhythm (render, render, skip) and that reads as a stutter even when the average
     // frame rate looks right. Only panels faster than ~200 Hz are halved, and there the split
@@ -1843,14 +1851,21 @@ export class Race {
       this.mirrorTime = now;
       const target = r.getRenderTarget();
       const scissor = r.getScissorTest();
-      r.setScissorTest(false);
-      r.setRenderTarget(this.mirrorRT);
+      // Adapted from LibreCorsa virtual-mirror.ts @ 0b3dbd9 (public/licenses/LibreCorsa-MIT.txt).
+      const prevAutoUpdate = r.shadowMap.autoUpdate;
       const shadowUpdate = r.shadowMap.needsUpdate;
+      r.shadowMap.autoUpdate = false;
       r.shadowMap.needsUpdate = false;
-      r.render(this.scene, m);
-      r.shadowMap.needsUpdate = shadowUpdate;
-      r.setRenderTarget(target);
-      r.setScissorTest(scissor);
+      try {
+        r.setScissorTest(false);
+        r.setRenderTarget(this.mirrorRT);
+        r.render(this.scene, m);
+      } finally {
+        r.setRenderTarget(target);
+        r.shadowMap.autoUpdate = prevAutoUpdate;
+        r.shadowMap.needsUpdate = shadowUpdate;
+        r.setScissorTest(scissor);
+      }
     }
     const scissor = r.getScissorTest();
     r.setScissorTest(true);

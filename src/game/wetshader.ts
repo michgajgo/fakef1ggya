@@ -141,7 +141,11 @@ float broadWet = 0.0;
     * mix( 1.0, ${WET_ALBEDO.toFixed(2)}, soak ) * mix( 1.0, 0.8, puddle );
   // rough when damp, smoother under a film, a mirror where water stands; rain impacts roughen it
   roughnessFactor = mix( roughnessFactor, ${DAMP_ROUGHNESS.toFixed(2)}, soak );
-  roughnessFactor = mix( roughnessFactor, ${PUDDLE_ROUGHNESS.toFixed(3)} + 0.04 * uRain, puddle );
+  // LibreCorsa asphalt-sheen.ts @ 0b3dbd9, adapted for this track's world-space mask.
+  float lc26NdotV = abs(normalize(cameraPosition - vWetP).y);
+  float lc26WetFresnel = pow( 1.0 - lc26NdotV, 3.0 ) * min(wet, 1.0);
+  roughnessFactor = mix(roughnessFactor, ${PUDDLE_ROUGHNESS.toFixed(3)} + 0.04 * uRain,
+    clamp(puddle + 0.35 * lc26WetFresnel, 0.0, 1.0));
   // the roughness map's own variation only nudges the wet result
   roughnessFactor = mix( roughnessFactor, roughnessFactor * ( 0.92 + 0.16 * fine ), soak * 0.5 );
   }
