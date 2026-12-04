@@ -92,8 +92,8 @@ const KEYS: Key[] = [
   // Night keeps a deep blue in the sky and a warm city glow on the horizon instead of going flat
   // black: the floodlights then have something to reflect off, which is what makes a night race
   // read as lit rather than merely dark.
-  { e: -30, top: "#040a22", hor: "#262a4e", fog: "#141a33", sun: "#dfe6ff", sunI: 1.35, hemiSky: "#7d92d8", hemiGround: "#171822", hemiI: 0.72, env: 0.42, exposure: 1.2, stars: 1, lamps: 1, fogNear: 240, fogFar: 1700, cloud: "#2f3450", cloudA: 0.35, glow: "#120c1e" },
-  { e: -9, top: "#0a1738", hor: "#4a3a6e", fog: "#232242", sun: "#d7ddff", sunI: 1.3, hemiSky: "#8494d2", hemiGround: "#1b1c26", hemiI: 0.74, env: 0.48, exposure: 1.18, stars: 0.9, lamps: 1, fogNear: 260, fogFar: 1800, cloud: "#463c5a", cloudA: 0.45, glow: "#4a2438" },
+  { e: -30, top: "#040a22", hor: "#262a4e", fog: "#141a33", sun: "#dfe6ff", sunI: 1.35, hemiSky: "#7d92d8", hemiGround: "#171822", hemiI: 0.84, env: 0.42, exposure: 1.2, stars: 1, lamps: 1, fogNear: 240, fogFar: 1700, cloud: "#2f3450", cloudA: 0.35, glow: "#120c1e" },
+  { e: -9, top: "#0a1738", hor: "#4a3a6e", fog: "#232242", sun: "#d7ddff", sunI: 1.3, hemiSky: "#8494d2", hemiGround: "#1b1c26", hemiI: 0.85, env: 0.48, exposure: 1.18, stars: 0.9, lamps: 1, fogNear: 260, fogFar: 1800, cloud: "#463c5a", cloudA: 0.45, glow: "#4a2438" },
   { e: -3, top: "#1d3475", hor: "#ff9270", fog: "#8a6278", sun: "#ffb08a", sunI: 1.4, hemiSky: "#a49ad0", hemiGround: "#2e2830", hemiI: 0.78, env: 0.58, exposure: 1.12, stars: 0.25, lamps: 1, fogNear: 300, fogFar: 2100, cloud: "#f0a890", cloudA: 0.8, glow: "#ff7a3c" },
   { e: 4, top: "#34539c", hor: "#ffa05e", fog: "#d99a78", sun: "#ffad6a", sunI: 2.5, hemiSky: "#ffc49a", hemiGround: "#3e3a2c", hemiI: 0.8, env: 0.82, exposure: 1.05, stars: 0, lamps: 0.55, fogNear: 340, fogFar: 2400, cloud: "#ffcaa2", cloudA: 0.9, glow: "#ff8a40" },
   { e: 14, top: "#2f66c6", hor: "#d8e5f2", fog: "#d3dce4", sun: "#ffe2bd", sunI: 2.9, hemiSky: "#c8d8f6", hemiGround: "#4a5732", hemiI: 0.88, env: 0.95, exposure: 1.02, stars: 0, lamps: 0, fogNear: 380, fogFar: 2550, cloud: "#fff1e2", cloudA: 0.9, glow: "#ffb070" },

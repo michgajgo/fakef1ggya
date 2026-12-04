@@ -368,9 +368,6 @@ export class Race {
   private radioUntil = 0;
   private rainSaid = false;
   // a distant storm flickers over a wet circuit now and then, and the thunder follows
-  private boltOn = false;
-  private boltT = 0;
-  private flash = 0;
   private nextBolt = 8 + Math.random() * 16;
   private displayT = 0;
   // the player's garage bay, found once: its shutter rolls up while the car is in the box
@@ -867,33 +864,12 @@ export class Race {
     this.updateSky(true);
   }
 
-  // A rain race gets the occasional strike: a double flicker in the sky and, a moment later,
-  // thunder. It is one extra uniform and one multiply on the exposure, so it never costs a frame.
-  private updateLightning(dt: number) {
-    if (this.sky.rain > 0.05 && this.phase !== "grid") {
-      if (!this.boltOn) {
-        this.nextBolt -= dt;
-        this.flash = 0;
-        if (this.nextBolt > 0) { this.world.setFlash(0); return; }
-        this.boltOn = true;
-        this.boltT = 0;
-        this.nextBolt = 12 + Math.random() * 22;
-        this.audio?.thunder(0.45 + Math.random() * 0.5, 0.7 + Math.random() * 1.4);
-      }
-      this.boltT += dt;
-      const t = this.boltT;
-      // a leader flicker, then the brighter return stroke, then a slow afterglow
-      if (t < 0.04) this.flash = t / 0.04;
-      else if (t < 0.08) this.flash = 1;
-      else if (t < 0.14) this.flash = 0.12;
-      else if (t < 0.2) this.flash = 0.12 + ((t - 0.14) / 0.06) * 0.8;
-      else if (t < 0.62) this.flash = 0.92 * Math.exp(-(t - 0.2) * 7.5);
-      else { this.flash = 0; this.boltOn = false; }
-    } else {
-      this.boltOn = false;
-      this.flash = 0;
-    }
-    this.world.setFlash(this.flash);
+  private updateThunder(dt: number) {
+    if (this.sky.rain <= 0.05 || this.phase === "grid") return;
+    this.nextBolt -= dt;
+    if (this.nextBolt > 0) return;
+    this.nextBolt = 12 + Math.random() * 22;
+    this.audio?.thunder(0.45 + Math.random() * 0.5, 0.7 + Math.random() * 1.4);
   }
 
   private get wetGrip() { return 1 - this.surfaceWater * 0.16; }
@@ -1823,10 +1799,10 @@ export class Race {
       const lm = c.rig.light.material as THREE.MeshStandardMaterial;
       const warning = this.sky.dark > 0.5 || this.sky.rain > 0.001;
       const pulse = (this.tSec * 2 + c.idx * 0.13) % 1 < 0.45;
-      lm.emissiveIntensity = warning && pulse ? 12 + this.sky.dark * 17 : 0;
+      lm.emissiveIntensity = warning && pulse ? 4 + this.sky.dark * 3 : 0;
       const glow = c.rig.lightGlow.material as THREE.MeshBasicMaterial;
-      c.rig.lightGlow.scale.set(1 + this.sky.dark * 0.48, 1, 1);
-      glow.opacity = warning && pulse ? 0.78 + 0.20 * this.sky.dark : 0;
+      c.rig.lightGlow.scale.set(0.48 + this.sky.dark * 0.06, 0.55, 1);
+      glow.opacity = warning && pulse ? 0.14 + 0.06 * this.sky.dark : 0;
       c.rig.lightGlow.visible = glow.opacity > 0.02;
     }
   }
@@ -1879,7 +1855,7 @@ export class Race {
 
   private render(dt: number) {
     const tr = this.track, p = this.player;
-    this.updateLightning(dt);
+    this.updateThunder(dt);
     this.placeCars(dt);
     this.ghosts.update(dt);
     for (let k = 0; k < 5; k++) this.world.startLights[k].emissiveIntensity = this.phase === "lights" && k < this.lightsOn ? 6 : 0;
@@ -1972,7 +1948,7 @@ export class Race {
     this.world.guide.visible = this.tt;
     // a strike lifts the exposure for a few frames, so the light reaches the car, the barriers
     // and the rear-view mirror too, not only the sky
-    this.renderer.toneMappingExposure = this.sky.exposure * (1 + this.flash * 0.35);
+    this.renderer.toneMappingExposure = this.sky.exposure;
     // The mirror uses the main view's shadow map. Only the primary render refreshes it.
     // Count scheduled renders rather than raw RAF callbacks (which may be skipped at 144 Hz).
     const shadowHz = this.opts.perf || this.workMs > 10.5 ? 40 : 60;
