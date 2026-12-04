@@ -31,6 +31,8 @@ export type World = {
   // drop the shadow map's resolution once when the frame budget is missed (no shader rebuild:
   // only the render target is reallocated)
   setShadowSize(size: number): void;
+  // pit box garage shutter: 0 closed, 1 rolled up. Called every frame for the player's bay.
+  setPitDoor(bay: number, open: number): void;
   dispose(): void;
 };
 
@@ -57,6 +59,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   let fanHead: THREE.InstancedMesh | null = null;
   let fanFrame = 0;
   const fanDummy = new THREE.Object3D();
+  // garage shutters that roll up while a car is stopped in that box
+  const pitDoors: { mesh: THREE.Mesh; closedY: number; open: number }[] = [];
   const wet = <M extends THREE.MeshStandardMaterial>(m: M) => (wets.push([m, m.roughness, m.color.clone()]), m);
   const cx = (track.minX + track.maxX) / 2, cz = (track.minZ + track.maxZ) / 2;
   const span = Math.max(track.maxX - track.minX, track.maxZ - track.minZ);
@@ -719,6 +723,18 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     pit.boxes.forEach((s, bay) => {
       const team = TEAMS[bay % TEAMS.length];
       const teamColor = new THREE.Color(team.primary).toArray();
+      // 차고 셔터: 차가 이 박스에 서면 위로 말려 올라가 안쪽이 드러난다.
+      {
+        const dq = track.pos(s, side * (pit.dOuter + 0.5));
+        const door = new THREE.Mesh(
+          keep(new THREE.PlaneGeometry(gap * 0.84, 4.5)),
+          keep(new THREE.MeshStandardMaterial({ color: 0x40474d, roughness: 0.58, metalness: 0.42, side: THREE.DoubleSide, emissive: 0x0a0c0e })),
+        );
+        door.position.set(dq.x, dq.y + 2.3, dq.z);
+        door.rotation.y = Math.atan2(dq.hx, dq.hz) + Math.PI / 2;
+        scene.add(door);
+        pitDoors.push({ mesh: door, closedY: door.position.y, open: 0 });
+      }
       const start = s - gap * 0.5;
       for (let k = 0; k < 4; k++) {
         const a = start + gap * k / 4, b = start + gap * (k + 1) / 4;
@@ -1501,6 +1517,15 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // material is rebuilt by this, so it cannot stall the shader programs mid-race.
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
+    },
+    setPitDoor(bay, open) {
+      const d = pitDoors[bay];
+      if (!d) return;
+      // 문은 화면에 보이는 만큼만 움직인다: 닫힘 0, 열림 1에서 위로 4.3m 말린다.
+      d.open += (Math.max(0, Math.min(1, open)) - d.open) * 0.16;
+      d.mesh.visible = d.open < 0.995;
+      d.mesh.scale.y = Math.max(0.02, 1 - d.open);
+      d.mesh.position.y = d.closedY + d.open * 2.24;
     },
     setFlash(f) {
       skyMat.uniforms.flash.value = f;

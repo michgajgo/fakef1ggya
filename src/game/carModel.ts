@@ -506,7 +506,7 @@ function sidewallTexture() {
   }
   tyreTex = new THREE.CanvasTexture(cv);
   tyreTex.colorSpace = THREE.SRGBColorSpace;
-  tyreTex.anisotropy = 8;
+  tyreTex.anisotropy = 16;
   return tyreTex;
 }
 
@@ -539,8 +539,9 @@ function sharedMat() {
     shared.glass = new THREE.MeshPhysicalMaterial({ color: 0x9fb4c8, roughness: 0.035, metalness: 0.9, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.6 });
     // rubber is not a pure diffuse surface: a little clearcoat picks up the sky along the
     // sidewall while the tread stays matte, which is what stops the tyres reading as black plastic
-    shared.tire = new THREE.MeshPhysicalMaterial({ color: 0x141417, roughness: 0.88, metalness: 0.02, clearcoat: 0.22, clearcoatRoughness: 0.62, envMapIntensity: 0.5 });
-    shared.rim = new THREE.MeshStandardMaterial({ color: 0x22252b, roughness: 0.24, metalness: 0.95, envMapIntensity: 1.05 });
+    // 타이어: 트레드는 무광 검정, 사이드월은 하늘을 조금 받아 광이 도는 고무로 마감한다.
+    shared.tire = new THREE.MeshPhysicalMaterial({ color: 0x131316, roughness: 0.80, metalness: 0.03, clearcoat: 0.32, clearcoatRoughness: 0.5, envMapIntensity: 0.62 });
+    shared.rim = new THREE.MeshStandardMaterial({ color: 0x2a2e35, roughness: 0.20, metalness: 1, envMapIntensity: 1.1 });
     shared.cover = new THREE.MeshPhysicalMaterial({ color: 0x101114, roughness: 0.35, metalness: 0.3, clearcoat: 0.8, envMapIntensity: 0.5 });
     shared.drum = new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.8 });
     shared.visor = new THREE.MeshPhysicalMaterial({ color: 0x0a0a0a, roughness: 0.04, metalness: 0.95, clearcoat: 1, envMapIntensity: 1.5 });

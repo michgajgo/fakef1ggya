@@ -367,6 +367,8 @@ export class Race {
   private flash = 0;
   private nextBolt = 8 + Math.random() * 16;
   private displayT = 0;
+  // the player's garage bay, found once: its shutter rolls up while the car is in the box
+  private pitBay = -1;
   private radioT = -99;
   private wearSaid = false;
   // the whole car is nearly written off: the engineer's "box box" call has been made once
@@ -1135,7 +1137,9 @@ export class Race {
     // over a couple of tenths when it closes (brakes, leaving the zone, hand down)
     const flap = c.rig.drsFlap;
     if (flap) {
-      flap.rotation.x += ((this.drsOn ? 0.62 : 0) - flap.rotation.x) * Math.min(1, dt * 10);
+      // 열린 각도를 키우고 움직임을 조금 빠르게 해, T캠·추격 시점에서도 플랩이 들리고
+      // 내려오는 것이 또렷하게 보이게 한다.
+      flap.rotation.x += ((this.drsOn ? 0.88 : 0) - flap.rotation.x) * Math.min(1, dt * 13);
       flap.visible = !c.broken.rw;
     }
     // slipstream: right behind a car on a straight there is less air to push
@@ -1226,7 +1230,9 @@ export class Race {
       if (c.throttle < 0.05 && c.brake < 0.05) a -= 0.0012 * c.v * c.v + 0.6;
       c.v = Math.max(0, c.v + a * dt);
     }
-    c.v = Math.min(c.v, speedCap(c.team, this.drsOn));
+    // 손상된 차체는 직선에서도 조금 느리다: 앞·뒤 윙이 상하면 최고 속도가 내려간다.
+    const hurt = Math.min(1, (c.dmg.fl + c.dmg.fr + c.dmg.rw) / 2.5);
+    c.v = Math.min(c.v, speedCap(c.team, this.drsOn) * (1 - 0.045 * hurt));
     this.reversing = c.v < -0.05 || reversing;
     // steering -> path curvature, limited by grip
     const v2 = Math.max(c.v * c.v, 1);
@@ -1438,7 +1444,8 @@ export class Race {
     if (c.v < c.targetV) c.v += Math.min(accelLimit(c.v, c.drs ? 0.9 : 1), (c.targetV - c.v) / dt) * dt;
     else c.v -= Math.min(brakeLimit(c.v), (c.v - c.targetV) / dt) * dt;
     c.v = Math.max(0, c.v);
-    c.v = Math.min(c.v, speedCap(c.team, c.drs));
+    const hurtDmg = Math.min(1, (c.dmg.fl + c.dmg.fr + c.dmg.rw) / 2.5);
+    c.v = Math.min(c.v, speedCap(c.team, c.drs) * (1 - 0.045 * hurtDmg));
 
     let goal = Math.max(-tr.hw + 1.1, Math.min(tr.hw - 1.1, raceD + c.laneOff));
     if (dLo < dHi) goal = Math.max(dLo, Math.min(dHi, goal));
@@ -1842,6 +1849,17 @@ export class Race {
     // rain landing on the tarmac around the car
     this.splash.update(dt, root.position.x, root.position.y, root.position.z, this.sky.rain);
     this.world.update(root.position, dt);
+    // 피트 박스 셔터: 내 박스에 서 있는 동안 차고 문이 열린다
+    if (this.pitBay < 0) {
+      const boxes = this.track.pit.boxes;
+      let best = 0, bestD = Infinity;
+      for (let i = 0; i < boxes.length; i++) {
+        const d = Math.abs(boxes[i] - p.pitBox);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      this.pitBay = best;
+    }
+    this.world.setPitDoor(this.pitBay, p.pit === "box" ? 1 : 0);
     // the yellow racing line on the tarmac belongs to the time trial: one visibility flag, no cost
     this.world.guide.visible = this.tt;
     // a strike lifts the exposure for a few frames, so the light reaches the car, the barriers
