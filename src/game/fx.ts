@@ -142,14 +142,15 @@ export class Crew {
       pivot.position.set(sg * 0.24, 1.02, 0);
       const a = new THREE.Mesh(arm, suit);
       a.position.y = -0.26;
-      a.castShadow = true;
       pivot.add(a);
       m.add(pivot);
       return pivot;
     });
     const person = (kind: Kind, rest: THREE.Vector3, work: THREE.Vector3, carry: boolean) => {
       const m = new THREE.Group();
-      const b = new THREE.Mesh(body, uniform); b.castShadow = true;
+      // no shadow for the crew: at a pit stop they are small in the frame, and their draws are
+      // better spent on the cars and the circuit in the shadow pass
+      const b = new THREE.Mesh(body, uniform);
       m.add(b);
       const arms = makeArms(m);
       let g: THREE.Mesh | null = null, j: THREE.Mesh | null = null, lolli: THREE.Group | null = null, tyre: THREE.Mesh | null = null;
@@ -162,7 +163,6 @@ export class Crew {
           tyre = new THREE.Mesh(tyreGeo, rubber);
           tyre.rotation.y = Math.PI / 2;
           tyre.position.set(0, 0.78, 0.34);
-          tyre.castShadow = true;
           m.add(tyre);
         }
       } else if (kind === "jack") {
@@ -195,11 +195,10 @@ export class Crew {
     person("lollipop", new THREE.Vector3(out * 2.2, 0, 4.8), new THREE.Vector3(-0.9, 0, 3.7), false);
 
     this.spare = new THREE.Mesh(wingGeo, dark);
-    this.spare.castShadow = true;
     this.group.add(this.spare);
     for (const x of [1.05, -1.05]) {
       const g = new THREE.Group();
-      const b = new THREE.Mesh(body, uniform); b.castShadow = true;
+      const b = new THREE.Mesh(body, uniform);
       g.add(b);
       const arms = makeArms(g);
       const rest = new THREE.Vector3(out * 2.1, 0, 5.9 + x * 0.4);

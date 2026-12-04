@@ -19,6 +19,20 @@ function tex(c: HTMLCanvasElement, repeat = true, srgb = true) {
   return t;
 }
 
+// A soft black-to-transparent strip laid along the foot of every barrier: a cheap contact AO
+// that grounds walls and buildings even when the sun is high and the real shadow is tiny.
+export function ambientFadeTexture() {
+  const [c, g] = canvas(64, 8);
+  const grd = g.createLinearGradient(0, 0, 64, 0);
+  grd.addColorStop(0, "rgba(0,0,0,0.66)");
+  grd.addColorStop(0.28, "rgba(0,0,0,0.34)");
+  grd.addColorStop(0.62, "rgba(0,0,0,0.10)");
+  grd.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 64, 8);
+  return tex(c, false);
+}
+
 export function asphaltTexture() {
   const S = 1024;
   const [c, g] = canvas(S, S);

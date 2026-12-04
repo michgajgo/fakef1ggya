@@ -488,7 +488,7 @@ function sidewallTexture() {
 
 function sharedMat() {
   if (!shared.carbon) {
-    shared.carbon = new THREE.MeshPhysicalMaterial({ color: 0x14161b, roughness: 0.42, metalness: 0.25, clearcoat: 0.55, clearcoatRoughness: 0.22, envMapIntensity: 0.55, side: THREE.DoubleSide });
+    shared.carbon = new THREE.MeshPhysicalMaterial({ color: 0x121419, roughness: 0.38, metalness: 0.3, clearcoat: 0.65, clearcoatRoughness: 0.16, envMapIntensity: 0.72, side: THREE.DoubleSide });
     // A woven composite look from the part's own coordinates: the body meshes carry no UVs, so a
     // 2x2 twill is drawn procedurally and fades to a flat tone once the weave is smaller than a
     // pixel, which keeps it from shimmering at speed.
@@ -511,10 +511,12 @@ function sharedMat() {
     };
     shared.carbon.customProgramCacheKey = () => "carbon-weave";
     shared.dark = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.75, metalness: 0.1, envMapIntensity: 0.2, side: THREE.DoubleSide });
-    shared.metal = new THREE.MeshStandardMaterial({ color: 0x9a9fa8, roughness: 0.28, metalness: 1, envMapIntensity: 0.9, side: THREE.DoubleSide });
-    shared.glass = new THREE.MeshStandardMaterial({ color: 0x8fa3b8, roughness: 0.05, metalness: 1, envMapIntensity: 1.4 });
-    shared.tire = new THREE.MeshStandardMaterial({ color: 0x161619, roughness: 0.84, metalness: 0, envMapIntensity: 0.35 });
-    shared.rim = new THREE.MeshStandardMaterial({ color: 0x24262b, roughness: 0.3, metalness: 0.85, envMapIntensity: 0.8 });
+    shared.metal = new THREE.MeshStandardMaterial({ color: 0x9aa0aa, roughness: 0.22, metalness: 1, envMapIntensity: 1.15, side: THREE.DoubleSide });
+    shared.glass = new THREE.MeshPhysicalMaterial({ color: 0x9fb4c8, roughness: 0.035, metalness: 0.9, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.6 });
+    // rubber is not a pure diffuse surface: a little clearcoat picks up the sky along the
+    // sidewall while the tread stays matte, which is what stops the tyres reading as black plastic
+    shared.tire = new THREE.MeshPhysicalMaterial({ color: 0x141417, roughness: 0.88, metalness: 0.02, clearcoat: 0.22, clearcoatRoughness: 0.62, envMapIntensity: 0.5 });
+    shared.rim = new THREE.MeshStandardMaterial({ color: 0x22252b, roughness: 0.24, metalness: 0.95, envMapIntensity: 1.05 });
     shared.cover = new THREE.MeshPhysicalMaterial({ color: 0x101114, roughness: 0.35, metalness: 0.3, clearcoat: 0.8, envMapIntensity: 0.5 });
     shared.drum = new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.8 });
     shared.visor = new THREE.MeshPhysicalMaterial({ color: 0x0a0a0a, roughness: 0.04, metalness: 0.95, clearcoat: 1, envMapIntensity: 1.5 });
@@ -599,8 +601,8 @@ function liveryMaterial(primary: string, secondary: string, team: string, num: n
   // Rivals use the cheaper standard shader. Clearcoat is only worth its cost on the car the
   // camera is sitting on; in a pack of twenty it was the most expensive surface on the screen.
   const m = cheap
-    ? new THREE.MeshStandardMaterial({ color: primary, roughness: 0.24, metalness: 0.32, envMapIntensity: 1.0 })
-    : new THREE.MeshPhysicalMaterial({ color: primary, roughness: 0.24, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.07, envMapIntensity: 1.0 });
+    ? new THREE.MeshStandardMaterial({ color: primary, roughness: 0.21, metalness: 0.38, envMapIntensity: 1.08 })
+    : new THREE.MeshPhysicalMaterial({ color: primary, roughness: 0.2, metalness: 0.36, clearcoat: 1, clearcoatRoughness: 0.045, ior: 1.55, specularIntensity: 1, envMapIntensity: 1.15 });
   const uniforms = {
     uSecond: { value: new THREE.Color(secondary) },
     uThird: { value: new THREE.Color(0x121316) },
@@ -657,8 +659,8 @@ float inRect(vec2 uv) { return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.
       // colour. A handful of maths inside the existing fragment shader: no extra pass, no extra draw.
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
 {
-  float rim = pow(1.0 - clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0), 3.5);
-  totalEmissiveRadiance += vec3(0.42, 0.52, 0.78) * (rim * 0.12);
+  float rim = pow(1.0 - clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0), 4.0);
+  totalEmissiveRadiance += vec3(0.42, 0.52, 0.78) * (rim * 0.075);
 }`);
   };
   m.customProgramCacheKey = () => "livery-v3";
@@ -682,6 +684,12 @@ export type CarRig = {
   wheel: THREE.Group; // steering wheel, turns with the steering
   display: { canvas: HTMLCanvasElement; tex: THREE.CanvasTexture } | null;
   shadow: THREE.Mesh;
+  // small parts that are invisible past a few dozen metres: hiding them on a distant rival
+  // saves ten draw calls a car without changing its silhouette
+  detail: THREE.Object3D[];
+  // the meshes that actually cast a real shadow. The engine switches these off past 40 m so a
+  // full grid does not put twenty-two cars into every shadow pass; the contact shadow stays.
+  casters: THREE.Mesh[];
 };
 
 export type CarLook = { primary: string; secondary: string; accent: string; helmet: string; name: string; livery?: string };
@@ -712,14 +720,14 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   // what made a pack cost more than a lone lap
   const paint = liveryMaterial(team.primary, team.secondary, team.livery ?? team.name, num, second ? team.accent : null, !player);
   const plain: THREE.Material = player
-    ? new THREE.MeshPhysicalMaterial({ color: team.primary, roughness: 0.24, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.07, envMapIntensity: 1.0, side: THREE.DoubleSide })
-    : new THREE.MeshStandardMaterial({ color: team.primary, roughness: 0.24, metalness: 0.32, envMapIntensity: 1.0, side: THREE.DoubleSide });
+    ? new THREE.MeshPhysicalMaterial({ color: team.primary, roughness: 0.21, metalness: 0.36, clearcoat: 1, clearcoatRoughness: 0.045, ior: 1.55, specularIntensity: 1, envMapIntensity: 1.15, side: THREE.DoubleSide })
+    : new THREE.MeshStandardMaterial({ color: team.primary, roughness: 0.21, metalness: 0.38, envMapIntensity: 1.08, side: THREE.DoubleSide });
   const accent: THREE.Material = player
-    ? new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.secondary, roughness: 0.26, metalness: 0.28, clearcoat: 1, clearcoatRoughness: 0.09, envMapIntensity: 1.0, side: THREE.DoubleSide })
-    : new THREE.MeshStandardMaterial({ color: second ? team.accent : team.secondary, roughness: 0.26, metalness: 0.28, envMapIntensity: 1.0, side: THREE.DoubleSide });
+    ? new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.secondary, roughness: 0.23, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06, ior: 1.55, envMapIntensity: 1.12, side: THREE.DoubleSide })
+    : new THREE.MeshStandardMaterial({ color: second ? team.accent : team.secondary, roughness: 0.24, metalness: 0.32, envMapIntensity: 1.05, side: THREE.DoubleSide });
   const helmet: THREE.Material = player
-    ? new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.helmet, roughness: 0.22, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05 })
-    : new THREE.MeshStandardMaterial({ color: second ? team.accent : team.helmet, roughness: 0.22, metalness: 0.1 });
+    ? new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.helmet, roughness: 0.2, metalness: 0.12, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1.1 })
+    : new THREE.MeshStandardMaterial({ color: second ? team.accent : team.helmet, roughness: 0.2, metalness: 0.12, envMapIntensity: 1 });
   const stripe = new THREE.MeshStandardMaterial({ color: second ? team.secondary : team.primary, roughness: 0.3 });
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -727,7 +735,9 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   // contact shadow on the road, under the sprung body so it stays flat when the car rolls
   const shadow = new THREE.Mesh(
     new THREE.PlaneGeometry(2.55, 5.7),
-    new THREE.MeshBasicMaterial({ map: contactShadowTexture(), color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false }),
+    // the real shadow map now supplies the directional shade; this soft patch only keeps the car
+    // planted on the tarmac where the map is too coarse or the sun is behind the body
+    new THREE.MeshBasicMaterial({ map: contactShadowTexture(), color: 0x000000, transparent: true, opacity: 0.38, depthWrite: false }),
   );
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.012;
@@ -746,7 +756,8 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   add(body, g.body.glass, m.glass, false);
   const halo = add(body, g.body.halo, m.carbon, false);
   const driver = [add(body, g.helmet, helmet), add(body, g.visor, m.visor, false), add(body, g.helmetStripe, stripe, false)];
-  add(body, g.tcam, second ? new THREE.MeshStandardMaterial({ color: 0xf5e400, roughness: 0.4, emissive: 0x2a2600 }) : m.dark, false);
+  const tcam = add(body, g.tcam, second ? new THREE.MeshStandardMaterial({ color: 0xf5e400, roughness: 0.4, emissive: 0x2a2600 }) : m.dark, false);
+  const detail: THREE.Object3D[] = [...driver, tcam, halo];
 
   const wingGroup = (parts: { carbon?: G; accent?: G; paint?: G }, pivot: THREE.Vector3) => {
     const grp = new THREE.Group();
@@ -828,19 +839,26 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     const spinW = new THREE.Group();
     const t = g.tire[k];
     add(spinW, t.tread, m.tire);
-    add(spinW, t.band, band, false);
-    add(spinW, t.dark, m.drum, false);
+    // The sidewall band and the rim/cover are two more draws on every wheel. They matter only
+    // close up, so they join the distance LOD instead of being paid for by every rival all race.
+    detail.push(add(spinW, t.band, band, false), add(spinW, t.dark, m.drum, false));
     pivot.add(spinW);
     // one dark mesh per wheel instead of four: rim, cover, nut and drum together
     if (w.front) {
       const d = add(pivot, g.deflector, m.carbon, false);
       d.position.x = Math.sign(w.x) * (w.w / 2 + 0.01);
+      detail.push(d);
     }
     root.add(pivot);
     wheels.push(spinW);
     if (w.front) steer.push(pivot);
   });
-  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow };
+  const casters: THREE.Mesh[] = [];
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh && m.castShadow) casters.push(m);
+  });
+  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters };
 }
 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.

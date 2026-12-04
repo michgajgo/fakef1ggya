@@ -99,6 +99,10 @@ type Car = {
   dmgSaid: Record<Part, number>; // how bad it was when the engineer last spoke
   knockT: Record<Part, number>; // one impact spans many physics steps: count it once
   knockA: Record<Part, number>;
+  // the last physics state, so the picture can sit between two steps instead of on the latest one
+  prevS: number; prevD: number; prevPsi: number;
+  // body heave on its suspension spring: it settles after a kerb or a hit instead of snapping
+  heave: number; heaveV: number;
 };
 
 export type PitHud = { state: Car["pit"]; requested: boolean; next: Compound; timer: number; stop: number; repair: Part[]; limiter: boolean };
@@ -288,7 +292,7 @@ export class Race {
   // the mini map does not need every frame
   private miniT = 0;
   // height of the drawing buffer in lines; it gives up a notch if the machine cannot keep up
-  private lines = 1080;
+  private lines = 1000;
   private linesSet = false;
   // the sharpest the picture may go: the screen's own pixels, capped so a huge monitor does not
   // ask for a buffer no graphics chip can draw at a playable frame rate
@@ -296,6 +300,14 @@ export class Race {
   // smoothed milliseconds of work per frame (physics + render), which is what the picture quality
   // is chosen from: it does not care whether the screen runs at 30 or 144 Hz
   private workMs = 8;
+  // soft shadow maps: 1536 lines over the stretch of road around the car. One downgrade to 1024
+  // is allowed if the machine cannot hold its frame rate; the program is never rebuilt for it.
+  private shadowSize = 1536;
+  private shadowSlowT = 0;
+  private frameNo = 0;
+  // the orbit test camera's options are read once, not rebuilt from the query every frame
+  private orbitNear = /orbit=near/.test(location.search);
+  private orbitAng = new URLSearchParams(location.search).get("ang");
 
   private crew: Crew;
   private ghosts: Ghosts;
@@ -369,9 +381,10 @@ export class Race {
     this.pitNext = opts.tire === "medium" ? "hard" : "medium";
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.outputColorSpace = THREE.SRGBColorSpace;
-    // No shadow maps: the shadow pass was the single most expensive thing in the frame, and
-    // without it the picture can be drawn at a higher resolution and still hold a high frame rate.
-    r.shadowMap.enabled = false;
+    // Soft PCF shadows: the light covers only the section of road around the player (see world.ts),
+    // so the pass is a fraction of what a whole-circuit shadow camera would cost.
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
     this.env = new SkyEnv(r, this.scene);
     // a phone screen already runs at two or three device pixels per point: it gets the bloom and
@@ -411,6 +424,10 @@ export class Race {
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(canvas);
     this.resize();
+    // Build every shader program while the loading card is still up. Without this the first
+    // corner, the first rain shower or the first damaged wing compiles a new program mid-race and
+    // shows up as a single long frame.
+    this.precompile();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -441,6 +458,7 @@ export class Race {
       const c: Car = {
         idx: slot, code: drv.code, name: drv.name, team, seat: seatOf(drv), player: isPlayer,
         s: s0, d: d0, v: 0, psi: 0, steer: 0, throttle: 0, brake: 0, drs: false,
+        prevS: s0, prevD: d0, prevPsi: 0, heave: 0, heaveV: 0,
         style: (["attack", "defend", "balanced"] as const)[drv.num % 3], moveUntil: 0, nextDefense: 0,
         skill: isPlayer ? 1 : skills[ai], laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), targetV: 0, latV: 0, react: 0.15 + Math.random() * 0.35,
         lapStart: 0, lastLap: 0, bestLap: Infinity, laps: 0, sectorStart: 0, sector: 0, sectors: ["none", "none", "none"], bestSectors: [Infinity, Infinity, Infinity], sectorTimes: [0, 0, 0],
@@ -601,13 +619,14 @@ export class Race {
     // "120 fps first" trades the top of the resolution range for headroom: the picture is still
     // sharp, but a weaker GPU cannot be pushed to 2200 lines it will never hold
     this.lineCap = this.opts.perf
-      ? Math.max(900, Math.min(1440, Math.round(h * dpr)))
-      : Math.max(1080, Math.min(2200, Math.round(h * dpr)));
-    // first size: start near the screen's own resolution (85% of it) so a high-density panel is
-    // sharp from the first frame; the frame-rate guard below still takes lines back if needed
+      ? Math.max(900, Math.min(1200, Math.round(h * dpr)))
+      : Math.max(1080, Math.min(1600, Math.round(h * dpr)));
+    // Start at a resolution a laptop GPU can hold with shadows on; the frame-rate guard raises it
+    // over the next seconds on a fast machine instead of starting heavy and dropping frames.
     if (!this.linesSet) {
       this.linesSet = true;
-      this.lines = Math.min(this.lineCap, Math.max(1300, Math.round(h * dpr)));    }
+      this.lines = Math.min(this.lineCap, 1000);
+    }
     this.renderer.setPixelRatio(Math.max(0.75, Math.min(dpr, this.lines / h)));
     this.renderer.setSize(w, h, false);
     this.post.setSize(w, h, this.renderer.getPixelRatio());
@@ -621,8 +640,24 @@ export class Race {
     this.camera.updateProjectionMatrix();
   }
 
+  // Compile the programs the scene will need before the first frame. three compiles lazily the
+  // first time a material, a shadow or a skin is drawn; doing it up front moves that work into the
+  // loading card instead of the first corner.
+  private precompile() {
+    const r = this.renderer as THREE.WebGLRenderer & {
+      compileAsync?: (scene: THREE.Object3D, camera: THREE.Camera) => Promise<unknown>;
+    };
+    try {
+      if (typeof r.compileAsync === "function") void r.compileAsync(this.scene, this.camera).catch(() => {});
+      else r.compile(this.scene, this.camera);
+    } catch {
+      // a driver that cannot precompile still draws normally, one program at a time
+    }
+  }
+
   private frame = (now: number) => {
     if (this.disposed) return;
+    this.frameNo++;
     this.raf = requestAnimationFrame(this.frame);
     const interval = now - this.previousRaf;
     this.previousRaf = now;
@@ -653,6 +688,14 @@ export class Race {
       if (this.phase !== "grid" && this.post.isOn && this.fps < target * 0.7) {
         if ((this.postSlowT += 0.25) > 1.25) this.post.setEnabled(false);
       } else if (this.postSlowT > 0) this.postSlowT = Math.max(0, this.postSlowT - 0.25);
+      // A machine that stays under its frame rate gives up shadow resolution before it gives up
+      // shadows: the map is reallocated once at 1024 and every material keeps its program.
+      if (this.phase !== "grid" && this.fps < target * 0.82) {
+        if ((this.shadowSlowT += 0.25) > 1.5 && this.shadowSize > 1024) {
+          this.shadowSize = 1024;
+          this.world.setShadowSize(this.shadowSize);
+        }
+      } else this.shadowSlowT = Math.max(0, this.shadowSlowT - 0.25);
       if (this.phase !== "grid") {
         if (this.workMs > budget * 0.92 || this.fps < target * 0.9) {
           this.stableSeconds = 0;
@@ -826,6 +869,8 @@ export class Race {
     }
 
     for (const c of this.cars) {
+      // the picture is drawn between this step and the last one (placeCars), so both are kept
+      c.prevS = c.s; c.prevD = c.d; c.prevPsi = c.psi;
       if (!racing) { c.v = 0; continue; }
       const vBefore = c.v;
       this.pitTriggers(c);
@@ -1070,12 +1115,18 @@ export class Race {
     // off the tarmac the car is slower, but only a little: running wide should cost time,
     // not stop the car
     const offDrag = offRoad ? 1.7 + 0.05 * Math.max(0, c.v) : 0;
+    // The painted kerb and the white line have less grip than the racing surface: enough to feel
+    // a wheel on the rumble strip, not enough to spin the car. The grass and gravel keep their
+    // much bigger penalty, and a street circuit has no grass at all.
+    const edgeD = Math.abs(c.d) - tr.hw;
+    const onKerb = !off && edgeD > -0.12 && edgeD < 1.5;
+    const surfaceGrip = offRoad ? 0.74 : onKerb ? 0.955 : 1;
     const tg = tireGrip(c.compound, c.wear);
     // wet tyres keep their grip as the road gets wet while a slick gives it away
     const tb = wetBalance(c.compound, this.wetness);
     const dg = this.dmgGrip(c);
     const wg = this.wetGrip;
-    const gripMul = (offRoad ? 0.74 : 1) * tg * tb * dg * wg;
+    const gripMul = surfaceGrip * tg * tb * dg * wg;
     if (this.autopilot || this.apLog) { this.apStat.offT += off ? dt : 0; (window as any).__ap = { ...this.apStat, s: c.s, v: c.v, t: this.raceTime }; }
     let { steer, throttle, brake } = this.input;
     const cornerAssist = Math.max(0, Math.min(1, this.input.cornerAssist));
@@ -1104,14 +1155,20 @@ export class Race {
     // reverse gear engages only from a standstill, up to about 20 km/h
     const reversing = this.input.reverse && !this.autopilot && this.phase === "racing" && c.v < 0.6;
     if (reversing) { throttle = 0; brake = 0; }
-    c.throttle = throttle; c.brake = brake;
+    // The pedals answer the keys over a few hundredths of a second instead of in one step. A
+    // keyboard pedal is either 0 or 1; without this the car went from coasting to full ABS in a
+    // single 1/120 s step, which is what made a quick tap of the brake look like a wall hit.
+    c.throttle += (throttle - c.throttle) * (1 - Math.exp(-dt * 22));
+    c.brake += (brake - c.brake) * (1 - Math.exp(-dt * (brake > c.brake ? 28 : 15)));
+    if (c.throttle < 0.002) c.throttle = 0;
+    if (c.brake < 0.002) c.brake = 0;
     if (reversing) c.v = Math.max(-5.5, Math.min(0, c.v) - 3.5 * dt);
-    else if (c.v < 0) c.v = Math.min(0, c.v + (6 + brake * 6) * dt);
+    else if (c.v < 0) c.v = Math.min(0, c.v + (6 + c.brake * 6) * dt);
     else {
       // off the track the tyres cannot put the power down, and rolling drag pulls the car back
       // DRS: with the flap open the same power pushes the car through less air
-      let a = throttle * accelLimit(c.v, this.drsOn ? 0.9 : 1) * teamBoost(c.team) * (offRoad ? 0.74 : 1) * (1 + this.tow * 0.06) + this.tow * 0.5 - brake * brakeLimit(c.v) * (1 - 0.14 * this.wetness) - offDrag;
-      if (throttle < 0.05 && brake < 0.05) a -= 0.0012 * c.v * c.v + 0.6;
+      let a = c.throttle * accelLimit(c.v, this.drsOn ? 0.9 : 1) * teamBoost(c.team) * (offRoad ? 0.74 : 1) * (1 + this.tow * 0.06) + this.tow * 0.5 - c.brake * brakeLimit(c.v) * (1 - 0.14 * this.wetness) - offDrag;
+      if (c.throttle < 0.05 && c.brake < 0.05) a -= 0.0012 * c.v * c.v + 0.6;
       c.v = Math.max(0, c.v + a * dt);
     }
     c.v = Math.min(c.v, speedCap(c.team, this.drsOn));
@@ -1133,8 +1190,12 @@ export class Race {
     // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a
     // little. Only real braking pressure takes front grip away now, so a light trail of brake
     // through the apex keeps the nose planted instead of pushing the car wide.
-    const longUse = Math.min(1, (brake * brakeLimit(c.v)) / Math.max(1, brakeLimit(c.v) * 1.45));
-    const kGrip = (lateralLimit * gripMul * Math.max(0.80, Math.sqrt(1 - longUse * longUse))) / v2;
+    const longUse = Math.min(1, (c.brake * brakeLimit(c.v)) / Math.max(1, brakeLimit(c.v) * 1.45));
+    // Tyre load sensitivity: the outside tyre carries more load than it can use, so the pair loses
+    // a few per cent of total grip at the limit. It is what makes a corner feel like it has an
+    // edge instead of a hard switch, and it is deliberately small enough not to change lap pace.
+    const latUse = Math.min(1, Math.abs(c.kYaw) * v2 / Math.max(1, lateralLimit));
+    const kGrip = (lateralLimit * gripMul * Math.max(0.78, Math.sqrt(1 - longUse * longUse)) * (1 - 0.035 * latUse)) / v2;
     let kAct = kCmd;
     this.slip = 0;
     if (Math.abs(kCmd) > kGrip && c.v > 0) {
@@ -1191,7 +1252,10 @@ export class Race {
       this.shake = into ? Math.min(1, 0.3 + hit * 3) : Math.max(this.shake, 0.1);
       if (hit > 0.05 && c.v >= 0) { this.audio?.thud(0.2 + hit * 2); if (performance.now() - this.messageT > 2200 || this.message === "벽에 닿았어요") this.say("벽에 닿았어요"); if (this.autopilot || this.apLog) this.apStat.walls.push(Math.round(c.s % tr.length)); }
     }
-    c.bump = Math.abs(c.d) > tr.hw - 0.2 && Math.abs(c.d) < tr.hw + 1.4 && tr.sample(tr.kappa, c.s) !== 0 ? 1 : 0;
+    // kerb / white-line rumble: the wheels and the body feel the strip under them, and the camera
+    // gets a small shake from it (see render)
+    const rimEdge = Math.abs(c.d) - tr.hw;
+    c.bump = rimEdge > -0.15 && rimEdge < 1.5 ? 1 : 0;
   }
 
   // The racing line an F1 driver takes through the corner, read a little way ahead of the nose:
@@ -1505,22 +1569,51 @@ export class Race {
     const sub = Math.max(1, Math.ceil(dt / 0.008)), h = dt / sub;
     const decay = Math.exp(-dt * 2.5);
     const wet = this.wetness > 0.13;
+    // Render interpolation: physics runs at a fixed 120 Hz, the screen may run at 60, 90 or 144.
+    // Drawing the latest state directly made the car step by a whole physics slice on some frames
+    // and not at all on others. Placing it between the last two states gives every screen one
+    // evenly spaced picture, and one physics step of latency (8 ms) is below what a driver feels.
+    const alpha = Math.max(0, Math.min(1, this.acc / (1 / 120)));
     for (const c of this.cars) {
-      tr.pos(c.s, c.d, p);
+      let dp = c.psi - c.prevPsi;
+      dp = Math.atan2(Math.sin(dp), Math.cos(dp));
+      const sR = c.prevS + (c.s - c.prevS) * alpha;
+      const dR = c.prevD + (c.d - c.prevD) * alpha;
+      const psiR = c.prevPsi + dp * alpha;
+      tr.pos(sR, dR, p);
       const r = c.rig.root;
       r.position.set(p.x, p.y + (c.pit === "box" && c.pitT > 0.25 ? Math.min(0.07, (c.pitT - 0.25) * 0.5) : 0), p.z);
       c.yawKick *= decay;
-      const yaw = Math.atan2(p.hx, p.hz) + c.psi + c.yawKick;
+      const yaw = Math.atan2(p.hx, p.hz) + psiR + c.yawKick;
       r.rotation.order = "YXZ";
       r.rotation.y = yaw;
-      r.rotation.x = -Math.atan(tr.sample(tr.slope, c.s)) * Math.cos(c.psi);
+      r.rotation.x = -Math.atan(tr.sample(tr.slope, sR)) * Math.cos(psiR);
       r.rotation.z = 0;
+      // Level of detail for the computer cars: the halo, helmet, T-cam, wheel deflectors and
+      // the wheel's rim and sidewall band are a few pixels at 55 m, but a dozen draw calls on
+      // every rival. The player's car always keeps its detail because the camera sits on it.
+      if (!c.player) {
+        const near = r.position.distanceToSquared(this.camera.position) < 55 * 55;
+        if (c.rig.detail[0].visible !== near) for (const o of c.rig.detail) o.visible = near;
+      }
+      // Real shadows for the cars around the camera, contact shadows for the rest: a rival
+      // forty metres back is a few pixels in the map and a full set of draws every frame.
+      {
+        const casts = c.player || r.position.distanceToSquared(this.camera.position) < 40 * 40;
+        const first = c.rig.casters[0];
+        if (first && first.castShadow !== casts) for (const o of c.rig.casters) o.castShadow = casts;
+      }
       // body on springs: dives under braking, squats on power, leans in corners, rocks after a hit
       const tRoll = c.steer * Math.min(1, c.v / 50) * 0.016;
       const tPitch = Math.max(-0.010, Math.min(0.013, -c.aLong * 0.00040));
+      // the body heave follows the kerb rumble on the same substeps as the other springs: an
+      // explicit spring integrated with a whole long frame would ring, not settle
+      const rumble = c.bump ? Math.min(1, Math.abs(c.v) / 45) : 0;
+      const tHeave = rumble ? Math.sin(this.tSec * 21 + c.idx * 1.7) * 0.008 : 0;
       for (let k = 0; k < sub; k++) {
         c.rollV += (150 * (tRoll - c.roll) - 34 * c.rollV) * h; c.roll += c.rollV * h;
         c.pitchV += (190 * (tPitch - c.pitch) - 26 * c.pitchV) * h; c.pitch += c.pitchV * h;
+        c.heaveV += (180 * (tHeave - c.heave) - 24 * c.heaveV) * h; c.heave += c.heaveV * h;
       }
       c.roll = Math.max(-0.08, Math.min(0.08, c.roll));
       c.pitch = Math.max(-0.06, Math.min(0.06, c.pitch));
@@ -1529,8 +1622,10 @@ export class Race {
       b.rotation.z = c.roll;
       // kerb rumble: only while actually moving, and as a slow soft rock instead of the old
       // 52 rad/s buzz that made every car twitch even when it was standing still
-      const rumble = c.bump ? Math.min(1, c.v / 45) : 0;
-      b.position.y = rumble ? Math.sin(this.tSec * 17 + c.idx * 1.7) * 0.003 * rumble : 0;
+      // Suspension: the sprung body rides on its own spring, so a kerb or a hit makes it heave
+      // and settle instead of snapping to a new height.
+      c.heave = Math.max(-0.035, Math.min(0.035, c.heave));
+      b.position.y = c.heave;
       c.wheelRot += (c.v * dt) / 0.36;
       for (const w of c.rig.wheels) w.rotation.x = c.wheelRot;
       for (const s of c.rig.steer) s.rotation.y = -c.steer * 0.3;
@@ -1653,9 +1748,9 @@ export class Race {
     // hiding it leaves the nose, the front tyres and the circuit instead of a black arc.
     p.rig.wheel.visible = this.cameraMode !== "tcam" || this.orbit;
     if (this.orbit) {
-      const qa = new URLSearchParams(location.search).get("ang");
-      this.orbitA = qa ? Number(qa) : this.orbitA + dt * 0.25;
-      const r0 = /orbit=near/.test(location.search) ? 5.5 : 8;
+      const qa = this.orbitAng;
+      this.orbitA = qa !== null && Number.isFinite(Number(qa)) ? Number(qa) : this.orbitA + dt * 0.25;
+      const r0 = this.orbitNear ? 5.5 : 8;
       cam.position.set(root.position.x + Math.cos(this.orbitA) * r0, root.position.y + 1.6, root.position.z + Math.sin(this.orbitA) * r0);
       cam.lookAt(root.position.x, root.position.y + 0.4, root.position.z);
       cam.fov = 40;
@@ -1707,6 +1802,16 @@ export class Race {
     // a strike lifts the exposure for a few frames, so the light reaches the car, the barriers
     // and the rear-view mirror too, not only the sky
     this.renderer.toneMappingExposure = this.sky.exposure * (1 + this.flash * 0.35);
+    // When the frame budget is already tight, refresh the shadow map on alternate frames: the map
+    // is then at most 8 ms stale, which is invisible at racing speed, and the cost is halved.
+    // 120 fps mode updates the shadow map on alternate frames from the start: a shadow one frame
+    // old is invisible at speed, and half the shadow pass is real headroom for the next frame.
+    const shadowEvery = this.opts.perf ? 2 : this.workMs > 10.5 ? 2 : 1;
+    this.renderer.shadowMap.autoUpdate = shadowEvery === 1;
+    if (shadowEvery > 1) this.renderer.shadowMap.needsUpdate = this.frameNo % shadowEvery === 0;
+    // A restrained radial smear once the car is really moving: it sells the speed without
+    // blurring the braking boards or the car itself (the centre of the frame stays sharp).
+    this.post.setMotion(Math.min(0.85, Math.max(0, (Math.abs(p.v) - 26) / 78)));
     this.post.render(this.scene, cam);
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
     if (this.cameraMode === "tcam" || this.cameraMode === "cockpit") this.renderMirror(root, fwd);

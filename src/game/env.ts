@@ -19,8 +19,11 @@ export class SkyEnv {
   private lastSunDir = new THREE.Vector3();
 
   constructor(private renderer: THREE.WebGLRenderer, private scene: THREE.Scene) {
-    this.cv.width = 256;
-    this.cv.height = 128;
+    // 512 x 256 keeps the horizon band and the sun's halo sharp enough to read in the paint and
+    // in a wet road; the panorama is rebuilt only when the sky has really moved, so the extra
+    // pixels are paid for a few times a minute, never per frame
+    this.cv.width = 512;
+    this.cv.height = 256;
     this.pmrem = new THREE.PMREMGenerator(renderer);
     this.tex = new THREE.CanvasTexture(this.cv);
     this.tex.mapping = THREE.EquirectangularReflectionMapping;
