@@ -1159,13 +1159,18 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       sun.color.copy(k.sun); sun.intensity = k.sunI;
       sunOffset.copy(k.lightDir).multiplyScalar(220);
       for (const [m, night, day] of glows) m.emissiveIntensity = day + (night - day) * k.lamps;
+      // The far mountains and the cloud deck are drawn without fog, so a thick rain mist has to
+      // swallow them as well: both are tinted into the fog colour as visibility closes down,
+      // otherwise they would hang sharp and bright above a greyed-out circuit.
+      const haze = Math.min(1, Math.max(0, 1 - k.fogFar / 2200));
+      farMat.color.copy(hillsCol).lerp(k.fog, 0.9 * haze).multiplyScalar(1 - 0.12 * haze);
       // Under the floodlights the whole circuit reads as lit rather than merely dark: the ambient
       // light takes on the lamps' colour and both lights get a little stronger. Two multiplies,
       // no extra light and no extra pass.
       hemi.color.lerp(LAMP_TINT, 0.45 * k.lamps);
       hemi.intensity *= 1 + 0.65 * k.lamps;
       sun.intensity *= 1 + 0.12 * k.lamps;
-      for (const m of cmats) { m.color.copy(k.cloud); m.opacity = k.cloudA; }
+      for (const m of cmats) { m.color.copy(k.cloud).lerp(k.fog, 0.6 * haze); m.opacity = k.cloudA * (1 - 0.5 * haze); }
       // the reflected light lying on the wet tarmac: faint by day, the lamps' own smears after dark
       sheenMat.opacity = Math.min(0.78, wetness * (0.12 + 0.72 * k.lamps));
       sheenRoad.visible = sheenMat.opacity > 0.002;
