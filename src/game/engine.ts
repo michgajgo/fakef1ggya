@@ -1170,16 +1170,25 @@ export class Race {
     // 피트 레인 안에서는 옆으로 옮기는 속도를 차의 앞 속도로 나눠 각도를 만든다. 예전에는
     // 앞 속도를 2m/s로 잡아 두어서, 정지 직전에 각도가 ±1.4rad까지 튀고 그 값을 -2배로
     // 되먹인 조향이 핸들을 좌우로 흔들었다. 지금은 각도를 제한하고 조향 배율도 낮춘다.
-    const dDot = dt > 1e-6 ? (c.d - c.dPrev) / dt : 0;
-    const wantPsi = Math.atan2(dDot, Math.max(c.v, 16));
-    c.psi += (wantPsi - c.psi) * Math.min(1, dt * 6);
-    // 레인 안에서는 각도를 작게 유지하고, 병합이 끝나갈수록 0으로 줄인다: 레일이 끝나는
-    // 순간 각도가 남아 있으면 차가 꿈틀거리며 트랙으로 나온다.
-    const taper = c.pit === "out" ? Math.min(1, Math.max(0, this.pitMergeEnd() - rel) / 26) : 1;
-    c.psi = Math.max(-0.16, Math.min(0.16, c.psi)) * taper;
-    c.steer = Math.max(-0.2, Math.min(0.2, -tr.sample(tr.raceK, c.s + 8) * 9 - c.psi * 1.05));
-    c.vd = 0;
-    c.bump = 0;
+    if (c.pit === "none") {
+      // 이 스텝에서 막 레인을 벗어났다: 레인 각도 계산을 한 번 더 돌리면 방금 0으로 맞춘
+      // 각도가 다시 살아나 차가 나오자마자 꿈틀거린다. 여기서 바로 직진 상태로 끝낸다.
+      c.psi = 0;
+      c.steer = 0;
+      c.vd = 0;
+      c.bump = 0;
+    } else {
+      const dDot = dt > 1e-6 ? (c.d - c.dPrev) / dt : 0;
+      const wantPsi = Math.atan2(dDot, Math.max(c.v, 16));
+      c.psi += (wantPsi - c.psi) * Math.min(1, dt * 6);
+      // 레인 안에서는 각도를 작게 유지하고, 병합이 끝나갈수록 0으로 줄인다: 레일이 끝나는
+      // 순간 각도가 남아 있으면 차가 꿈틀거리며 트랙으로 나온다.
+      const taper = c.pit === "out" ? Math.min(1, Math.max(0, this.pitMergeEnd() - rel) / 40) : 1;
+      c.psi = Math.max(-0.16, Math.min(0.16, c.psi)) * taper;
+      c.steer = Math.max(-0.2, Math.min(0.2, -tr.sample(tr.raceK, c.s + 8) * 9 - c.psi * 1.05));
+      c.vd = 0;
+      c.bump = 0;
+    }
   }
 
   // DRS (drag reduction system): the rear wing flap opens on a straight and the car pushes about
