@@ -914,6 +914,9 @@ export class Race {
       if (on !== this.lightsOn && this.lightsT < this.lightsOutAt) { this.lightsOn = on; this.audio?.beep(false); }
       if (this.lightsT >= this.lightsOutAt) {
         this.lightsOn = 0; this.phase = "racing"; this.raceTime = 0; this.audio?.beep(true);
+        // 출발 신호가 켜지는 순간, 이전-calibration에 남아 있을 수 있는 조향 값을 0으로 맞춰
+        // 달리기 시작하자마자 핸들이 한쪽으로 굳는 일을 예방한다.
+        if (this.player) this.player.steer = 0;
       }
     }
     const racing = this.phase === "racing" || this.phase === "finished";

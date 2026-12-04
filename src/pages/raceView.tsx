@@ -144,12 +144,12 @@ export function RaceView() {
       )}
 
       {/* minimap */}
-      <div className="pointer-events-none absolute left-2 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] lg-chip p-1 max-sm:bottom-auto max-sm:top-[3.75rem] [@media(max-height:640px)]:bottom-auto [@media(max-height:640px)]:top-[3.75rem]">
+      <div className="pointer-events-none absolute left-2 bottom-[calc(1rem+env(safe-area-inset-bottom))] lg-chip p-1 max-sm:bottom-auto max-sm:top-[3.9rem] [@media(max-height:640px)]:bottom-auto [@media(max-height:640px)]:top-[4.1rem]">
         <canvas ref={miniRef} width={220} height={180} className="h-[86px] w-[106px] md:h-[140px] md:w-[172px] [@media(max-height:640px)]:h-[96px] [@media(max-height:640px)]:w-[118px]" />
       </div>
 
       {/* speed / gear / wheel */}
-      <div className="pointer-events-none absolute left-1/2 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] flex -translate-x-1/2 items-end gap-2 sm:gap-4">
+      <div className="pointer-events-none absolute left-1/2 bottom-[calc(1rem+env(safe-area-inset-bottom))] flex -translate-x-1/2 items-end gap-2 sm:gap-4">
         <div className="text-right">
           <div className="font-display text-4xl font-bold leading-none tabular-nums md:text-5xl">{hud?.speed ?? 0}</div>
           <div className="text-[11px] text-[#aab2c3]">km/h</div>
