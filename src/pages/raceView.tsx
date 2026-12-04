@@ -23,17 +23,6 @@ export function RaceView() {
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
       <div className="absolute left-0 top-0" style={{ width: `calc(100% / ${uiScale})`, height: `calc(100% / ${uiScale})`, transform: `scale(${uiScale})`, transformOrigin: "top left" }}>
 
-      {hud?.camera === "free" && (
-        <div className="absolute inset-0 touch-none cursor-grab" aria-label="자유 카메라 방향 조절"
-          onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
-          onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) raceRef.current?.moveFreeCamera(e.movementX, e.movementY); }}
-          onWheel={e => raceRef.current?.moveFreeCamera(0, 0, -Math.sign(e.deltaY) * 2)}>
-          <div className="absolute left-1/2 bottom-32 flex -translate-x-1/2 gap-2" onPointerDown={e => e.stopPropagation()}>
-            <button className="lg-btn px-3 py-2" onClick={() => raceRef.current?.moveFreeCamera(0, 0, 3)}>앞으로</button>
-            <button className="lg-btn px-3 py-2" onClick={() => raceRef.current?.moveFreeCamera(0, 0, -3)}>뒤로</button>
-          </div>
-        </div>
-      )}
       {loading && (
         <div className="absolute inset-0 z-30 grid place-items-center bg-[#0d0f14]">
           <div className="text-center">
@@ -52,7 +41,7 @@ export function RaceView() {
           {practice && phase === "racing" && (
             <button onClick={() => raceRef.current?.endPractice()} className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs font-semibold sm:px-3 sm:text-sm">{tt ? "기록 세션 끝내기" : "연습 끝내기"}</button>
           )}
-          <button onClick={() => raceRef.current?.toggleCamera()} aria-label="시점 바꾸기" className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm">{CAM_NAMES[hud?.camera ?? "chase"]} ↻</button>
+          <button onClick={() => raceRef.current?.toggleCamera()} aria-label="시점 바꾸기" className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm">{CAM_NAMES[hud?.camera ?? "tcam"]} ↻</button>
         </div>
         {(!hud || !hasMirror(hud.camera)) && (
           <div className="pointer-events-none absolute left-1/2 top-1 hidden -translate-x-1/2 text-[11px] tabular-nums text-white/45 md:block">{hud?.fps ?? 0} fps{hud ? ` · ${hud.res}p` : ""}</div>
@@ -168,7 +157,7 @@ export function RaceView() {
         <div className="flex flex-col items-center">
           {/* the wheel on screen follows the driver's input directly, so a hand movement and the
               displayed wheel move together instead of the wheel lagging behind the car */}
-          <SteeringWheel live={liveWheel} angle={(hud?.hands ?? hud?.steer ?? 0) * 80} rpm={hud?.rpm ?? 4000} gear={gearLabel(hud?.gear ?? 0)} className="w-[132px] sm:w-[168px] md:w-[196px] [@media(max-height:640px)]:w-[132px]" />
+          {hud?.camera !== "dash" && <SteeringWheel live={liveWheel} angle={(hud?.hands ?? hud?.steer ?? 0) * 80} rpm={hud?.rpm ?? 4000} gear={gearLabel(hud?.gear ?? 0)} className="w-[132px] sm:w-[168px] md:w-[196px] [@media(max-height:640px)]:w-[132px]" />}
           <div className="mt-1 flex w-32 gap-1 sm:w-40">
             <div className="h-1.5 flex-1 overflow-hidden rounded bg-white/15"><div className="h-full bg-[#2bd46b]" style={{ width: `${(hud?.throttle ?? 0) * 100}%` }} /></div>
             <div className="h-1.5 flex-1 overflow-hidden rounded bg-white/15"><div className="h-full bg-[#e10600]" style={{ width: `${(hud?.brake ?? 0) * 100}%` }} /></div>

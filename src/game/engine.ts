@@ -36,22 +36,17 @@ export type LapEntry = { n: number; t: number; note: "" | "out" | "off" | "pit";
 export type SectorColor = "none" | "yellow" | "green" | "purple";
 // Mounts adapted to this model's 3.6 m wheelbase. Reference: LibreCorsa camera-modes and chase-camera.
 const chaseMounts = {
-  near: [1.95, 0.98, -3.5, 62, 7.5], chase: [3, 1.24, -4, 60, 8],
-  far: [4.9, 1.88, -6.5, 58, 8], low: [2.55, 0.68, -1.8, 64, 7],
+  chase: [3, 1.24, -4, 60, 8],
+  far: [4.9, 1.88, -6.5, 58, 8],
 } as const;
 const onboardMounts = {
   // local left, height, forward, aim height, aim distance, vertical FOV
-  tcam: [0, 1.46, -0.62, 0.35, 6.8, 60],
-  shoulder: [0.26, 1.08, -0.16, 0.64, 6.2, 58],
-  cockpit: [0, 1.04, 0.04, 0.59, 8, 69],
-  dash: [0, 1.02, 0.25, 0.55, 7, 73],
-  nose: [0, 0.55, 1.69, 0.25, 18, 64],
+  tcam: [0, 1.42, -0.50, 0.40, 6.8, 60],
+  dash: [0, 0.94, 0.18, -0.19, 7, 58],
 } as const;
-export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts | "helicopter" | "trackside" | "free";
+export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts;
 export const CAM_NAMES: Record<CamMode, string> = {
-  near: "근접 추격", chase: "추격 시점", far: "원거리 추격", low: "저상 추격", tcam: "T캠 시점",
-  shoulder: "어깨 시점", cockpit: "운전석 시점", dash: "대시보드", nose: "노즈캠",
-  helicopter: "헬기 시점", trackside: "트랙사이드 TV", free: "자유 카메라",
+  tcam: "T캠 시점", dash: "대시보드", chase: "추격 시점", far: "원거리 추격",
 };
 const CAM_ORDER = Object.keys(CAM_NAMES) as CamMode[];
 export const hasMirror = (mode: CamMode) => mode in onboardMounts;
@@ -379,13 +374,10 @@ export class Race {
   // camera maths reuses these instead of allocating a few vectors every frame: at 144 fps the
   // garbage a frame makes is one more small pause in the middle of the picture
   private tmpFwd = new THREE.Vector3();
-  private tmpWant = new THREE.Vector3();
   private tmpLook = new THREE.Vector3();
-  private tmpUp = new THREE.Vector3();
   private tmpJitter = new THREE.Vector3();
   private tmpEye = new THREE.Vector3();
   // 1 at the lights, 0 once the car is away: the starting view looks a little further up
-  private freeAngles = new THREE.Euler(0, 0, 0, "YXZ");
   // DRS state for the player
   private drsOn = false;
   private drsOk = false;
@@ -640,15 +632,6 @@ export class Race {
     if (!this.practice || this.phase !== "racing") return;
     this.player.finished = this.raceTime || 0.01;
     this.phase = "finished";
-  }
-
-  moveFreeCamera(dx: number, dy: number, distance = 0) {
-    if (this.cameraMode !== "free" || !this.camInit) return;
-    this.freeAngles.setFromQuaternion(this.camera.quaternion, "YXZ");
-    this.freeAngles.y -= dx * 0.004;
-    this.freeAngles.x = THREE.MathUtils.clamp(this.freeAngles.x - dy * 0.004, -1.48, 1.48);
-    this.camera.quaternion.setFromEuler(this.freeAngles);
-    this.camera.translateZ(-distance);
   }
 
   toggleCamera() {
@@ -1716,7 +1699,7 @@ export class Race {
       const pulse = (this.tSec * 2 + c.idx * 0.13) % 1 < 0.45;
       lm.emissiveIntensity = warning && pulse ? 9 + this.sky.dark * 7 : 0;
       const glow = c.rig.lightGlow.material as THREE.MeshBasicMaterial;
-      c.rig.lightGlow.scale.setScalar(1 + this.sky.dark * 0.55);
+      c.rig.lightGlow.scale.set(1 + this.sky.dark * 0.3, 1, 1);
       glow.opacity = Math.min(0.9, Math.max(0, lm.emissiveIntensity - 1.2) / 6);
       c.rig.lightGlow.visible = glow.opacity > 0.02;
     }
@@ -1796,7 +1779,7 @@ export class Race {
     this.crew.update(dt, this.player.pit === "box", this.player.repair.length > 0);
     const mode = this.cameraMode;
     const speedRatio = Math.min(1, Math.abs(p.v) / 90);
-    const insideHead = mode === "cockpit" || mode === "dash";
+    const insideHead = mode === "dash";
     for (const part of p.rig.driver) part.visible = !insideHead || this.orbit;
     p.rig.halo.visible = true;
     p.rig.wheel.visible = true;
@@ -1819,30 +1802,6 @@ export class Race {
       cam.near = 0.14;
       cam.fov = fov + speedRatio * speedFov;
       this.camInit = true;
-    } else if (mode === "helicopter") {
-      const want = this.tmpWant.copy(root.position).addScaledVector(fwd, -28);
-      want.add(this.tmpUp.set(14, 24, 14));
-      if (!this.camInit || cam.position.distanceToSquared(want) > 10000) cam.position.copy(want);
-      cam.position.lerp(want, 1 - Math.exp(-dt * 5));
-      cam.lookAt(this.tmpLook.copy(root.position).addScaledVector(fwd, 14));
-      cam.fov = 52;
-      cam.near = 0.3;
-      this.camInit = true;
-    } else if (mode === "trackside") {
-      const sector = Math.floor(p.s / 70);
-      const mount = tr.pos(sector * 70 + 48, (sector % 2 ? -1 : 1) * (tr.hw + 7));
-      cam.position.set(mount.x, mount.y + 7, mount.z);
-      cam.lookAt(this.tmpLook.copy(root.position).addScaledVector(fwd, 1));
-      cam.fov = THREE.MathUtils.clamp(2 * THREE.MathUtils.radToDeg(Math.atan(6 / Math.max(1, cam.position.distanceTo(root.position)))), 14, 54);
-      cam.near = 0.3;
-    } else if (mode === "free") {
-      if (!this.camInit) {
-        cam.position.copy(root.localToWorld(this.tmpEye.set(4, 3, -7)));
-        cam.lookAt(root.position);
-        this.camInit = true;
-      }
-      cam.near = 0.1;
-      cam.fov = 55;
     } else {
       const [x, y, z, aimHeight, ahead, fov] = onboardMounts[mode as keyof typeof onboardMounts];
       cam.position.copy(root.localToWorld(this.tmpEye.set(x, y, z)));
@@ -1850,10 +1809,10 @@ export class Race {
       cam.near = 0.025;
       cam.fov = fov + speedRatio * 4;
       this.camInit = false;
-      if (mode !== "nose" && p.rig.display && performance.now() - this.displayT > 66) {
+      if (p.rig.display && performance.now() - this.displayT > 66) {
         this.displayT = performance.now();
         const gear = this.reversing ? "R" : this.phase === "racing" || this.phase === "finished" ? String(this.gear) : "N";
-        drawDisplay(p.rig.display, gear, Math.round(Math.abs(p.v) * 3.6), Math.max(0, Math.min(1, (this.rpm - 6000) / 6000)), p.dmg.fl + p.dmg.fr + p.dmg.rw > 0.3);
+        drawDisplay(p.rig.display, gear, Math.round(Math.abs(p.v) * 3.6), Math.max(0, Math.min(1, (this.rpm - 6000) / 6000)), p.dmg.fl + p.dmg.fr + p.dmg.rw > 0.3, p.laps + 1, p.lastLap, p.bestLap, p.wear);
       }
     }
     cam.updateProjectionMatrix();
