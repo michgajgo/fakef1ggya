@@ -25,11 +25,11 @@ export function asphaltTexture() {
   const r = rng(7);
   // darker than the run-off and the kerbs around it: the road has to read as a solid dark
   // ribbon at a distance instead of a thin grey line between two pale surfaces
-  g.fillStyle = "#4b4844";
+  g.fillStyle = "#3b3937";
   g.fillRect(0, 0, S, S);
   // large tonal patches first: older, darker tarmac and paler, polished areas
   for (let k = 0; k < 90; k++) {
-    g.fillStyle = r() < 0.5 ? `rgba(20,20,24,${0.03 + r() * 0.07})` : `rgba(126,128,134,${0.02 + r() * 0.04})`;
+    g.fillStyle = r() < 0.5 ? `rgba(18,18,22,${0.02 + r() * 0.04})` : `rgba(120,122,128,${0.012 + r() * 0.026})`;
     g.beginPath();
     g.ellipse(r() * S, r() * S, 40 + r() * 160, 20 + r() * 80, r() * 3, 0, Math.PI * 2);
     g.fill();
@@ -42,14 +42,14 @@ export function asphaltTexture() {
   const img = g.getImageData(0, 0, S, S);
   for (let i = 0; i < img.data.length; i += 4) {
     const q = r();
-    const n = (r() - 0.5) * 7 + (q < 0.02 ? 18 : q < 0.05 ? -9 : 0);
+    const n = (r() - 0.5) * 5 + (q < 0.02 ? 11 : q < 0.05 ? -6 : 0);
     img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n + 2;
   }
   g.putImageData(img, 0, 0);
   // aggregate: thousands of little stones catching and losing the light
-  for (let k = 0; k < 22000; k++) {
-    const x = r() * S, y = r() * S, s = 0.7 + r() * 1.5;
-    g.fillStyle = r() < 0.48 ? `rgba(158,160,166,${0.03 + r() * 0.07})` : `rgba(10,10,13,${0.04 + r() * 0.1})`;
+  for (let k = 0; k < 34000; k++) {
+    const x = r() * S, y = r() * S, s = 0.5 + r() * 1.1;
+    g.fillStyle = r() < 0.48 ? `rgba(150,152,158,${0.02 + r() * 0.05})` : `rgba(10,10,13,${0.03 + r() * 0.07})`;
     g.fillRect(x, y, s, s);
   }
   // hairline cracks and tar seams: the snaking repair lines a real circuit has everywhere
@@ -64,7 +64,7 @@ export function asphaltTexture() {
   // fine surface grain on top of everything, so no area reads as flat paint
   const img2 = g.getImageData(0, 0, S, S);
   for (let i = 0; i < img2.data.length; i += 4) {
-    const n = (r() - 0.5) * 8;
+    const n = (r() - 0.5) * 6;
     img2.data[i] += n; img2.data[i + 1] += n; img2.data[i + 2] += n;
   }
   g.putImageData(img2, 0, 0);
@@ -206,41 +206,96 @@ export function grassTexture(base: string, stripe: string) {
   const S = 1024;
   const [c, g] = canvas(S, S);
   const r = rng(11);
+  // A cut lawn is never one flat green. Two soft gradients underneath the blade detail carry the
+  // broad shift from lush shadow to sunlit, slightly dry grass, which is what stops the outfield
+  // reading as painted green felt at a distance.
   g.fillStyle = base;
   g.fillRect(0, 0, S, S);
-  // mown stripes stay, but soft-edged and only slightly lighter so they read as grass, not paint
+  const lush = g.createLinearGradient(0, 0, S * 0.75, S);
+  lush.addColorStop(0, "rgba(10,36,8,0.30)");
+  lush.addColorStop(0.5, "rgba(0,0,0,0)");
+  lush.addColorStop(1, "rgba(150,160,70,0.26)");
+  g.fillStyle = lush; g.fillRect(0, 0, S, S);
+  // broad mottling: clumps of darker, thicker grass and paler dry patches
+  for (let k = 0; k < 150; k++) {
+    const t = r();
+    g.fillStyle = t < 0.45 ? `rgba(8,28,6,${0.06 + r() * 0.1})`
+      : t < 0.82 ? `rgba(150,168,74,${0.05 + r() * 0.08})`
+        : `rgba(122,98,52,${0.04 + r() * 0.05})`;
+    g.beginPath(); g.ellipse(r() * S, r() * S, 30 + r() * 150, 20 + r() * 90, r() * 3, 0, Math.PI * 2); g.fill();
+  }
+  // mown stripes: soft-edged bands, only a little lighter, at two widths so they never tile visibly
+  g.globalAlpha = 0.16;
   g.fillStyle = stripe;
   g.fillRect(0, 0, S / 2, S);
-  g.globalAlpha = 0.22;
-  for (let k = 0; k < 26; k++) {
-    const x = (k / 26) * S;
-    const grd = g.createLinearGradient(x, 0, x + S / 26, 0);
-    grd.addColorStop(0, "rgba(0,0,0,0.25)"); grd.addColorStop(0.5, "rgba(0,0,0,0)"); grd.addColorStop(1, "rgba(255,255,255,0.16)");
-    g.fillStyle = grd; g.fillRect(x, 0, S / 26, S);
+  for (let k = 0; k < 13; k++) {
+    const x = (k / 13) * S;
+    const grd = g.createLinearGradient(x, 0, x + S / 13, 0);
+    grd.addColorStop(0, "rgba(0,0,0,0.3)"); grd.addColorStop(0.5, "rgba(0,0,0,0)"); grd.addColorStop(1, "rgba(255,255,255,0.2)");
+    g.fillStyle = grd; g.fillRect(x, 0, S / 13, S);
   }
   g.globalAlpha = 1;
-  // patches: dry spots, worn dirt, thicker dark tufts
-  for (let k = 0; k < 260; k++) {
-    const t = r();
-    g.fillStyle = t < 0.42 ? `rgba(12,34,6,${0.05 + r() * 0.08})`
-      : t < 0.8 ? `rgba(205,225,135,${0.03 + r() * 0.05})`
-        : `rgba(120,98,58,${0.04 + r() * 0.06})`;
-    g.beginPath(); g.ellipse(r() * S, r() * S, 10 + r() * 70, 6 + r() * 34, r() * 3, 0, Math.PI * 2); g.fill();
-  }
-  // individual blades: thousands of short strokes, brighter at the tip
-  for (let k = 0; k < 14000; k++) {
-    const x = r() * S, y = r() * S, len = 3 + r() * 9, lean = (r() - 0.5) * 5;
+  // individual blades: dense short strokes in three depth layers, dark roots to a bright tip
+  for (let k = 0; k < 26000; k++) {
+    const x = r() * S, y = r() * S, len = 3 + r() * 10, lean = (r() - 0.5) * 6;
     const lum = r();
-    g.strokeStyle = lum < 0.55
-      ? `rgba(20,46,10,${0.18 + r() * 0.22})`
-      : `rgba(${120 + r() * 90 | 0},${170 + r() * 70 | 0},${60 + r() * 60 | 0},${0.12 + r() * 0.2})`;
-    g.lineWidth = 0.7 + r() * 0.9;
+    g.strokeStyle = lum < 0.45
+      ? `rgba(14,38,8,${0.2 + r() * 0.24})`
+      : lum < 0.88
+        ? `rgba(${88 + r() * 80 | 0},${146 + r() * 74 | 0},${44 + r() * 54 | 0},${0.14 + r() * 0.22})`
+        : `rgba(${166 + r() * 60 | 0},${196 + r() * 50 | 0},${92 + r() * 40 | 0},${0.1 + r() * 0.16})`;
+    g.lineWidth = 0.6 + r() * 1.0;
     g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + lean * 0.5, y - len * 0.6, x + lean, y - len); g.stroke();
+  }
+  // a few clover tufts and tiny flowers, so the surface is not only blades
+  for (let k = 0; k < 220; k++) {
+    const x = r() * S, y = r() * S, s = 1.4 + r() * 2.2;
+    g.fillStyle = r() < 0.7 ? `rgba(28,66,22,${0.25 + r() * 0.3})` : `rgba(232,232,210,${0.3 + r() * 0.35})`;
+    for (let q = 0; q < 3; q++) {
+      g.beginPath(); g.arc(x + Math.cos(q * 2.1) * s, y + Math.sin(q * 2.1) * s, 0.8 + r(), 0, Math.PI * 2); g.fill();
+    }
   }
   const img = g.getImageData(0, 0, S, S);
   for (let i = 0; i < img.data.length; i += 4) {
-    const n = (r() - 0.5) * 26;
-    img.data[i] += n * 0.55; img.data[i + 1] += n; img.data[i + 2] += n * 0.35;
+    const n = (r() - 0.5) * 22;
+    img.data[i] += n * 0.5; img.data[i + 1] += n; img.data[i + 2] += n * 0.3;
+  }
+  g.putImageData(img, 0, 0);
+  return tex(c);
+}
+
+// The painted run-off beside the kerbs: asphalt aggregate under a coat of paint, worn thin by
+// tyres and rain, with fine stone showing through and tyre marks scuffed across it. Tinted by the
+// mesh's own vertex colours (green, blue or gravel grey), so one texture serves every circuit.
+export function runoffTexture() {
+  const S = 512;
+  const [c, g] = canvas(S, S);
+  const r = rng(53);
+  g.fillStyle = "#b9bcc0";
+  g.fillRect(0, 0, S, S);
+  // broad wear: pale, polished strips and darker, damp seams
+  for (let k = 0; k < 40; k++) {
+    g.fillStyle = r() < 0.5 ? `rgba(70,72,76,${0.03 + r() * 0.07})` : `rgba(255,255,255,${0.04 + r() * 0.08})`;
+    g.beginPath(); g.ellipse(r() * S, r() * S, 20 + r() * 120, 14 + r() * 70, r() * 3, 0, Math.PI * 2); g.fill();
+  }
+  // aggregate stones catching the light
+  for (let k = 0; k < 14000; k++) {
+    const x = r() * S, y = r() * S, s = 0.6 + r() * 1.4;
+    g.fillStyle = r() < 0.5 ? `rgba(255,255,255,${0.03 + r() * 0.09})` : `rgba(48,48,52,${0.03 + r() * 0.08})`;
+    g.fillRect(x, y, s, s);
+  }
+  // tyre scuffs running along the strip
+  for (let k = 0; k < 9; k++) {
+    const x = r() * S;
+    g.strokeStyle = `rgba(30,32,34,${0.06 + r() * 0.08})`;
+    g.lineWidth = 3 + r() * 12;
+    g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + (r() - 0.5) * 40, S * 0.35, x + (r() - 0.5) * 40, S * 0.7, x + (r() - 0.5) * 30, S); g.stroke();
+  }
+  // a hairline seam and edge grime, so the paint never looks like a flat filled polygon
+  const img = g.getImageData(0, 0, S, S);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (r() - 0.5) * 14;
+    img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n;
   }
   g.putImageData(img, 0, 0);
   return tex(c);

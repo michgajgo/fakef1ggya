@@ -14,7 +14,7 @@ const GradeShader = {
     tDiffuse: { value: null as THREE.Texture | null },
     uRes: { value: new THREE.Vector2(1, 1) },
     uVignette: { value: 0.16 },
-    uSharpen: { value: 0.28 },
+    uSharpen: { value: 0.22 },
     uContrast: { value: 1.045 },
     uSaturation: { value: 1.06 },
   },

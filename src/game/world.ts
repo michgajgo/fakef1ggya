@@ -11,10 +11,10 @@ type SceneryCfg = {
 };
 
 const SCENERY: Record<Scenery, SceneryCfg> = {
-  city: { grass: ["#2e4a2a", "#2a4527"], ground: "city", hills: "#3d4656", leaf: 0x2f5a2c, gravel: 0xa8926a, trees: 380, buildings: 520, lampGap: 28 },
-  park: { grass: ["#3f7a2c", "#397128"], ground: "grass", hills: "#53704a", leaf: 0x2f5e26, gravel: 0x9c8455, trees: 1500, buildings: 200, lampGap: 40 },
-  grass: { grass: ["#4a7f30", "#43772c"], ground: "grass", hills: "#5a7450", leaf: 0x37632a, gravel: 0x9c8455, trees: 900, buildings: 0, lampGap: 52 },
-  forest: { grass: ["#3b7329", "#356b26"], ground: "grass", hills: "#456a40", leaf: 0x2a5622, gravel: 0x96804f, trees: 3200, buildings: 0, lampGap: 52 },
+  city: { grass: ["#2c4a26", "#294427"], ground: "city", hills: "#3d4656", leaf: 0x2f5a2c, gravel: 0xa8926a, trees: 380, buildings: 520, lampGap: 28 },
+  park: { grass: ["#3a6d28", "#346225"], ground: "grass", hills: "#53704a", leaf: 0x2f5e26, gravel: 0x9c8455, trees: 1500, buildings: 200, lampGap: 40 },
+  grass: { grass: ["#3f7027", "#396822"], ground: "grass", hills: "#5a7450", leaf: 0x2f5c26, gravel: 0x9c8455, trees: 900, buildings: 0, lampGap: 52 },
+  forest: { grass: ["#33642a", "#2e5c25"], ground: "grass", hills: "#456a40", leaf: 0x27501f, gravel: 0x96804f, trees: 3200, buildings: 0, lampGap: 52 },
   desert: { grass: ["#c9a874", "#c09d69"], ground: "sand", hills: "#a8876a", leaf: 0x5d7a3a, gravel: 0xac9364, trees: 160, buildings: 60, lampGap: 32 },
 };
 
@@ -118,10 +118,41 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // ---------- ground
   const groundTex = cfg.ground === "city" ? T.concreteTexture("#3a3d44") : cfg.ground === "sand" ? T.concreteTexture("#b89a6c") : T.grassTexture(cfg.grass[0], cfg.grass[1]);
   keep(groundTex);
-  groundTex.repeat.set((span + 6000) / 24, (span + 6000) / 24);
+  groundTex.repeat.set((span + 6000) / 14, (span + 6000) / 14);
   // split into tiles: one huge quad loses depth precision near the camera and shows through the road
   const groundSeg = Math.min(128, Math.ceil((span + 6000) / 60));
-  const ground = new THREE.Mesh(keep(new THREE.PlaneGeometry(span + 6000, span + 6000, groundSeg, groundSeg)), keep(new THREE.MeshStandardMaterial({ map: groundTex, bumpMap: groundTex, bumpScale: 0.18, roughness: 1 })));
+  const groundMat = keep(new THREE.MeshStandardMaterial({ map: groundTex, bumpMap: groundTex, bumpScale: 0.12, roughness: 1 }));
+  // A second, finer sample of the same lawn, broad lush/dry patches and faint mowing stripes, all
+  // in world space: the outfield keeps its texture at distance instead of blurring into flat green.
+  if (cfg.ground === "grass" && !track.meta.street) {
+    groundMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uGrassDetail = { value: groundTex };
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vGroundPos;")
+        .replace("#include <project_vertex>", "#include <project_vertex>\nvGroundPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", `#include <common>
+          varying vec3 vGroundPos;
+          uniform sampler2D uGrassDetail;
+          float gnoise(vec2 p){
+            vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+            float a = fract(sin(dot(i, vec2(41.3, 289.1))) * 43758.5);
+            float b = fract(sin(dot(i + vec2(1.0, 0.0), vec2(41.3, 289.1))) * 43758.5);
+            float c = fract(sin(dot(i + vec2(0.0, 1.0), vec2(41.3, 289.1))) * 43758.5);
+            float d = fract(sin(dot(i + vec2(1.0, 1.0), vec2(41.3, 289.1))) * 43758.5);
+            return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+          }`)
+        .replace("#include <map_fragment>", `#include <map_fragment>
+          vec2 gp = vGroundPos.xz;
+          vec3 fine = texture2D(uGrassDetail, vMapUv * 4.7).rgb;
+          diffuseColor.rgb *= mix(vec3(1.0), fine * 1.18, 0.45);
+          float lawnPatch = gnoise(gp * 0.021) * 0.6 + gnoise(gp * 0.07) * 0.4;
+          diffuseColor.rgb *= mix(vec3(0.78, 0.84, 0.6), vec3(1.12, 1.07, 0.92), lawnPatch);
+          float band = smoothstep(0.46, 0.54, fract(gp.x * 0.045)) - 0.5;
+          diffuseColor.rgb *= 1.0 + band * 0.10 * vec3(1.0, 1.04, 0.9);`);
+    };
+  }
+  const ground = new THREE.Mesh(keep(new THREE.PlaneGeometry(span + 6000, span + 6000, groundSeg, groundSeg)), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(cx, -0.06, cz);
   ground.receiveShadow = true;
@@ -195,7 +226,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const asphaltR = keep(T.asphaltRoughTexture());
   // a roughness map so the sheen of the sun moves across polished and coarse patches instead of
   // sitting flat on the whole road, and a little more relief from the stone normal map
-  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.24, 0.24), roughnessMap: asphaltR, vertexColors: true, roughness: 0.9, metalness: 0.02, color: 0xccd1d8 })), 2);
+  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.20, 0.20), roughnessMap: asphaltR, vertexColors: true, roughness: 0.93, metalness: 0.03, color: 0xadb3bb })), 2);
   // the tarmac itself gets wet per pixel: water in the pores, a film, standing water in the hollows
   // with raindrop rings on it, so the sheen of the sky and the floods reflects off real puddles
   applyWetRoad(roadMat as THREE.MeshStandardMaterial);
@@ -205,7 +236,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     for (let l = 0; l < lanes; l++) {
       const d0 = -hw + (2 * hw * l) / lanes, d1 = -hw + (2 * hw * (l + 1)) / lanes;
       // 11 m per texture tile: finer grain than before, so the tarmac reads as a surface up close
-      const v0 = i * track.step / 11, v1 = (i + 1) * track.step / 11;
+      const v0 = i * track.step / 9, v1 = (i + 1) * track.step / 9;
       const rub = (k: number, d: number) => {
         const off = d - track.raceD[k % n];
         const corner = Math.min(1, Math.abs(track.kappa[k % n]) * 55);
@@ -236,8 +267,10 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   scene.add(sheenRoad);
 
   // run-off between the kerb and the wall
-  const runoffTex = keep(cfg.ground === "city" ? T.concreteTexture("#4a4d55") : asphalt);
-  const runoffMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: runoffTex, vertexColors: true, roughness: 0.95, color: cfg.ground === "city" ? 0x9aa0aa : 0x8a8f96 })), 1);
+  // painted run-off: its own aggregate-and-paint-wear tile, tinted per vertex, so a green apron
+  // looks like weathered paint over tarmac rather than a flat green slab
+  const runoffTex = keep(cfg.ground === "city" ? T.concreteTexture("#4a4d55") : T.runoffTexture());
+  const runoffMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: runoffTex, vertexColors: true, roughness: 0.95, color: cfg.ground === "city" ? 0x9aa0aa : 0xffffff })), 1);
   const gravelMat = offsetMat(new THREE.MeshStandardMaterial({ color: cfg.gravel, roughness: 1 }), 1);
   const runoff: Strip = { pos: [], uv: [], col: [] }, gravel: Strip = { pos: [], uv: [] };
   const corner = new Float32Array(n);
@@ -246,10 +279,10 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     for (let k = -15; k <= 15; k++) m = Math.max(m, Math.abs(track.kappa[(i + k + n) % n]));
     corner[i] = m;
   }
-  const apronColor = new THREE.Color(0x8db886).toArray();
+  const apronColor = new THREE.Color(0x77a86f).toArray();
   const coastal = ["yas", "miami", "lusail"].includes(track.meta.id);
   const defaultRunoff = [1, 1, 1];
-  const cornerPaint = new THREE.Color(coastal ? "#59b7ed" : "#76b18b").toArray();
+  const cornerPaint = new THREE.Color(coastal ? "#4a9fd4" : "#4f8f60").toArray();
   for (let i = 0; i < n; i++) {
     const s = track.rel(i * track.step);
     const onStraight = s >= track.pit.sIn - 25 && s <= track.pit.sOut + 20;
@@ -261,7 +294,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         : corner[i] > 1 / 180 && Math.sign(track.kappa[i]) !== side ? cornerPaint : defaultRunoff;
       const inner = hw;
       const strip = !track.meta.street ? Math.min(wa - inner, 4) : wa - inner;
-      const v0 = (i * track.step) / 8, v1 = ((i + 1) * track.step) / 8;
+      const v0 = (i * track.step) / 6, v1 = ((i + 1) * track.step) / 6;
       addQuad(runoff, P(i, side * inner, 0.012), P(i + 1, side * inner, 0.012), P(i, side * (inner + strip), 0.012), P(i + 1, side * (inner + Math.min(strip, wb - inner)), 0.012),
         [[0, v0], [0, v1], [1, v0], [1, v1]], [tint, tint, tint, tint]);
       if (!track.meta.street && corner[i] > 1 / 160 && wa - inner > 6) {
@@ -308,7 +341,9 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   guide.visible = false;
 
   // kerbs in corners, red/white blocks
-  const kerbMat = offsetMat(wet(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 })), 3);
+  const kerbWear = keep(T.runoffTexture());
+  kerbWear.repeat.set(1, 1);
+  const kerbMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: kerbWear, vertexColors: true, roughness: 0.62 })), 3);
   const kerb: Strip = { pos: [], uv: [], col: [] };
   // vertex colours are linear, so the sRGB red is converted: kept as raw numbers it washed out
   // to pale pink in full sun, and the kerb looked like a row of white tiles beside the grass
@@ -783,6 +818,61 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     const headM = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1.6, 0.35, 1.1)), glow(keep(new THREE.MeshStandardMaterial({ color: 0xd8dade, emissive: 0xfff4dd, emissiveIntensity: 0 })), 3.2), heads.length);
     heads.forEach((m, k) => headM.setMatrixAt(k, m));
     scene.add(poleM, headM);
+  }
+
+  // ---------- grass tufts on the verges
+  // A flat green plane is the giveaway of a cheap circuit. Thousands of instanced blade clusters
+  // just outside the painted run-off give the verge a real silhouette and catch the low sun.
+  if (cfg.ground === "grass" && !track.meta.street) {
+    const tg = keep(new THREE.BufferGeometry());
+    {
+      const pos: number[] = [], col: number[] = [];
+      const rr = mulberry(track.n * 9173 + 41);
+      for (let b = 0; b < 8; b++) {
+        const a = rr() * Math.PI * 2;
+        const r0 = 0.05 + rr() * 0.12;
+        const bx = Math.cos(a) * r0, bz = Math.sin(a) * r0;
+        const h = 0.26 + rr() * 0.36;
+        const lean = 0.08 + rr() * 0.14;
+        const w = 0.018 + rr() * 0.02;
+        const dx = Math.cos(a + 1.57) * w, dz = Math.sin(a + 1.57) * w;
+        pos.push(bx - dx, 0, bz - dz, bx + dx, 0, bz + dz,
+          bx + Math.cos(a) * lean, h, bz + Math.sin(a) * lean);
+        const tip = 0.5 + rr() * 0.35;
+        col.push(0.12, 0.22, 0.08, 0.12, 0.22, 0.08, tip * 0.95, tip * 1.18, tip * 0.62);
+      }
+      tg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      tg.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+      tg.computeVertexNormals();
+    }
+    const spots: THREE.Matrix4[] = [];
+    const td = new THREE.Object3D();
+    const trand = mulberry(track.n * 37 + 3);
+    for (let i = 0; i < n; i++) {
+      const s = i * track.step;
+      for (const side of [1, -1]) {
+        const wa = side > 0 ? track.wallL[i] : track.wallR[i];
+        // the painted run-off and the kerb take the first five and a half metres
+        const start = hw + 5.6;
+        if (wa - start < 2.4) continue;
+        // the outside of a fast corner is a gravel trap, not a lawn
+        if (corner[i] > 1 / 160 && Math.sign(track.kappa[i]) !== side) continue;
+        if (trand() > 0.72) continue;
+        const d = side * (start + trand() * Math.min(wa - start - 1.2, 10));
+        const q = track.pos(s, d);
+        td.position.set(q.x, q.y - 0.03, q.z);
+        td.rotation.set(0, trand() * 6.283, 0);
+        const sc = 0.8 + trand() * 1.0;
+        td.scale.set(sc, sc * (0.85 + trand() * 0.5), sc);
+        td.updateMatrix();
+        spots.push(td.matrix.clone());
+      }
+    }
+    const tufts = new THREE.InstancedMesh(tg, keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide })), spots.length);
+    spots.forEach((m, k) => tufts.setMatrixAt(k, m));
+    tufts.frustumCulled = false;
+    tufts.name = "Verge grass";
+    scene.add(tufts);
   }
 
   // ---------- trees

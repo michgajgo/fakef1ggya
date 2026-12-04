@@ -164,7 +164,7 @@ export function fmtTime(t: number) {
   return `${m}:${s.toFixed(3).padStart(6, "0")}`;
 }
 
-const STEER_BITE = 1.92;
+const STEER_BITE = 1.80;
 const MAX_STEER_CURVATURE = 0.185; // about a 5.4 m radius at low speed
 
 function playerLateralLimit(speed: number) {
@@ -173,7 +173,7 @@ function playerLateralLimit(speed: number) {
   // rises so small corrections still feel controlled on fast straights.
   const slow = 1 - Math.max(0, Math.min(1, (speed - 18) / 32));
   const highSpeed = Math.max(0, Math.min(1, (speed - 55) / 35));
-  return latLimit(speed) * (1.34 + 0.14 * slow - 0.08 * highSpeed);
+  return latLimit(speed) * (1.10 + 0.05 * slow - 0.03 * highSpeed);
 }
 const SPRAY_C = new THREE.Color(), SPRAY_W = new THREE.Color(0.9, 0.92, 0.95);
 // Apex GP (F1 The Movie) puts a little more straight-line speed on the car than the rest of the grid
@@ -360,7 +360,7 @@ export class Race {
     this.hour = opts.startHour;
     // MSAA up to a 2x screen: a tablet used to get neither the extra pixels nor the smoothing,
     // which is what made the picture look soft and stepped at the same time
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: (window.devicePixelRatio || 1) < 2.5, powerPreference: "high-performance" }));
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" }));
     this.level = LEVELS[opts.difficulty] ?? LEVELS[2];
     this.pitNext = opts.tire === "medium" ? "hard" : "medium";
     r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -373,7 +373,7 @@ export class Race {
     // a phone screen already runs at two or three device pixels per point: it gets the bloom and
     // the grade, but not four more multisamples on top
     const coarsePointer = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-    this.post = new PostFX(r, this.scene, this.camera, coarsePointer ? 0 : 4);
+    this.post = new PostFX(r, this.scene, this.camera, coarsePointer ? 2 : 4);
     this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.mirrorRT.texture.minFilter = THREE.LinearFilter;
@@ -603,8 +603,8 @@ export class Race {
     // sharp from the first frame; the frame-rate guard below still takes lines back if needed
     if (!this.linesSet) {
       this.linesSet = true;
-      this.lines = Math.min(this.lineCap, Math.max(1200, Math.round(h * dpr * 0.92)));    }
-    this.renderer.setPixelRatio(Math.max(0.5, Math.min(dpr, this.lines / h)));
+      this.lines = Math.min(this.lineCap, Math.max(1300, Math.round(h * dpr)));    }
+    this.renderer.setPixelRatio(Math.max(0.75, Math.min(dpr, this.lines / h)));
     this.renderer.setSize(w, h, false);
     this.post.setSize(w, h, this.renderer.getPixelRatio());
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
@@ -655,7 +655,7 @@ export class Race {
           // a badly missed frame rate is corrected in bigger steps, so the picture settles on
           // something smooth within a couple of seconds instead of creeping down
           const step = this.fps < target * 0.7 ? 256 : this.fps < target * 0.85 ? 128 : 64;
-          if (this.lines > 576) { this.lines = Math.max(576, this.lines - step); this.resize(); }
+          if (this.lines > 900) { this.lines = Math.max(900, this.lines - step); this.resize(); }
         } else if (this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
           if (++this.stableSeconds >= 8 && this.lines < this.lineCap) {
             this.lines = Math.min(this.lineCap, this.lines + 48);
@@ -1119,7 +1119,7 @@ export class Race {
     // in a straight line. Nothing steers the car now but the driver.
     // The wheel answers the hands a little quicker, so a corner is caught with one clean input
     // instead of the car taking half a second to build its turn-in.
-    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (26 + 12 * turnIn)));
+    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (21 + 9 * turnIn)));
     const kCmd = -c.steer * kMax;
     // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a little
     const longUse = Math.min(1, (brake * brakeLimit(c.v)) / Math.max(1, brakeLimit(c.v) * 1.25));
@@ -1135,7 +1135,7 @@ export class Race {
     }
     // Let the tyres take up the steering smoothly. Use the same tangent as the
     // rendered car so crossing a track sample cannot inject its own turn.
-    c.kYaw += (kAct - c.kYaw) * (1 - Math.exp(-dt * (17 + 10 * turnIn)));
+    c.kYaw += (kAct - c.kYaw) * (1 - Math.exp(-dt * (14 + 6 * turnIn)));
     const sDot = (c.v * Math.cos(c.psi)) / Math.max(0.2, 1 - kT * c.d);
     const nextS = c.s + sDot * dt;
     const trackTurn = tr.heading(nextS) - tr.heading(c.s);
@@ -1534,7 +1534,10 @@ export class Race {
       // throwing spray, so a following car can see it through the cloud (F1 rule, and the picture
       // in the reference shot). It stays solid and dim in the dry.
       const blink = Math.floor(this.tSec * 6 + c.idx * 0.37) % 2;
-      lm.emissiveIntensity = c.brake > 0.3 ? 6 : wet ? (blink ? 11 : 0.3) : 1.3 + this.sky.dark * 1.8;
+      // the rain light is only for the dark and the wet: by day in the dry it stays dark, so the
+      // car does not wear a glowing red dot behind it in clear sunshine
+      const night = this.sky.dark;
+      lm.emissiveIntensity = c.brake > 0.3 ? 6 : wet ? (blink ? 11 : 0.3) : night > 0.25 ? 1.3 + night * 1.8 : 0.03;
       // the bloom round it follows the light, so a wet race shows a red glow behind every car
       const glow = c.rig.lightGlow.material as THREE.MeshBasicMaterial;
       glow.opacity = Math.min(0.9, Math.max(0, lm.emissiveIntensity - 1.2) / 6);
