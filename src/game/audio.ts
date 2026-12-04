@@ -278,7 +278,7 @@ export class EngineAudio {
     tone.frequency.setValueAtTime(890, t);
     tone.frequency.setValueAtTime(1170, t + 0.08);
     gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(0.16, t + 0.025);
+    gain.gain.linearRampToValueAtTime(0.32, t + 0.025);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
     tone.connect(gain).connect(this.master);
     tone.start(t);
