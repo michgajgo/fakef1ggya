@@ -50,6 +50,8 @@ export class TeamRadio {
   private restartT = 0;
   private fails = 0;
   private stopT = 0;
+  // which radio call currently owns the engine ducking, so an older reply cannot lift it
+  private speakT = 0;
 
   start() {
     clearTimeout(this.stopT);
@@ -151,7 +153,10 @@ export class TeamRadio {
     void muted;
     const readMs = Math.min(2600, 500 + text.length * 60);
     this.quietUntil = performance.now() + readMs;
-    this.onSpeaking?.(false);
+    // a call is going out: the engine steps back so the radio is heard over it
+    const id = ++this.speakT;
+    this.onSpeaking?.(true);
+    window.setTimeout(() => { if (id === this.speakT) this.onSpeaking?.(false); }, readMs);
     if (onDone) window.setTimeout(onDone, readMs);
   }
 }

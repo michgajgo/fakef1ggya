@@ -164,7 +164,7 @@ export function fmtTime(t: number) {
   return `${m}:${s.toFixed(3).padStart(6, "0")}`;
 }
 
-const STEER_BITE = 1.72;
+const STEER_BITE = 1.92;
 const MAX_STEER_CURVATURE = 0.185; // about a 5.4 m radius at low speed
 
 function playerLateralLimit(speed: number) {
@@ -173,7 +173,7 @@ function playerLateralLimit(speed: number) {
   // rises so small corrections still feel controlled on fast straights.
   const slow = 1 - Math.max(0, Math.min(1, (speed - 18) / 32));
   const highSpeed = Math.max(0, Math.min(1, (speed - 55) / 35));
-  return latLimit(speed) * (1.24 + 0.12 * slow - 0.10 * highSpeed);
+  return latLimit(speed) * (1.34 + 0.14 * slow - 0.08 * highSpeed);
 }
 const SPRAY_C = new THREE.Color(), SPRAY_W = new THREE.Color(0.9, 0.92, 0.95);
 // Apex GP (F1 The Movie) puts a little more straight-line speed on the car than the rest of the grid
@@ -1119,7 +1119,7 @@ export class Race {
     // in a straight line. Nothing steers the car now but the driver.
     // The wheel answers the hands a little quicker, so a corner is caught with one clean input
     // instead of the car taking half a second to build its turn-in.
-    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (22 + 10 * turnIn)));
+    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (26 + 12 * turnIn)));
     const kCmd = -c.steer * kMax;
     // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a little
     const longUse = Math.min(1, (brake * brakeLimit(c.v)) / Math.max(1, brakeLimit(c.v) * 1.25));
@@ -1135,7 +1135,7 @@ export class Race {
     }
     // Let the tyres take up the steering smoothly. Use the same tangent as the
     // rendered car so crossing a track sample cannot inject its own turn.
-    c.kYaw += (kAct - c.kYaw) * (1 - Math.exp(-dt * (15 + 9 * turnIn)));
+    c.kYaw += (kAct - c.kYaw) * (1 - Math.exp(-dt * (17 + 10 * turnIn)));
     const sDot = (c.v * Math.cos(c.psi)) / Math.max(0.2, 1 - kT * c.d);
     const nextS = c.s + sDot * dt;
     const trackTurn = tr.heading(nextS) - tr.heading(c.s);
@@ -1534,7 +1534,11 @@ export class Race {
       // throwing spray, so a following car can see it through the cloud (F1 rule, and the picture
       // in the reference shot). It stays solid and dim in the dry.
       const blink = Math.floor(this.tSec * 6 + c.idx * 0.37) % 2;
-      lm.emissiveIntensity = c.brake > 0.3 ? 5 : wet ? (blink ? 9 : 0.15) : 0.5 + this.sky.dark * 1.1;
+      lm.emissiveIntensity = c.brake > 0.3 ? 6 : wet ? (blink ? 11 : 0.3) : 1.3 + this.sky.dark * 1.8;
+      // the bloom round it follows the light, so a wet race shows a red glow behind every car
+      const glow = c.rig.lightGlow.material as THREE.MeshBasicMaterial;
+      glow.opacity = Math.min(0.9, Math.max(0, lm.emissiveIntensity - 1.2) / 6);
+      c.rig.lightGlow.visible = glow.opacity > 0.02;
     }
   }
 

@@ -382,9 +382,9 @@ export function carGeometry(): CarGeometry {
   visor.scale(1, 1.02, 1.12); visor.translate(0, 0.865, 0.12);
   const helmetStripe = new THREE.SphereGeometry(0.1375, 28, 4, 0, Math.PI * 2, Math.PI * 0.22, Math.PI * 0.08);
   helmetStripe.scale(1, 1.02, 1.12); helmetStripe.translate(0, 0.865, 0.12);
-  // rear rain light: wider and taller than the old pinhole so the red blink is visible through
-  // the spray from a following car
-  const light = box(0.26, 0.075, 0.035, 0, 0.435, -2.738);
+  // rear rain light: wide and tall enough to be read as a red block through the spray from a
+  // following car, not a pinhole
+  const light = box(0.34, 0.105, 0.05, 0, 0.44, -2.742);
   // T-cam pod on top of the airbox
   const tcam = merge([box(0.045, 0.03, 0.14, 0, 1.075, -0.18), box(0.012, 0.04, 0.03, 0, 1.05, -0.18), box(0.12, 0.008, 0.035, 0, 1.075, -0.24)]);
 
@@ -530,6 +530,27 @@ const lum = (hex: string) => { const c = new THREE.Color(hex); return 0.299 * c.
 
 // A soft elliptical contact shadow, drawn once and shared by every car. The game has no shadow
 // maps for speed, so without this the cars float a little above the tarmac.
+// The soft red bloom round the rain light, drawn once and shared by every car. It is what makes
+// the light read from a long way back, and through the spray a wet race throws up.
+let glowTex: THREE.CanvasTexture | null = null;
+const glowPlane = new THREE.PlaneGeometry(2.0, 1.25);
+function rearGlowTexture(): THREE.CanvasTexture {
+  if (glowTex) return glowTex;
+  const S = 128, cv = document.createElement("canvas");
+  cv.width = cv.height = S;
+  const g = cv.getContext("2d")!;
+  const grd = g.createRadialGradient(S / 2, S / 2, 2, S / 2, S / 2, S / 2);
+  grd.addColorStop(0, "rgba(255,255,255,0.95)");
+  grd.addColorStop(0.28, "rgba(255,150,120,0.5)");
+  grd.addColorStop(0.6, "rgba(255,60,30,0.16)");
+  grd.addColorStop(1, "rgba(255,40,20,0)");
+  g.fillStyle = grd;
+  g.fillRect(0, 0, S, S);
+  glowTex = new THREE.CanvasTexture(cv);
+  glowTex.colorSpace = THREE.SRGBColorSpace;
+  return glowTex;
+}
+
 let shadowTex: THREE.CanvasTexture | null = null;
 function contactShadowTexture() {
   if (shadowTex) return shadowTex;
@@ -646,6 +667,7 @@ export type CarRig = {
   wheels: THREE.Group[];
   steer: THREE.Group[];
   light: THREE.Mesh;
+  lightGlow: THREE.Mesh;
   band: THREE.MeshStandardMaterial;
   halo: THREE.Mesh; // hidden in the cockpit view, where it would sit across the whole screen
   wingL: THREE.Group;
@@ -732,6 +754,19 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
 
   const light = new THREE.Mesh(g.light, (m.light as THREE.MeshStandardMaterial).clone());
   body.add(light);
+  // the light's own bloom: a soft red glow on a plane behind it, so the rain light reads from
+  // far away and through spray, the way a bright lamp does on camera
+  const lightGlow = new THREE.Mesh(
+    glowPlane,
+    new THREE.MeshBasicMaterial({
+      map: rearGlowTexture(), color: 0xff2c18, transparent: true, opacity: 0, depthWrite: false,
+      blending: THREE.AdditiveBlending, toneMapped: false,
+    }),
+  );
+  lightGlow.position.set(0, 0.44, -2.8);
+  lightGlow.rotation.y = Math.PI;
+  lightGlow.visible = false;
+  body.add(lightGlow);
 
   // steering wheel; the player's has a live display
   const wheel = new THREE.Group();
@@ -790,7 +825,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     wheels.push(spinW);
     if (w.front) steer.push(pivot);
   });
-  return { root, body, wheels, steer, light, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow };
+  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow };
 }
 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.

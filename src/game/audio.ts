@@ -278,7 +278,7 @@ export class EngineAudio {
     tone.frequency.setValueAtTime(890, t);
     tone.frequency.setValueAtTime(1170, t + 0.08);
     gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(0.085, t + 0.025);
+    gain.gain.linearRampToValueAtTime(0.16, t + 0.025);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
     tone.connect(gain).connect(this.master);
     tone.start(t);
@@ -331,7 +331,7 @@ export class EngineAudio {
     setTimeout(() => { try { g.disconnect(); f.disconnect(); } catch { /* already gone */ } }, 600);
   }
 
-  private level() { this.master.gain.setTargetAtTime(this.muted ? 0 : this.ducked ? 0.4 : 0.85, this.ctx.currentTime, this.ducked ? 0.08 : 0.25); }
+  private level() { this.master.gain.setTargetAtTime(this.muted ? 0 : this.ducked ? 0.3 : 0.85, this.ctx.currentTime, this.ducked ? 0.08 : 0.25); }
 
   close() { this.wantRun = false; this.ctx.close(); }
 }
@@ -442,12 +442,12 @@ let weatherClip: HTMLAudioElement | null = null;
 // the driver said "박스 박스": play the real radio call once
 export function playBoxBox(muted: boolean) {
   if (muted) return;
-  if (!boxClip) { boxClip = new Audio(`${BASE}box-box.mp3`); boxClip.preload = "auto"; boxClip.volume = 0.9; }
+      if (!boxClip) { boxClip = new Audio(`${BASE}box-box.mp3`); boxClip.preload = "auto"; boxClip.volume = 1; }
   try { boxClip.currentTime = 0; void boxClip.play().catch(() => { /* not ready yet */ }); } catch { /* ignore */ }
 }
 
 // the engineer's radio call that goes out with a weather alert
 export function playWeatherRadio() {
-  if (!weatherClip) { weatherClip = new Audio(`${BASE}weather-radio.mp3`); weatherClip.preload = "auto"; weatherClip.volume = 0.85; }
+      if (!weatherClip) { weatherClip = new Audio(`${BASE}weather-radio.mp3`); weatherClip.preload = "auto"; weatherClip.volume = 1; }
   try { weatherClip.currentTime = 0; void weatherClip.play().catch(() => { /* not ready yet */ }); } catch { /* ignore */ }
 }
