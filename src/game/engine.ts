@@ -685,8 +685,8 @@ export class Race {
     // ceiling is the screen's own resolution, so a high-density panel is drawn at close to one
     // device pixel per pixel instead of being blown up from 900 lines (which looked soft).
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    // "120 fps first" trades the top of the resolution range for headroom: the picture is still
-    // sharp, but a weaker GPU cannot be pushed to 2200 lines it will never hold
+    // "프레임 우선" trades the top of the resolution range for headroom: the picture is still
+    // sharp, but a weaker GPU cannot be pushed to the lines it will never hold.
     // The ceiling is the panel's own pixels: on an iPad Air that is 1640-2048 lines, so the
     // picture is drawn one device pixel per pixel. Starting at 960-1080 lines and stretching that
     // over a retina screen is what made the road look grainy, like sand.
