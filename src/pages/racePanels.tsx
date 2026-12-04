@@ -243,7 +243,7 @@ export function RacePanels() {
                         {vis.hands === 2 ? "두 손을 잡았어요" : vis.source === "one-hand" ? "한 손만 보여요" : vis.source === "body" ? "몸으로 조종해요" : "두 주먹을 가슴 앞으로 들어 주세요"}
                       </span>
                       {setupTip(vis.quality) && <span className="text-[#f5c518]" style={{ wordBreak: "keep-all" }}>{setupTip(vis.quality)}</span>}
-                      <span className="tabular-nums text-[#8a93a6]" aria-label="학습한 코너 회전">코너 회전 {vis.turn > 0.5 ? `${Math.round(vis.turn)}°` : "학습 중"}</span>
+                      <span className="tabular-nums text-[#8a93a6]" aria-label="손 회전 각도">손 회전 {Math.round(vis.turn)}°</span>
                       <span className="ml-auto tabular-nums text-[#8a93a6]">인식 {vis.fps}/초</span>
                     </div>
                     <div className="mt-2 flex items-center gap-2 text-sm">
@@ -279,7 +279,7 @@ export function RacePanels() {
                     <summary className="cursor-pointer font-semibold text-white">카메라로 조종하는 방법</summary>
                     <ul className="mt-2 list-disc space-y-1.5 pl-5 leading-[1.7]" style={{ wordBreak: "keep-all" }}>
                       <li>두 주먹을 <b className="text-white">가슴 앞, 어깨 너비</b>로 들고 진짜 핸들처럼 <b className="text-white">돌려요</b>. 손을 앞뒤로 움직여도 돌린 각도만 읽어요.</li>
-                      <li>코너에서 손을 <b className="text-white">얼마나 돌리는지 학습해서</b> 그 각도에 맞춰 핸들이 끝까지 돌아가요. 학습한 코너 회전은 인식 줄에 각도로 보여요.</li>
+                      <li>가운데에서는 부드럽게 조향하고, 손을 더 돌릴수록 깊게 꺾여요. 보통 감도에서는 약 52°에서 최대 조향에 도달해요.</li>
                       <li><b className="text-white">손바닥을 펴고 손가락을 위로</b> 하면 DRS가 열려요. 어느 위치든 상관없고, 두 손 중 한 손만 펴도 돼요. 다시 주먹을 쥐면 닫혀요.</li>
                       <li><b className="text-white">손등이 카메라를 향하게 손가락을 아래로</b> 내리면 그동안 브레이크가 잡혀요. 다시 주먹을 쥐면 바로 풀려요.</li>
                       <li>DRS는 직선 구간(DRS 존)에서 앞차와 1초 안쪽일 때만 열리고, 첫 랩·비 오는 날은 막혀요. 브레이크를 잡으면 DRS는 닫혀요. 후진은 키보드(↓)로 해요.</li>

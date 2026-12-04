@@ -217,7 +217,7 @@ export class Race {
   private mirrorScene = new THREE.Scene();
   private mirrorOrtho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private mirrorQuad: THREE.Mesh | null = null;
-  private mirrorTick = 0;
+  private mirrorTime = -Infinity;
   private world: World;
   private cars: Car[] = [];
   private player: Car;
@@ -655,7 +655,8 @@ export class Race {
           // a badly missed frame rate is corrected in bigger steps, so the picture settles on
           // something smooth within a couple of seconds instead of creeping down
           const step = this.fps < target * 0.7 ? 256 : this.fps < target * 0.85 ? 128 : 64;
-          if (this.lines > 900) { this.lines = Math.max(900, this.lines - step); this.resize(); }
+          const floor = this.opts.perf ? 640 : 900;
+          if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
         } else if (this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
           if (++this.stableSeconds >= 8 && this.lines < this.lineCap) {
             this.lines = Math.min(this.lineCap, this.lines + 48);
@@ -1530,15 +1531,9 @@ export class Race {
         }
       }
       const lm = c.rig.light.material as THREE.MeshStandardMaterial;
-      // the rear rain light: a fast, bright red blink while the track is wet and the car is
-      // throwing spray, so a following car can see it through the cloud (F1 rule, and the picture
-      // in the reference shot). It stays solid and dim in the dry.
-      const blink = Math.floor(this.tSec * 6 + c.idx * 0.37) % 2;
-      // the rain light is only for the dark and the wet: by day in the dry it stays dark, so the
-      // car does not wear a glowing red dot behind it in clear sunshine
-      const night = this.sky.dark;
-      lm.emissiveIntensity = c.brake > 0.3 ? 6 : wet ? (blink ? 11 : 0.3) : night > 0.25 ? 1.3 + night * 1.8 : 0.03;
-      // the bloom round it follows the light, so a wet race shows a red glow behind every car
+      const warning = this.sky.dark > 0.5 || this.sky.rain > 0.001;
+      const pulse = (this.tSec * 2 + c.idx * 0.13) % 1 < 0.45;
+      lm.emissiveIntensity = warning && pulse ? 9 : 0;
       const glow = c.rig.lightGlow.material as THREE.MeshBasicMaterial;
       glow.opacity = Math.min(0.9, Math.max(0, lm.emissiveIntensity - 1.2) / 6);
       c.rig.lightGlow.visible = glow.opacity > 0.02;
@@ -1564,7 +1559,10 @@ export class Race {
     m.updateProjectionMatrix();
     // the mirror scene itself is redrawn every other frame: the picture in the mirror stays, only the
     // cars behind move at 60 a second, which the eye cannot tell from the main picture
-    if ((this.mirrorTick++ & 1) === 0) {
+    const mirrorHz = this.opts.perf ? 30 : 60;
+    const now = performance.now();
+    if (now - this.mirrorTime >= 1000 / mirrorHz - 0.5) {
+      this.mirrorTime = now;
       const target = r.getRenderTarget();
       const scissor = r.getScissorTest();
       r.setScissorTest(false);

@@ -251,6 +251,13 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     }
   }
   const roadGeo = toMesh(road, roadMat).geometry;
+  const coords = roadGeo.getAttribute("uv");
+  const offsets = new Float32Array(coords.count);
+  for (let v = 0; v < coords.count; v++) {
+    const k = Math.round(coords.getY(v) * 9 / track.step) % n;
+    offsets[v] = coords.getX(v) * 11 - track.raceD[k];
+  }
+  roadGeo.setAttribute("lineOffset", new THREE.BufferAttribute(offsets, 1));
   // Wet-road glow: the lamps' smears lying on the tarmac after dark, and a faint sheen of the sky by
   // day, drawn as one additive sheet that shares the road's own geometry. It is what makes a wet
   // circuit read at night; the per-pixel water shader above does the water itself.
@@ -341,8 +348,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   guide.visible = false;
 
   // kerbs in corners, red/white blocks
-  const kerbWear = keep(T.runoffTexture());
-  kerbWear.repeat.set(1, 1);
+  const kerbWear = cfg.ground === "city" ? keep(T.runoffTexture()) : runoffTex;
   const kerbMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: kerbWear, vertexColors: true, roughness: 0.62 })), 3);
   const kerb: Strip = { pos: [], uv: [], col: [] };
   // vertex colours are linear, so the sRGB red is converted: kept as raw numbers it washed out
@@ -352,8 +358,13 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     if (corner[i] < 1 / 220) continue;
     const blk = Math.floor((i * track.step) / 3) % 2 ? red : white;
     for (const side of [1, -1]) {
-      addQuad(kerb, P(i, side * hw, 0.035), P(i + 1, side * hw, 0.035), P(i, side * (hw + 1.4), 0.09), P(i + 1, side * (hw + 1.4), 0.09),
-        [[0, 0], [0, 1], [1, 0], [1, 1]], [blk, blk, blk, blk]);
+      const crown = 0.12;
+      const toe = side * hw, crest = side * (hw + 0.96), back = side * (hw + 1.4);
+      const tile = [[0, 0], [0, 1], [1, 0], [1, 1]];
+      addQuad(kerb, P(i, toe, 0.034), P(i + 1, toe, 0.034), P(i, crest, crown), P(i + 1, crest, crown),
+        tile, [blk, blk, blk, blk]);
+      addQuad(kerb, P(i, crest, crown), P(i + 1, crest, crown), P(i, back, 0.032), P(i + 1, back, 0.032),
+        tile, [blk, blk, blk, blk]);
     }
   }
   toMesh(kerb, kerbMat);
@@ -1130,6 +1141,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       for (const m of cmats) { m.color.copy(k.cloud); m.opacity = k.cloudA; }
       // the reflected light lying on the wet tarmac: faint by day, the lamps' own smears after dark
       sheenMat.opacity = Math.min(0.78, wetness * (0.12 + 0.72 * k.lamps));
+      sheenRoad.visible = sheenMat.opacity > 0.002;
       sheenMat.color.copy(k.fog).lerp(SHEEN_WHITE, 0.6).multiplyScalar(0.45 + 0.9 * k.lamps);
       cloudBase.copy(k.cloud);
       const shown = Math.round(puffs.length * (0.25 + 0.75 * k.cover)), grow = 1 + 0.6 * Math.max(0, (k.cover - 0.6) / 0.4);

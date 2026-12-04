@@ -87,16 +87,17 @@ export function applyWetRoad(material: THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared);
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vWetP;")
+      .replace("#include <common>", "#include <common>\nattribute float lineOffset; varying float vLineOffset; varying vec3 vWetP;")
       .replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nvWetP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;",
+        "#include <begin_vertex>\nvLineOffset = lineOffset; vWetP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;",
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
         /* glsl */ `#include <common>
 varying vec3 vWetP;
+varying float vLineOffset;
 uniform float uWet;
 uniform float uRain;
 uniform float uWetTime;
@@ -106,15 +107,18 @@ ${NOISE_GLSL}`,
         "#include <roughnessmap_fragment>",
         /* glsl */ `#include <roughnessmap_fragment>
 {
+  float line = 1.0 - smoothstep(0.6, 2.8, abs(vLineOffset));
+  roughnessFactor = mix(roughnessFactor, 0.64, line * 0.75);
+  if (uWet > 0.001) {
   vec2 wp = vWetP.xz;
   float broad = wsNoise( wp / 9.0 );
   float fine = wsNoise( wp / 2.3 );
   // a damp road dries unevenly; a soaked one is evenly wet
-  float wet = clamp( uWet * ( 1.0 + ( 0.22 * broad + 0.08 * fine ) * ( 1.0 - uWet ) ), 0.0, 1.35 );
+  float wet = clamp( uWet * (1.0 - 0.26 * line) * ( 1.0 + ( 0.22 * broad + 0.08 * fine ) * ( 1.0 - uWet ) ), 0.0, 1.35 );
   float level = clamp( ( uWet - 0.55 ) / 0.45, 0.0, 1.0 );
   // where the water stands: broad hollows, broken into shorelines by the finer unevenness
   float relief = 0.5 + 0.34 * broad + 0.16 * fine;
-  float puddle = smoothstep( 0.74, 0.84, relief ) * level;
+  float puddle = smoothstep( 0.74, 0.84, relief ) * level * (1.0 - 0.55 * line);
   float soak = smoothstep( 0.0, 0.55, wet );
   float luma = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
   // water in the pores: darker and a little more saturated, less light scattered back out white
@@ -125,6 +129,7 @@ ${NOISE_GLSL}`,
   roughnessFactor = mix( roughnessFactor, ${PUDDLE_ROUGHNESS.toFixed(3)} + 0.04 * uRain, puddle );
   // the roughness map's own variation only nudges the wet result
   roughnessFactor = mix( roughnessFactor, roughnessFactor * ( 0.92 + 0.16 * fine ), soak * 0.5 );
+  }
 }`,
       )
       .replace(
@@ -134,6 +139,7 @@ ${NOISE_GLSL}`,
   vec2 wp = vWetP.xz;
   // derivatives taken outside the branches: inside one they are undefined
   float foot = max( fwidth( wp.x ), fwidth( wp.y ) );
+  if (uWet > 0.001) {
   float broad = wsNoise( wp / 9.0 );
   float level = clamp( ( uWet - 0.55 ) / 0.45, 0.0, 1.0 );
   float relief = 0.5 + 0.34 * broad;
@@ -157,9 +163,10 @@ ${NOISE_GLSL}`,
     vec2 slope = wsRipples( wp, uWetTime ) * amount;
     normal = normalize( normal - mat3( viewMatrix ) * vec3( slope.x, 0.0, slope.y ) );
   }
+  }
 }`,
       );
   };
-  material.customProgramCacheKey = () => "wet-road-v1";
+  material.customProgramCacheKey = () => "wet-road-rubber-v2";
   material.needsUpdate = true;
 }

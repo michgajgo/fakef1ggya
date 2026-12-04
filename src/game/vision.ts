@@ -83,7 +83,7 @@ const deg = (dy: number, dx: number) => (Math.atan2(dy, dx) * 180) / Math.PI;
 
 // degrees of hand turn for full lock: a racing wheel does not need a quarter turn
 // (the camera reads a smaller twist more reliably than a big one)
-export const SENSITIVITY = { low: 46, normal: 31, high: 23 } as const;
+export const SENSITIVITY = { low: 67, normal: 52, high: 38 } as const;
 export type Sensitivity = keyof typeof SENSITIVITY;
 
 export class Vision {
@@ -95,11 +95,6 @@ export class Vision {
   video: HTMLVideoElement;
   maxAngle: number = SENSITIVITY.normal; // degrees of wheel rotation for full lock
   center = 0;
-  // Corner turn span, learned from the driver: how far the hands actually turn in a corner.
-  // A driver who turns the wheel only a little gets full lock sooner, so the corner bite
-  // arrives without a quarter turn that a hand at arm's length cannot do comfortably.
-  private usedTurn = 0;
-  private turnN = 0;
   // shoulder tilt when the wheel was calibrated, so posture alone never steers the car
   private leanBase = 0;
   // "fast" while the start lights count down: whatever the hands hold then is straight ahead
@@ -554,10 +549,10 @@ export class Vision {
       // Lean into the corner: the body angle is learned continuously (see below), and past a small
       // dead zone a lean turns the wheel further than the hands alone would — about a quarter of
       // full lock at 16° of lean, so leaning is a real, extra input and not just a nudge.
-      if (s.source !== "body") {
+      if (s.source === "one-hand") {
         const ld = wrapDeg(s.lean - this.leanBase);
         const leanK = Math.sign(ld) * Math.max(0, Math.min(1, (Math.abs(ld) - 2) / 14));
-        a += leanK * this.maxAngle * (s.source === "hands" ? 0.10 : 0.24);
+        a += leanK * this.maxAngle * 0.12;
       }
       if (this.af1 !== null && this.af2 !== null) {
         const wob = Math.abs(af - 2 * this.af1 + this.af2);
@@ -575,36 +570,16 @@ export class Vision {
       // straight ahead and tiny turns at the edge of the neutral zone.
       this.wheelCentered = Math.abs(a) <= dead + (this.wheelCentered ? 0.8 : 0);
       a = this.wheelCentered ? 0 : Math.sign(a) * Math.max(0, Math.abs(a) - dead);
-      // Learn the corner turn: the peak rotation the hands really use, slowly decaying so one
-      // long straight does not forget every corner. Only the hands teach it. The wheel then
-      // reaches full lock at about the turn the driver actually makes (+ a margin), never wider
-      // than the chosen sensitivity and never narrower than 13°, so cornering asks for a turn
-      // the hands can perform instead of a quarter turn that loses tracking.
-      if (s.source === "hands") {
-        this.turnN++;
-        this.usedTurn = Math.max(this.usedTurn * Math.exp(-dt * 0.025), Math.min(90, Math.abs(a)));
-        s.turn = this.usedTurn;
-      }
-      const span = this.span();
-      // Scale the turn outside neutral so the selected angle reaches full steering.
-      const turn = clamp(Math.abs(a) / (span - dead - play), 0, 1);
-      // Strengthen deliberate mid-corner input while preserving fine centre control and full lock.
-      s.steer = Math.sign(a) * (turn + 0.55 * turn * turn * (1 - turn));
+      s.turn = Math.abs(s.angle);
+      const turn = clamp(Math.abs(a) / (this.maxAngle - dead - play), 0, 1);
+      // Fine corrections near centre, with the same calibrated range throughout the race.
+      s.steer = Math.sign(a) * turn * (0.48 + 0.52 * turn);
     } else {
       s.lostFor = now - this.lastSeen;
       // hold the wheel for a moment (a missed frame), then let it return to centre
       if (s.lostFor > 300) s.steer *= Math.exp(-dt * 5);
       if (s.lostFor > 400) { this.angleF.reset(); this.af1 = this.af2 = null; this.prevRaw = null; this.rawHist.length = 0; this.srcOff = 0; this.srcPrev = "none"; }
     }
-  }
-
-  // the rotation that reaches full lock: the learned corner turn plus a margin, bounded by the
-  // selected sensitivity; the learning needs a few corners to be trusted
-  private span() {
-    if (this.turnN < 30 || this.usedTurn < 5) return this.maxAngle;
-    // never narrower than 11° or than 45% of the chosen sensitivity: "민감하게" and "둔하게"
-    // stay meaningfully different even after the learning settles
-    return clamp(this.usedTurn * 1.12 + 1.5, Math.max(11, this.maxAngle * 0.45), this.maxAngle);
   }
 
   // hands sorted by x give angles in -90..90: keep turning past a quarter turn continuous
