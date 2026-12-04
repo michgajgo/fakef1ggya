@@ -635,6 +635,8 @@ function liveryMaterial(primary: string, secondary: string, team: string, num: n
     uNum: { value: number },
     uAlt: { value: new THREE.Color(alt ?? secondary) },
     uAltOn: { value: alt ? 1 : 0 },
+    // APX GP: the reference renders show a wide gold panel from the nose over the engine cover
+    uWide: { value: team === "APX GP" ? 1 : 0 },
   };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
@@ -643,7 +645,7 @@ function liveryMaterial(primary: string, secondary: string, team: string, num: n
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLp = position;\nvLn = objectNormal;");
     sh.fragmentShader = sh.fragmentShader
       .replace("#include <common>", `#include <common>
-uniform vec3 uSecond; uniform vec3 uThird; uniform sampler2D uDecal; uniform sampler2D uNum; uniform vec3 uAlt; uniform float uAltOn;
+uniform vec3 uSecond; uniform vec3 uThird; uniform sampler2D uDecal; uniform sampler2D uNum; uniform vec3 uAlt; uniform float uAltOn; uniform float uWide;
 varying vec3 vLp; varying vec3 vLn;
 float lineAA(float d, float w) { float a = fwidth(d) + 1e-4; return 1.0 - smoothstep(w - a, w + a, abs(d)); }
 float stepAA(float e, float v) { float a = fwidth(v) + 1e-4; return smoothstep(e - a, e + a, v); }
@@ -662,6 +664,9 @@ float inRect(vec2 uv) { return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.
   c = mix(c, uAlt, uAltOn * lineAA(p.x, 0.12) * step(0.5, n.y) * step(p.z, -0.15) * step(-2.6, p.z));
   c = mix(c, uAlt, uAltOn * lineAA(p.x, 0.08) * step(0.6, n.y) * step(0.9, p.z) * step(p.z, 1.6));
   c = mix(c, uAlt, uAltOn * stepAA(2.2, p.z));
+  // 에이펙스 GP: 코끝에서 엔진 커버까지 넓은 금색 패널 (참고 렌더와 같은 검정+금색 배색)
+  c = mix(c, uSecond, uWide * stepAA(0.42, n.y) * stepAA(-2.6, p.z) * stepAA(p.z, 2.45) * (1.0 - smoothstep(0.22, 0.3, abs(p.x))) * 0.78);
+  c = mix(c, uSecond, uWide * stepAA(0.55, n.y) * stepAA(p.z, 0.45) * stepAA(-2.2, p.z) * lineAA(abs(p.x) - 0.42, 0.07) * 0.9);
   if (abs(n.x) > 0.45 && abs(p.x) > 0.12) {
     vec2 uv = vec2(p.x > 0.0 ? (-0.42 - p.z) / 1.3 : (p.z + 1.72) / 1.3, (p.y - 0.5) / 0.24);
     vec4 d = texture(uDecal, uv);

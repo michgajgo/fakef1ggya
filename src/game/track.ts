@@ -4,7 +4,7 @@ export const BOXES = TEAMS.length; // one garage per team
 
 // The road is drawn wider than the real circuit's quoted width: the camera wheel needs room to
 // work with, and a wider ribbon reads better from the chase camera.
-export const ROAD_SCALE = 1.22;
+export const ROAD_SCALE = 1.34;
 
 export type RawTrack = { official: number; pts: number[][]; elev?: number[] };
 

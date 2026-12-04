@@ -98,6 +98,9 @@ type Car = {
   pit: "none" | "in" | "box" | "out";
   pitT: number;
   pitBox: number;
+  // where the box call came in: the merge into the pit lane eases from this point, so the car
+  // does not swing the wheel from lock to lock on the way in
+  pitS0: number; pitD0: number;
   pitNext: Compound;
   pitWant: boolean;
   stops: number;
@@ -508,7 +511,7 @@ export class Race {
         skill: isPlayer ? 1 : skills[ai], laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), targetV: 0, latV: 0, react: 0.15 + Math.random() * 0.35,
         lapStart: 0, lastLap: 0, bestLap: Infinity, laps: 0, sectorStart: 0, sector: 0, sectors: ["none", "none", "none"], bestSectors: [Infinity, Infinity, Infinity], sectorTimes: [0, 0, 0],
         finished: 0, rig, wheelRot: 0, dPrev: 0, bump: 0, started: false,
-        compound: isPlayer ? this.opts.tire : this.aiStartTire(), wear: 0, pit: "none", pitT: 0, pitBox: this.track.pit.boxes[team], pitNext: "medium", pitWant: false, stops: 0,
+        compound: isPlayer ? this.opts.tire : this.aiStartTire(), wear: 0, pit: "none", pitT: 0, pitBox: this.track.pit.boxes[team], pitS0: 0, pitD0: 0, pitNext: "medium", pitWant: false, stops: 0,
         vd: 0, kYaw: 0, yawKick: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0, vPrev: 0, aLong: 0,
         dmg: { fl: 0, fr: 0, rw: 0 }, broken: { fl: false, fr: false, rw: false }, repair: [], stopTime: 0, dmgSaid: { fl: 0, fr: 0, rw: 0 },
         knockT: { fl: -9, fr: -9, rw: -9 }, knockA: { fl: 0, fr: 0, rw: 0 },
@@ -1007,6 +1010,7 @@ export class Race {
     const droveIn = c.player && rel >= P.sIn && rel < P.wallA && c.d * P.side > P.dWall + 0.5;
     if (!((want && inZone) || droveIn)) return;
     c.pit = "in"; c.pitT = 0;
+    c.pitS0 = rel; c.pitD0 = c.d;
     if (c.player) {
       this.lapNote = "pit";
       this.updateDrs(c);
@@ -1014,10 +1018,9 @@ export class Race {
     }
     c.pitNext = c.player ? this.pitNext : this.tireFor(remain);
     c.repair = this.needsRepair(c);
-    // The stop is short: the whole thing is over in under 3 s, and the more damage there is the
-    // closer it gets to 2.5 s. A plain tyre change lands around 1.5 s (0.75 s floor, 2.5 s cap).
+    // 정지 시간 2~4초: 타이어 교체만 2.0초, 파손 수리는 손상도에 따라 2.4~4.0초.
     const hurt = Math.max(0, ...(["fl", "fr", "rw"] as Part[]).map((k) => (c.broken[k] ? 1 : Math.min(1, c.dmg[k]))));
-    c.stopTime = Math.min(2.5, 0.75 + 1.75 * (c.repair.length ? hurt : 0.45));
+    c.stopTime = c.repair.length ? Math.min(4, 2.4 + 1.6 * hurt) : 2.0;
     if (c.player) { this.pitRequest = false; this.say(`${TEAMS[c.team].name} · ${c.team + 1}번 박스로 진입`); }
   }
 
@@ -1027,8 +1030,12 @@ export class Race {
     const LIM = 80 / 3.6;
     const sm = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
     let dGoal = P.dFast;
-    if (rel < P.wallA) dGoal = hw - 2 + (P.dFast - (hw - 2)) * sm((rel - P.sIn) / (P.wallA - P.sIn));
-    else if (rel > P.wallB) dGoal = P.dFast + (hw - 2.5 - P.dFast) * sm((rel - P.wallB) / (P.sOut - P.wallB));
+    // 피트 진입: 박스 콜이 들어온 지점의 차 위치에서 피트 레인까지 한 번에 부드럽게 넘어간다.
+    // 예전에는 sIn에서 목표가 hw-2로 갑자기 뛰어서, 들어가고 나올 때 핸들이 좌우로 흔들렸다.
+    if (rel < P.wallA) {
+      const u = (rel - c.pitS0) / Math.max(14, P.wallA - c.pitS0);
+      dGoal = c.pitD0 + (P.dFast - c.pitD0) * sm(u);
+    } else if (rel > P.wallB) dGoal = P.dFast + (hw - 2.5 - P.dFast) * sm((rel - P.wallB) / (P.sOut - P.wallB));
     const toBox = c.pitBox - rel;
     if ((c.pit === "in" || c.pit === "box") && toBox < 25 && toBox > -2) dGoal = P.dFast + (P.dBox - P.dFast) * sm((25 - toBox) / 18);
     if (c.pit === "out" && -toBox < 22 && -toBox > -1) dGoal = P.dBox + (P.dFast - P.dBox) * sm(-toBox / 20);
@@ -1079,8 +1086,14 @@ export class Race {
         }
       }
     }
-    c.psi += (Math.atan2((c.d - c.dPrev) / dt, Math.max(c.v, 2)) - c.psi) * Math.min(1, dt * 8);
-    c.steer = Math.max(-1, Math.min(1, -tr.sample(tr.raceK, c.s) * 12 - c.psi * 2));
+    // 피트 레인 안에서는 옆으로 옮기는 속도를 차의 앞 속도로 나눠 각도를 만든다. 예전에는
+    // 앞 속도를 2m/s로 잡아 두어서, 정지 직전에 각도가 ±1.4rad까지 튀고 그 값을 -2배로
+    // 되먹인 조향이 핸들을 좌우로 흔들었다. 지금은 각도를 제한하고 조향 배율도 낮춘다.
+    const dDot = dt > 1e-6 ? (c.d - c.dPrev) / dt : 0;
+    const wantPsi = Math.atan2(dDot, Math.max(c.v, 16));
+    c.psi += (wantPsi - c.psi) * Math.min(1, dt * 6);
+    c.psi = Math.max(-0.5, Math.min(0.5, c.psi));
+    c.steer = Math.max(-0.7, Math.min(0.7, -tr.sample(tr.raceK, c.s + 8) * 9 - c.psi * 1.05));
     c.vd = 0;
     c.bump = 0;
   }
@@ -1734,7 +1747,7 @@ export class Race {
       const lm = c.rig.light.material as THREE.MeshStandardMaterial;
       const warning = this.sky.dark > 0.5 || this.sky.rain > 0.001;
       const pulse = (this.tSec * 2 + c.idx * 0.13) % 1 < 0.45;
-      lm.emissiveIntensity = warning && pulse ? 9 + this.sky.dark * 7 : 0;
+      lm.emissiveIntensity = warning && pulse ? 12 + this.sky.dark * 10 : 0;
       const glow = c.rig.lightGlow.material as THREE.MeshBasicMaterial;
       c.rig.lightGlow.scale.set(1 + this.sky.dark * 0.3, 1, 1);
       glow.opacity = Math.min(0.9, Math.max(0, lm.emissiveIntensity - 1.2) / 6);
@@ -1868,7 +1881,8 @@ export class Race {
       }
       this.pitBay = best;
     }
-    this.world.setPitDoor(this.pitBay, p.pit === "box" ? 1 : 0);
+    // 모든 차고 문은 열린 채로 두고, 각 팀 정비사가 문 앞에 서 있다.
+    this.world.setPitDoor(this.pitBay, 1);
     // the yellow racing line on the tarmac belongs to the time trial: one visibility flag, no cost
     this.world.guide.visible = this.tt;
     // a strike lifts the exposure for a few frames, so the light reaches the car, the barriers
@@ -1886,6 +1900,9 @@ export class Race {
     this.post.render(this.scene, cam);
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
     if (hasMirror(mode)) this.renderMirror(root, fwd);
+    // night: the floodlights, the boards and the wet road bloom harder, which is what makes a
+    // dark race read as floodlit instead of flat grey
+    this.post.setNight(this.sky.dark);
     // the mini map does not change fast enough to need every frame
     if ((this.miniT = (this.miniT + 1) % 3) === 0) this.drawMini();
     // engine
@@ -1915,6 +1932,22 @@ export class Race {
     ctx.lineWidth = 3;
     ctx.stroke(m.path);
     const tr = this.track, p = this.tmp;
+    // start line
+    // DRS 구간: 지도 위에 초록색 구간으로 그린다. 이 구간 밖에서는 DRS가 열리지 않는다.
+    ctx.strokeStyle = "rgba(61,220,132,0.95)";
+    ctx.lineWidth = 3.4;
+    ctx.lineCap = "round";
+    for (const z of tr.drsZones) {
+      ctx.beginPath();
+      const steps = Math.max(2, Math.round(z.len / 25));
+      for (let k = 0; k <= steps; k++) {
+        tr.pos(z.a + (z.len * k) / steps, 0, p);
+        const x = m.ox + (p.x - tr.minX) * m.scale, y = m.oz + (p.z - tr.minZ) * m.scale;
+        if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.lineCap = "butt";
     // start line
     tr.pos(0, 0, p);
     ctx.fillStyle = "#e10600";

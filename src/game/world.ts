@@ -261,6 +261,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     return { x: q.x, y: q.y + y, z: q.z, w, h, d, yaw: Math.atan2(q.hx, q.hz), color };
   };
   const circuitMetal = keep(new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.1 }));
+  const garageCrewMat = keep(new THREE.MeshStandardMaterial({ roughness: 0.82 }));
 
   // road surface with rubbered-in racing line (vertex colours)
   const asphalt = keep(T.asphaltTexture());
@@ -708,7 +709,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     // The pit complex follows the track one garage at a time. Window bands and garage
     // interiors are baked into the facade tile, with physical balcony bands and roof plant.
     const facade = keep(T.pitFacadeTexture());
-    const facadeMat = glow(keep(new THREE.MeshStandardMaterial({ map: facade, roughness: 0.83, side: THREE.DoubleSide, emissiveMap: keep(T.pitFacadeTexture(true)), emissive: 0xffffff })), 0.72, 0);
+    const facadeMat = glow(keep(new THREE.MeshStandardMaterial({ map: facade, roughness: 0.83, side: THREE.DoubleSide, emissiveMap: keep(T.pitFacadeTexture(true)), emissive: 0xffffff })), 1.05, 0);
     const signs: Strip = { pos: [], uv: [] };
     const facadeStrip: Strip = { pos: [], uv: [] };
     const boxFrames: Strip = { pos: [], uv: [], col: [] };
@@ -720,6 +721,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     };
     const paint = (s: number, x: number, z: number) => roadPoint(s + z, side * pit.dBox + x);
     const roofBays: Box[] = [];
+    // 문 앞에서 기다리는 각 팀 정비사: 수리할 때 차 쪽으로 나온다.
+    const garageCrew: Box[] = [];
     pit.boxes.forEach((s, bay) => {
       const team = TEAMS[bay % TEAMS.length];
       const teamColor = new THREE.Color(team.primary).toArray();
@@ -733,7 +736,23 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         door.position.set(dq.x, dq.y + 2.3, dq.z);
         door.rotation.y = Math.atan2(dq.hx, dq.hz) + Math.PI / 2;
         scene.add(door);
-        pitDoors.push({ mesh: door, closedY: door.position.y, open: 0 });
+        // 문은 모두 열린 상태로 둔다: 안이 드러나 보이고, 각 팀 정비사가 문 앞에서 대기한다.
+        const closedY = door.position.y;
+        door.position.y = closedY + 2.24;
+        door.scale.y = 0.02;
+        door.visible = false;
+        pitDoors.push({ mesh: door, closedY, open: 1 });
+      }
+      // 팀 정비사 두 명이 열린 문 앞에 서 있다
+      {
+        const suit = bay % 2 ? 0x23272d : 0x2e333a;
+        for (const o of [-1.5, 1.7]) {
+          const px = track.pos(s + o, side * (pit.dOuter + 0.2));
+          if (onTrack(px.x, px.z, track, 0.6)) continue;
+          const yaw = Math.atan2(px.hx, px.hz);
+          garageCrew.push({ x: px.x, y: px.y + 0.62, z: px.z, w: 0.44, h: 1.06, d: 0.3, yaw, color: suit });
+          garageCrew.push({ x: px.x, y: px.y + 1.34, z: px.z, w: 0.27, h: 0.27, d: 0.25, yaw, color: 0xe6c8a6 });
+        }
       }
       const start = s - gap * 0.5;
       for (let k = 0; k < 4; k++) {
@@ -796,6 +815,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     toMesh(signs, keep(new THREE.MeshBasicMaterial({ map: keep(T.garageSignTexture(TEAMS)), side: THREE.DoubleSide }))).name = "Team garage numbers";
     toMesh(facadeStrip, facadeMat);
     toMesh(boxFrames, boxPaint);
+    batchBoxes("Garage crew", garageCrewMat, garageCrew);
   }
 
   // ---------- people standing along the barriers, cheering as the field goes by
@@ -905,7 +925,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     }
     const poleM = new THREE.InstancedMesh(keep(new THREE.CylinderGeometry(0.12, 0.18, 14, 6)), steel, poles.length);
     poles.forEach((m, k) => poleM.setMatrixAt(k, m));
-    const headM = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1.78, 0.32, 1.22)), glow(keep(new THREE.MeshStandardMaterial({ color: 0xd8dade, emissive: 0xfff4dd, emissiveIntensity: 0 })), 6.4), heads.length);
+    const headM = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1.78, 0.32, 1.22)), glow(keep(new THREE.MeshStandardMaterial({ color: 0xd8dade, emissive: 0xfff4dd, emissiveIntensity: 0 })), 10.5), heads.length);
     heads.forEach((m, k) => headM.setMatrixAt(k, m));
     batchBoxes("Floodlight brackets", circuitMetal, brackets);
     // Store the two neighbouring real fixtures per road vertex. Offsets interpolate in track
@@ -1189,7 +1209,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   if (cfg.buildings) {
     const winTex = keep(T.windowTexture(true));
     const dayTex = keep(T.windowTexture(false));
-    const bMat = glow(keep(new THREE.MeshStandardMaterial({ map: dayTex, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0, roughness: 0.4, metalness: 0.5 })), 0.95);
+    const bMat = glow(keep(new THREE.MeshStandardMaterial({ map: dayTex, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0, roughness: 0.4, metalness: 0.5 })), 1.35);
     // a park or desert circuit sees the town from a distance
     const near = track.meta.scenery === "city" ? 36 : 260;
     const tmp = new THREE.Object3D();
@@ -1222,7 +1242,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   {
     const b = mulberry(track.n * 71 + 5);
     const tmp = new THREE.Object3D();
-    const cityMat = glow(keep(new THREE.MeshStandardMaterial({ map: keep(T.windowTexture(false)), emissive: 0xffffff, emissiveMap: keep(T.windowTexture(true)), emissiveIntensity: 0, roughness: 0.5, metalness: 0.4 })), 0.9);
+    const cityMat = glow(keep(new THREE.MeshStandardMaterial({ map: keep(T.windowTexture(false)), emissive: 0xffffff, emissiveMap: keep(T.windowTexture(true)), emissiveIntensity: 0, roughness: 0.5, metalness: 0.4 })), 1.3);
     const stoneMat = keep(new THREE.MeshStandardMaterial({ color: 0xd9d0bd, roughness: 0.88 }));
     const darkMat = keep(new THREE.MeshStandardMaterial({ color: 0x2f3238, roughness: 0.6, metalness: 0.4 }));
     // a clear patch away from the track and the water for distant scenery to stand on
@@ -1489,9 +1509,9 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // Under the floodlights the whole circuit reads as lit rather than merely dark: the ambient
       // light takes on the lamps' colour and both lights get a little stronger. Two multiplies,
       // no extra light and no extra pass.
-      hemi.color.lerp(LAMP_TINT, 0.45 * k.lamps);
-      hemi.intensity *= 1 + 0.65 * k.lamps;
-      sun.intensity *= 1 + 0.12 * k.lamps;
+      hemi.color.lerp(LAMP_TINT, 0.5 * k.lamps);
+      hemi.intensity *= 1 + 1.0 * k.lamps;
+      sun.intensity *= 1 + 0.2 * k.lamps;
       for (const m of cmats) { m.color.copy(k.cloud).lerp(k.fog, 0.6 * haze); m.opacity = k.cloudA * (1 - 0.5 * haze); }
       cloudBase.copy(k.cloud);
       const shown = Math.round(puffs.length * (0.25 + 0.75 * k.cover)), grow = 1 + 0.6 * Math.max(0, (k.cover - 0.6) / 0.4);

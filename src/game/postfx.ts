@@ -97,6 +97,18 @@ export class PostFX {
     this.enabled = on;
   }
 
+  // After dark the floodlights, the LED boards and the wet tarmac are the only bright things in
+  // the picture: let them bleed harder, with a slightly richer grade, so a night race looks lit
+  // rather than merely dark.
+  setNight(n: number) {
+    const k = Math.max(0, Math.min(1, n));
+    this.bloom.strength = 0.17 + 0.55 * k;
+    this.bloom.radius = 0.37 + 0.26 * k;
+    this.bloom.threshold = 1.55 - 0.78 * k;
+    (this.grade.uniforms.uContrast as { value: number }).value = 1.0 + 0.07 * k;
+    (this.grade.uniforms.uSaturation as { value: number }).value = 1.015 + 0.06 * k;
+  }
+
   get isOn() {
     return this.enabled;
   }

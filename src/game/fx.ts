@@ -187,12 +187,13 @@ export class Crew {
     // car's local frame: x = left/right, z = forward; the crew waits on the garage side
     const out = side; // +x of the group points to the track's left normal
     const wheels = [[0.95, 1.8], [-0.95, 1.8], [0.95, -1.8], [-0.95, -1.8]];
+    // 대기 위치는 열린 차고 문 앞이다: 스톱이 시작되면 문 안에서 밖으로 걸어 나온다.
     wheels.forEach(([x, z], k) => {
-      person("wheel", new THREE.Vector3(out * (k % 2 ? 2.28 : 1.65), 0, z * (k % 2 ? 1.16 : 0.8)), new THREE.Vector3(x * 1.55, 0, z), k > 1);
+      person("wheel", new THREE.Vector3(out * (k % 2 ? 2.58 : 2.02), 0, z * (k % 2 ? 1.16 : 0.8)), new THREE.Vector3(x * 1.55, 0, z), k > 1);
     });
-    person("jack", new THREE.Vector3(out * 2.6, 0, 3.2), new THREE.Vector3(0, 0, 3.4), false);
-    person("jack", new THREE.Vector3(out * 2.6, 0, -3.2), new THREE.Vector3(0, 0, -3.3), false);
-    person("lollipop", new THREE.Vector3(out * 2.2, 0, 4.8), new THREE.Vector3(-0.9, 0, 3.7), false);
+    person("jack", new THREE.Vector3(out * 2.52, 0, 3.2), new THREE.Vector3(0, 0, 3.4), false);
+    person("jack", new THREE.Vector3(out * 2.52, 0, -3.2), new THREE.Vector3(0, 0, -3.3), false);
+    person("lollipop", new THREE.Vector3(out * 2.36, 0, 4.8), new THREE.Vector3(-0.9, 0, 3.7), false);
 
     this.spare = new THREE.Mesh(wingGeo, dark);
     this.group.add(this.spare);
@@ -201,7 +202,7 @@ export class Crew {
       const b = new THREE.Mesh(body, uniform);
       g.add(b);
       const arms = makeArms(g);
-      const rest = new THREE.Vector3(out * 2.1, 0, 5.9 + x * 0.4);
+      const rest = new THREE.Vector3(out * 2.5, 0, 5.9 + x * 0.4);
       const work = new THREE.Vector3(x, 0, 3.0);
       g.position.copy(rest);
       g.visible = false;
