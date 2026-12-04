@@ -26,3 +26,28 @@ npm run lan       # https://<내 PC IP>:8443/ 주소를 알려 줘요
 - 마이크는 한 번 켜면 레이스가 시작돼도 계속 켜져 있습니다(기본값 "계속 듣기").
 - 물리: 고정 1/120초 스텝, 서스펜션·카메라 흔들림 감소.
 - 트랙 표면: 커브를 조금 더 도드라지게, 흰 선은 부드러운 색, 아스팔트는 비스듬히 봐도 선명하게(이방성 필터).
+
+## 그래픽 검토 브랜치
+
+기준 커밋은 `3004845`입니다. LibreCorsa의 공개 기술 문서에서 브라우저용 PBR 조명과 고정 스텝 방식을 참고했습니다. 구현과 재질은 이 프로젝트에서 작업했습니다.
+
+| 코드 | 역할 |
+| --- | --- |
+| `src/game/engine.ts`, `src/pages/Race.tsx` | 렌더링, 물리 누적 시간과 보간, 모드별 물리 주기, 개인 기록 저장 |
+| `src/game/env.ts`, `src/game/postfx.ts` | 선형 HDR 환경 반사, AgX, 블룸 및 해상도별 안티앨리어싱 |
+| `src/game/world.ts`, `src/game/wetshader.ts` | 트랙·수목의 시야 컬링, 야간 등기구 반사, 웅덩이, 아스팔트 |
+| `src/game/track.ts`, `src/game/carModel.ts` | 주행 좌표와 서킷 규칙, 차량 메시와 도색 |
+| `src/game/vision.ts`, `src/lib/multiplayer.ts` | 카메라·손 입력과 방 동기화 |
+| `test/race-browser.mjs` | 출발, DRS, 모드별 고정 스텝과 가속 회귀 테스트 |
+
+```bash
+npm ci
+BASE_PATH=/fakef1ggya/ npm run build
+BASE_PATH=/fakef1ggya/ npx vite preview --port 4173
+```
+
+기본 모드의 물리 주기는 120Hz입니다. 혼자 연습 주소에 `physics=500`을 넣으면 2ms 실험 스텝이 켜집니다. 실험 중 개인 최고 기록은 별도 키에 저장됩니다.
+
+`node test/race-browser.mjs`를 실행하려면 Playwright와 Chromium이 필요합니다. 브라우저와 서버를 다르게 설치한 경우 `PLAYWRIGHT_MODULE`, `CHROMIUM_PATH`, `F1_TEST_URL`로 지정할 수 있습니다. 기존 `npm run check`는 별도로 관리되는 `../_tools/check.mjs`가 필요합니다.
+
+비교는 1040×650 Chromium 소프트웨어 렌더링에서 동일한 상하이 카메라 위치로 진행했습니다. 낮 T캠의 제출 삼각형 수는 555,397개에서 389,179개로 줄고 드로 콜은 193회에서 247회로 늘었습니다. 실제 기기의 장시간 프레임 페이싱과 1080p 60FPS 목표는 GPU와 디스플레이가 있는 기기에서 별도로 측정해야 합니다. 선택형 WebHID FFB, WebGPU, SSR, 실시간 레이트레이싱과 서킷 자산 스트리밍은 이 빌드의 검증 범위 밖입니다.

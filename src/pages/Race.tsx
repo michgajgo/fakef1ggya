@@ -109,11 +109,16 @@ export default function RacePage() {
   }
 
   // personal best on this circuit, kept in this browser; any clean lap counts, race or practice
-  const pbKey = `airgrid.pb.${meta.id}`;
+  const physicsHz = practice && !tt && !inRoom && sp.get("physics") === "500" ? 500 : 120;
+  const pbKey = physicsHz === 500 ? `airgrid.pb.500hz.${meta.id}` : `airgrid.pb.${meta.id}`;
   const [pb, setPb] = useState(() => Number(localStorage.getItem(pbKey)) || 0);
   const pbRef = useRef(pb);
   pbRef.current = pb;
   const [newPb, setNewPb] = useState(0);
+  useEffect(() => {
+    setPb(Number(localStorage.getItem(pbKey)) || 0);
+    setNewPb(0);
+  }, [pbKey]);
   useEffect(() => {
     if (!newPb) return;
     const t = setTimeout(() => setNewPb(0), 4000);
@@ -126,7 +131,7 @@ export default function RacePage() {
     let race: Race | null = null, gone = false;
     loadTrack(meta.id).then((raw) => {
       if (gone) return;
-      race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, assist, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, mist: mistRef.current, practice, tt, perf, solo: inRoom }, raw, miniRef.current!);
+      race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, assist, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, mist: mistRef.current, practice, tt, perf, solo: inRoom, physicsHz }, raw, miniRef.current!);
       // the race opens on the broadcast T-cam: airbox height behind the halo, nose and both front
       // tyres in frame, with the rear-view mirror at the top. C still cycles the other views.
       race.cameraMode = "tcam";
@@ -151,7 +156,7 @@ export default function RacePage() {
     });
     return () => { gone = true; race?.dispose(); raceRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meta.id, laps, grid, diff, me.code, runKey, practice, inRoom]);
+  }, [meta.id, laps, grid, diff, me.code, runKey, practice, inRoom, physicsHz]);
 
   // guest room: a socket ticket from /api/multiplayer/ticket, then presence carries our car
   useEffect(() => {

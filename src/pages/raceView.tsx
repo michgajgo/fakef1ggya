@@ -2,7 +2,7 @@ import { useContext, useCallback } from "react";
 import { Link } from "react-router";
 import { RaceCtx } from "./raceCtx";
 import { RacePanels } from "./racePanels";
-import { CAM_NAMES, fmtTime } from "../game/engine";
+import { CAM_NAMES, hasMirror, fmtTime } from "../game/engine";
 import { WEATHER, fmtClock } from "../game/sky";
 import { TIRES } from "../game/tires";
 import SteeringWheel from "../components/SteeringWheel";
@@ -41,9 +41,9 @@ export function RaceView() {
           {practice && phase === "racing" && (
             <button onClick={() => raceRef.current?.endPractice()} className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs font-semibold sm:px-3 sm:text-sm">{tt ? "기록 세션 끝내기" : "연습 끝내기"}</button>
           )}
-          <button onClick={() => raceRef.current?.toggleCamera()} aria-label="시점 바꾸기" className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm">{CAM_NAMES[hud?.camera ?? "chase"]} ↻</button>
+          <button onClick={() => raceRef.current?.toggleCamera()} aria-label="시점 바꾸기" className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm">{CAM_NAMES[hud?.camera ?? "tcam"]} ↻</button>
         </div>
-        {hud?.camera !== "tcam" && hud?.camera !== "cockpit" && (
+        {(!hud || !hasMirror(hud.camera)) && (
           <div className="pointer-events-none absolute left-1/2 top-1 hidden -translate-x-1/2 text-[11px] tabular-nums text-white/45 md:block">{hud?.fps ?? 0} fps{hud ? ` · ${hud.res}p` : ""}</div>
         )}
         <div className="lg-chip flex items-stretch overflow-hidden">
@@ -99,7 +99,7 @@ export function RaceView() {
       {/* rear-view mirror: the 3D canvas draws the road behind into the same rectangle, this is
           only the housing around it. Both use 22% of the width at 1.2% from the top (the mirror
           was 30%: smaller now, so it covers less of the road ahead). */}
-      {hud && (hud.camera === "tcam" || hud.camera === "cockpit") && (
+      {hud && hasMirror(hud.camera) && (
         <div className="pointer-events-none absolute left-1/2 -translate-x-1/2" style={{ top: "1.2%", width: "22%" }} aria-hidden="true">
           <div className="w-full rounded-[9px] border border-white/30 shadow-[0_8px_26px_rgba(0,0,0,0.6)] ring-1 ring-black/60" style={{ aspectRatio: "3.4 / 1" }} />
         </div>
@@ -157,7 +157,7 @@ export function RaceView() {
         <div className="flex flex-col items-center">
           {/* the wheel on screen follows the driver's input directly, so a hand movement and the
               displayed wheel move together instead of the wheel lagging behind the car */}
-          <SteeringWheel live={liveWheel} angle={(hud?.hands ?? hud?.steer ?? 0) * 80} rpm={hud?.rpm ?? 4000} gear={gearLabel(hud?.gear ?? 0)} className="w-[132px] sm:w-[168px] md:w-[196px] [@media(max-height:640px)]:w-[132px]" />
+          {hud?.camera !== "dash" && <SteeringWheel live={liveWheel} angle={(hud?.hands ?? hud?.steer ?? 0) * 80} rpm={hud?.rpm ?? 4000} gear={gearLabel(hud?.gear ?? 0)} className="w-[132px] sm:w-[168px] md:w-[196px] [@media(max-height:640px)]:w-[132px]" />}
           <div className="mt-1 flex w-32 gap-1 sm:w-40">
             <div className="h-1.5 flex-1 overflow-hidden rounded bg-white/15"><div className="h-full bg-[#2bd46b]" style={{ width: `${(hud?.throttle ?? 0) * 100}%` }} /></div>
             <div className="h-1.5 flex-1 overflow-hidden rounded bg-white/15"><div className="h-full bg-[#e10600]" style={{ width: `${(hud?.brake ?? 0) * 100}%` }} /></div>

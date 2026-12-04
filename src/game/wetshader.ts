@@ -83,7 +83,7 @@ vec2 wsRipples( vec2 p, float t ) {
 // How much light a soaked surface gives back against a dry one, and how smooth it gets
 const WET_ALBEDO = 0.4;
 const DAMP_ROUGHNESS = 0.26;
-const PUDDLE_ROUGHNESS = 0.1;
+const PUDDLE_ROUGHNESS = 0.15;
 
 export function applyWetRoad(material: THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {
@@ -106,30 +106,33 @@ uniform float uWet;
 uniform float uRain;
 uniform float uWetTime;
 ${NOISE_GLSL}
-float fixtureLight(vec3 fixture, vec3 viewDir, float wet) {
-  vec3 ray = vec3(fixture.x - vWetP.x, fixture.y, fixture.z - vWetP.z);
-  float d2 = max(dot(ray,ray), 1.0);
+vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, float wet, float rough) {
+  vec3 ray = fixture - vWetP;
+  float d2 = max(dot(ray, ray), 1.0);
   vec3 L = ray * inversesqrt(d2);
-  float diffuse = max(0.0, L.y);
-  float reflected = max(0.0, dot(reflect(-L, vec3(0.,1.,0.)), viewDir));
-  return (diffuse + wet * 2.8 * pow(reflected, 14.0)) * 180.0 / (100.0 + d2);
+  float downwardBeam = smoothstep(0.12, 0.68, L.y);
+  float attenuation = 170.0 * downwardBeam / (86.0 + d2);
+  float glossy = max(0.0, dot(reflect(-L, surface), viewDir));
+  float specular = pow(glossy, mix(52.0, 9.0, rough));
+  return vec2(max(0.0, dot(L, surface)), specular * wet) * attenuation;
 }`,
       )
       .replace(
         "#include <roughnessmap_fragment>",
         /* glsl */ `#include <roughnessmap_fragment>
+float broadWet = 0.0;
 {
   float line = 1.0 - smoothstep(0.6, 2.8, abs(vLineOffset));
   roughnessFactor = mix(roughnessFactor, 0.64, line * 0.75);
   if (uWet > 0.001) {
   vec2 wp = vWetP.xz;
-  float broad = wsNoise( wp / 9.0 );
+  broadWet = wsNoise( wp / 9.0 );
   float fine = wsNoise( wp / 2.3 );
   // a damp road dries unevenly; a soaked one is evenly wet
-  float wet = clamp( uWet * (1.0 - 0.26 * line) * ( 1.0 + ( 0.22 * broad + 0.08 * fine ) * ( 1.0 - uWet ) ), 0.0, 1.35 );
+  float wet = clamp( uWet * (1.0 - 0.26 * line) * ( 1.0 + ( 0.22 * broadWet + 0.08 * fine ) * ( 1.0 - uWet ) ), 0.0, 1.35 );
   float level = clamp( ( uWet - 0.55 ) / 0.45, 0.0, 1.0 );
   // where the water stands: broad hollows, broken into shorelines by the finer unevenness
-  float relief = 0.5 + 0.34 * broad + 0.16 * fine;
+  float relief = 0.5 + 0.34 * broadWet + 0.16 * fine;
   float puddle = smoothstep( 0.74, 0.84, relief ) * level * (1.0 - 0.55 * line);
   float soak = smoothstep( 0.0, 0.55, wet );
   float luma = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
@@ -147,8 +150,13 @@ float fixtureLight(vec3 fixture, vec3 viewDir, float wet) {
       .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
 if (uCircuitLights > 0.001) {
   vec3 sight = normalize(cameraPosition - vWetP);
-  float lit = fixtureLight(vLampA, sight, uWet) + fixtureLight(vLampB, sight, uWet);
-  reflectedLight.directDiffuse += lit * uCircuitLights * (diffuseColor.rgb + 0.055 * uWet) * vec3(1.0, 0.94, 0.83);
+  vec3 surface = normalize(transpose(mat3(viewMatrix)) * normal);
+  float fresnel = 0.05 + 0.72 * pow(1.0 - clamp(dot(surface, sight), 0.0, 1.0), 5.0);
+  vec2 lit = fixtureLight(vLampA, sight, surface, uWet, roughnessFactor)
+           + fixtureLight(vLampB, sight, surface, uWet, roughnessFactor);
+  vec3 lampColor = uCircuitLights * vec3(1.0, 0.94, 0.83);
+  reflectedLight.directDiffuse += lit.x * lampColor * diffuseColor.rgb;
+  reflectedLight.directSpecular += lit.y * fresnel * lampColor;
 }`)
       .replace(
         "#include <normal_fragment_maps>",
@@ -158,13 +166,12 @@ if (uCircuitLights > 0.001) {
   // derivatives taken outside the branches: inside one they are undefined
   float foot = max( fwidth( wp.x ), fwidth( wp.y ) );
   if (uWet > 0.001) {
-  float broad = wsNoise( wp / 9.0 );
   float level = clamp( ( uWet - 0.55 ) / 0.45, 0.0, 1.0 );
-  float relief = 0.5 + 0.34 * broad;
+  float relief = 0.5 + 0.34 * broadWet;
   float puddle = smoothstep( 0.72, 0.82, relief ) * level;
   float soak = smoothstep( 0.0, 0.55, uWet );
   // water fills the tarmac's texture: the stone normal map drowns under a film and goes under standing water
-  normal = normalize( mix( normal, normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ),
+  normal = normalize( mix( normal, nonPerturbedNormal,
     clamp( 0.85 * puddle + 0.9 * soak, 0.0, 1.0 ) ) );
   // the water's own unevenness at the metre scale, which a wet road really has, faded out before
   // it can shimmer: the texture's high-frequency relief is exactly what the water hides
@@ -185,6 +192,6 @@ if (uCircuitLights > 0.001) {
 }`,
       );
   };
-  material.customProgramCacheKey = () => "wet-road-rubber-v2";
+  material.customProgramCacheKey = () => "wet-road-rubber-v3";
   material.needsUpdate = true;
 }

@@ -311,8 +311,17 @@ export function carGeometry(): CarGeometry {
     // sidepod opening wraps around its outer shoulder
     b.carbon.push(frame(0.742, sx * 0.385, sx * 0.755, 0.435, 0.625, 0.022));
     b.carbon.push(box(0.39, 0.018, 0.05, sx * 0.575, 0.649, 0.715, 0.18));
+    // Recessed radiator slats, separated by the polished inlet lip.
+    for (let row = 0; row < 5; row++) {
+      b.carbon.push(box(0.31, 0.008, 0.023, sx * 0.572, 0.46 + 0.032 * row, 0.748, -0.16));
+    }
     // cooling louvres on top of the sidepods
     for (let k = 0; k < 4; k++) b.dark.push(box(0.16, 0.012, 0.022, sx * 0.42, 0.565 - k * 0.012, -0.55 - k * 0.07, -0.25));
+  }
+  // Nose-mounted pressure probe with two small angled pickup tubes.
+  b.metal.push(arm(V(0, 0.54, 1.53), V(0, 0.69, 1.51), 0.007, 0.85));
+  for (const side of [-1, 1]) {
+    b.metal.push(arm(V(0, 0.69, 1.51), V(side * 0.024, 0.70, 1.57), 0.004, 1));
   }
   // cockpit opening, its rim and the headrest pads
   {
@@ -390,16 +399,31 @@ export function carGeometry(): CarGeometry {
 
   // steering wheel in its own frame: face toward the driver (-z), spinning about z
   const swShape = new THREE.Shape();
-  const sw = rounded([[-0.13, -0.06, 0.035], [0.13, -0.06, 0.035], [0.12, 0.065, 0.045], [-0.12, 0.065, 0.045]]);
-  sw.forEach(([x, y], k) => (k ? swShape.lineTo(x, y) : swShape.moveTo(x, y)));
-  const swBody = new THREE.ExtrudeGeometry(swShape, { depth: 0.03, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 2 });
-  swBody.translate(0, 0, -0.015);
-  const grips = merge([
-    new THREE.CapsuleGeometry(0.024, 0.1, 4, 10).translate(0.14, 0, 0),
-    new THREE.CapsuleGeometry(0.024, 0.1, 4, 10).translate(-0.14, 0, 0),
+  const sw = rounded([
+    [-0.17, 0.055, 0.016], [-0.135, 0.082, 0.018], [-0.075, 0.089, 0.012],
+    [0.075, 0.089, 0.012], [0.135, 0.082, 0.018], [0.17, 0.055, 0.016],
+    [0.14, 0.025, 0.012], [0.114, 0.026, 0.012], [0.112, -0.046, 0.015],
+    [0.052, -0.088, 0.025], [-0.052, -0.088, 0.025], [-0.112, -0.046, 0.015],
+    [-0.114, 0.026, 0.012], [-0.14, 0.025, 0.012],
   ]);
-  const screen = new THREE.PlaneGeometry(0.126, 0.067);
-  screen.rotateY(Math.PI); screen.translate(0, 0.005, -0.023);
+  sw.forEach(([x, y], k) => (k ? swShape.lineTo(x, y) : swShape.moveTo(x, y)));
+  const swBody = new THREE.ExtrudeGeometry(swShape, { depth: 0.022, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 3 });
+  swBody.translate(0, 0, -0.011);
+  const handles: G[] = [];
+  for (const side of [-1, 1]) {
+    const path = (x: number, y: number, z = 0) => V(side * x, y, z);
+    handles.push(tube([path(0.148, 0.057), path(0.166, 0.033), path(0.17, -0.007, -0.004),
+      path(0.16, -0.051), path(0.14, -0.081)], 0.019, 26, 12));
+    handles.push(tube([path(0.164, -0.029), path(0.14, -0.025), path(0.107, -0.018)], 0.011, 10, 8));
+    for (let row = 0; row < 5; row++) {
+      const y = 0.026 - row * 0.019;
+      const x = 0.166 - Math.max(0, -y) * 0.17;
+      handles.push(tube([path(x - 0.012, y - 0.009, -0.014), path(x, y, -0.023), path(x + 0.013, y + 0.009, -0.013)], 0.0017, 6, 5));
+    }
+  }
+  const grips = merge(handles);
+  const screen = new THREE.PlaneGeometry(0.153, 0.092);
+  screen.rotateY(Math.PI); screen.translate(0, 0.026, -0.017);
 
   const tire = WHEELS.map((w) => {
     const prof: THREE.Vector2[] = [];
@@ -535,7 +559,7 @@ const lum = (hex: string) => { const c = new THREE.Color(hex); return 0.299 * c.
 // The soft red bloom round the rain light, drawn once and shared by every car. It is what makes
 // the light read from a long way back, and through the spray a wet race throws up.
 let glowTex: THREE.CanvasTexture | null = null;
-const glowPlane = new THREE.PlaneGeometry(2.0, 1.25);
+const glowPlane = new THREE.PlaneGeometry(1.48, 0.60);
 function rearGlowTexture(): THREE.CanvasTexture {
   if (glowTex) return glowTex;
   const S = 128, cv = document.createElement("canvas");
@@ -805,23 +829,36 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     canvas.width = 256; canvas.height = 140;
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    // Show the driver's gloved grip and thumb switches on the moving wheel.
-    const controls = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 7), new THREE.MeshStandardMaterial({ roughness: 0.68 }), 8);
-    const dial = new THREE.Object3D();
-    let button = 0;
+    const controls = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.1, 1, 14).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({roughness: 0.56}), 12);
+    const buttonPose = new THREE.Object3D();
+    let index = 0;
     for (const side of [-1, 1]) {
-      for (const [x, y, z, w, h, d, tint] of [
-        [0.15, -0.012, -0.004, 0.042, 0.064, 0.034, 0x31343a],
-        [0.119, 0.013, -0.032, 0.032, 0.018, 0.018, 0x4a4b4b],
-        [0.09, 0.033, -0.024, 0.012, 0.012, 0.008, side > 0 ? 0xdf482c : 0x4c93cd],
-        [0.087, -0.016, -0.022, 0.014, 0.014, 0.009, 0xe2b74e],
+      for (const [x, y, left, right] of [
+        [0.15, 0.058, 0x126847, 0xb72c28], [0.125, 0.05, 0xb36624, 0x1d5ead],
+        [0.104, 0.032, 0x343840, 0x7935a8], [0.101, 0.009, 0xdfb830, 0xc5c9cc],
+        [0.099, -0.014, 0x2564ae, 0x2465ae], [0.097, -0.037, 0xb3bbbf, 0xaab2bb],
       ]) {
-        dial.position.set(x * side, y, z); dial.scale.set(w, h, d); dial.updateMatrix();
-        controls.setMatrixAt(button, dial.matrix);
-        controls.setColorAt(button++, new THREE.Color(tint));
+        buttonPose.position.set(side * x, y, -0.019);
+        buttonPose.scale.set(0.0075, 0.0075, 0.008);
+        buttonPose.updateMatrix();
+        controls.setMatrixAt(index, buttonPose.matrix);
+        controls.setColorAt(index++, new THREE.Color(side > 0 ? left : right));
       }
     }
     spin.add(controls);
+    // Knurled rotary encoders and the two metal shift paddles share one mesh per finish.
+    const encoders: G[] = [], hardware: G[] = [];
+    for (const side of [-1, 1]) {
+      const x = side * 0.047, y = -0.052;
+      encoders.push(new THREE.CylinderGeometry(0.013, 0.016, 0.012, 12).rotateX(Math.PI / 2).translate(x, y, -0.025));
+      hardware.push(box(0.003, 0.009, 0.002, x, y + 0.004, -0.032));
+      hardware.push(box(0.032, 0.09, 0.009, side * 0.115, 0.02, 0.032, 0.12, 0, side * 0.16));
+      for (const height of [-0.04, 0.048]) {
+        hardware.push(new THREE.CylinderGeometry(0.0035, 0.0035, 0.002, 6).rotateX(Math.PI / 2).translate(side * 0.071, height, -0.023));
+      }
+    }
+    add(spin, merge(encoders), m.grip, false);
+    add(spin, merge(hardware), m.metal, false);
     display = { canvas, tex };
     add(spin, g.steering.screen, new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), false);
   } else add(spin, g.steering.screen, m.screenOff, false);
@@ -862,27 +899,27 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
 }
 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.
-export function drawDisplay(d: NonNullable<CarRig["display"]>, gear: string, speed: number, rpmFrac: number, warn: boolean) {
+export function drawDisplay(d: NonNullable<CarRig["display"]>, gear: string, speed: number, rpmFrac: number, warn: boolean, lap: number, last: number, best: number, wear: number) {
   const g = d.canvas.getContext("2d")!;
   const W = d.canvas.width, H = d.canvas.height;
   g.fillStyle = "#05070a";
   g.fillRect(0, 0, W, H);
-  const n = 15, lit = Math.round(rpmFrac * n);
-  for (let i = 0; i < n; i++) {
-    g.fillStyle = i >= lit ? "#1a1d22" : i < 5 ? "#26d65b" : i < 10 ? "#ff2a2a" : "#3b7bff";
-    g.beginPath(); g.arc(14 + i * ((W - 28) / (n - 1)), 14, 6.5, 0, Math.PI * 2); g.fill();
-  }
-  g.fillStyle = "#ffffff";
-  g.textAlign = "center";
-  g.textBaseline = "middle";
-  g.font = "900 72px Arial, sans-serif";
-  g.fillText(gear, W / 2, 82);
-  g.font = "700 26px Arial, sans-serif";
-  g.textAlign = "left";
-  g.fillStyle = "#c8cfdc";
-  g.fillText(String(speed), 12, 112);
-  g.textAlign = "right";
-  g.fillStyle = warn ? "#ff3b30" : "#26d65b";
-  g.fillText(warn ? "DMG" : "OK", W - 12, 112);
+  const rpmWidth = (W - 16) * (0.08 + 0.92 * rpmFrac);
+  g.fillStyle = "#10382c"; g.fillRect(8, 4, W - 16, 10);
+  g.fillStyle = rpmFrac > 0.9 ? "#fa524c" : "#16da8d"; g.fillRect(8, 4, rpmWidth, 10);
+  g.fillStyle = "#4534ed"; g.fillRect(7, 32, 5, 96);
+  const text = (value: string, x: number, y: number, size: number, color: string) => {
+    g.fillStyle = color; g.font = "bold " + size + "px sans-serif"; g.fillText(value, x, y);
+  };
+  g.textAlign = "left"; g.textBaseline = "middle";
+  text("LAP " + lap, 8, 24, 10, "#edf5fa");
+  text(String(speed), 42, 38, 26, "#8fdcff"); text("kph", 86, 44, 9, "#8fdcff");
+  text(gear, 110, 53, 60, "#ffffff");
+  const delta = last > 0 && Number.isFinite(best) ? last - best : null;
+  text(delta === null ? "—" : (delta >= 0 ? "+" : "") + delta.toFixed(2), 160, 41, 25, "#9be3ff");
+  text(warn ? "DAMAGE" : "TYRE", 19, 84, 13, "#df42d9");
+  text(Math.round(Math.max(0, 1 - wear) * 100) + "%", 19, 107, 19, "#92dbff");
+  text("RPM", 160, 81, 11, "#f0a759");
+  text(String(Math.round((6000 + 6000 * rpmFrac) / 50) * 50), 160, 106, 22, "#ffa84e");
   d.tex.needsUpdate = true;
 }
