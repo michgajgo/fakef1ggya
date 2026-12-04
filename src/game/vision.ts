@@ -573,7 +573,7 @@ export class Vision {
       s.turn = Math.abs(s.angle);
       const turn = clamp(Math.abs(a) / (this.maxAngle - dead - play), 0, 1);
       // Fine corrections near centre, with the same calibrated range throughout the race.
-      s.steer = Math.sign(a) * turn * (0.48 + 0.52 * turn);
+      s.steer = Math.sign(a) * turn * (0.48 + 0.52 * turn + 0.08 * turn * (1 - turn));
     } else {
       s.lostFor = now - this.lastSeen;
       // hold the wheel for a moment (a missed frame), then let it return to centre

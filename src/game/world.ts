@@ -809,6 +809,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // ---------- floodlight poles, lit as it gets dark
   {
     const poles: THREE.Matrix4[] = [], heads: THREE.Matrix4[] = [];
+    const brackets: Box[] = [];
+    const lamps: { sample: number; x: number; y: number; z: number }[] = [];
     const tmp = new THREE.Object3D();
     const gapI = Math.round(cfg.lampGap / track.step);
     for (let i = 0; i < n; i += gapI) {
@@ -823,11 +825,32 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       const [hx, , hz] = P(i, side * (w - 2.4), 0);
       tmp.position.set(hx, y + 14, hz); tmp.updateMatrix();
       heads.push(tmp.matrix.clone());
+      lamps.push({ sample: i, x: hx, y: y + 14, z: hz });
+      brackets.push(boxAt(i * track.step, side * (w - 1.2), 14.27, 2.75, 0.17, 0.24, 0x515963));
+      brackets.push(boxAt(i * track.step, side * (w - 2.4), 14.26, 1.98, 0.19, 1.43, 0x38414b));
     }
     const poleM = new THREE.InstancedMesh(keep(new THREE.CylinderGeometry(0.12, 0.18, 14, 6)), steel, poles.length);
     poles.forEach((m, k) => poleM.setMatrixAt(k, m));
-    const headM = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1.6, 0.35, 1.1)), glow(keep(new THREE.MeshStandardMaterial({ color: 0xd8dade, emissive: 0xfff4dd, emissiveIntensity: 0 })), 3.2), heads.length);
+    const headM = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1.78, 0.32, 1.22)), glow(keep(new THREE.MeshStandardMaterial({ color: 0xd8dade, emissive: 0xfff4dd, emissiveIntensity: 0 })), 6.4), heads.length);
     heads.forEach((m, k) => headM.setMatrixAt(k, m));
+    batchBoxes("Floodlight brackets", circuitMetal, brackets);
+    // Store the two neighbouring real fixtures per road vertex. Offsets interpolate in track
+    // order even where the layout folds back on itself. No per-lamp shadow passes are needed.
+    const coords = roadGeo.getAttribute("uv");
+    const previous = new Float32Array(coords.count * 3), next = new Float32Array(coords.count * 3);
+    let j = 0;
+    for (let v = 0; lamps.length && v < coords.count; v++) {
+      const sample = Math.round(coords.getY(v) * 9 / track.step);
+      // All six vertices of a road quad use the pair at the segment midpoint.
+      const segment = Math.floor(v / (lanes * 6));
+      while (j < lamps.length && lamps[j].sample <= segment) j++;
+      const a = lamps[(j + lamps.length - 1) % lamps.length], b = lamps[j % lamps.length];
+      const y = track.py[sample % n];
+      previous.set([a.x, a.y - y, a.z], v * 3);
+      next.set([b.x, b.y - y, b.z], v * 3);
+    }
+    roadGeo.setAttribute("lampA", new THREE.BufferAttribute(previous, 3));
+    roadGeo.setAttribute("lampB", new THREE.BufferAttribute(next, 3));
     scene.add(poleM, headM);
   }
 
@@ -1135,8 +1158,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // Under the floodlights the whole circuit reads as lit rather than merely dark: the ambient
       // light takes on the lamps' colour and both lights get a little stronger. Two multiplies,
       // no extra light and no extra pass.
-      hemi.color.lerp(LAMP_TINT, 0.26 * k.lamps);
-      hemi.intensity *= 1 + 0.18 * k.lamps;
+      hemi.color.lerp(LAMP_TINT, 0.45 * k.lamps);
+      hemi.intensity *= 1 + 0.65 * k.lamps;
       sun.intensity *= 1 + 0.12 * k.lamps;
       for (const m of cmats) { m.color.copy(k.cloud); m.opacity = k.cloudA; }
       // the reflected light lying on the wet tarmac: faint by day, the lamps' own smears after dark
@@ -1149,7 +1172,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // Wet tarmac: darker, but glossy enough to mirror the sky and the floodlights. The sheen
       // comes from the environment map already on the scene, so it costs one uniform per material
       // and no extra render pass. A dry road keeps its matte finish.
-      const wetK = setWetSurface(wetness, k.rain).wet;
+      const wetK = setWetSurface(wetness, k.rain, k.lamps).wet;
       for (const [m, r, c] of wets) {
         m.roughness = r * (1 - 0.35 * wetK) + 0.08 * wetK;
         m.metalness = Math.min(1, 0.05 + 0.02 * wetK);

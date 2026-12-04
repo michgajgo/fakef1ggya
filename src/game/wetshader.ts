@@ -13,6 +13,7 @@ import * as THREE from "three";
 // crawling into noise at the far end of a straight.
 
 const shared = {
+  uCircuitLights: { value: 0 },
   uWet: { value: 0 },
   uRain: { value: 0 },
   uWetTime: { value: 0 },
@@ -20,9 +21,10 @@ const shared = {
 
 export type WetState = { wet: number; rain: number };
 
-export function setWetSurface(wetness: number, rain: number): WetState {
+export function setWetSurface(wetness: number, rain: number, lamps: number): WetState {
   const wet = Math.max(0, Math.min(1, wetness * 1.2));
   const r = Math.max(0, Math.min(1, rain));
+  shared.uCircuitLights.value = lamps;
   shared.uWet.value = wet;
   shared.uRain.value = r;
   return { wet, rain: r };
@@ -87,10 +89,10 @@ export function applyWetRoad(material: THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared);
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute float lineOffset; varying float vLineOffset; varying vec3 vWetP;")
+      .replace("#include <common>", "#include <common>\nattribute vec3 lampA, lampB; varying vec3 vLampA, vLampB; attribute float lineOffset; varying float vLineOffset; varying vec3 vWetP;")
       .replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nvLineOffset = lineOffset; vWetP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;",
+        "#include <begin_vertex>\nvLampA = lampA; vLampB = lampB; vLineOffset = lineOffset; vWetP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;",
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -98,10 +100,20 @@ export function applyWetRoad(material: THREE.MeshStandardMaterial): void {
         /* glsl */ `#include <common>
 varying vec3 vWetP;
 varying float vLineOffset;
+varying vec3 vLampA, vLampB;
+uniform float uCircuitLights;
 uniform float uWet;
 uniform float uRain;
 uniform float uWetTime;
-${NOISE_GLSL}`,
+${NOISE_GLSL}
+float fixtureLight(vec3 fixture, vec3 viewDir, float wet) {
+  vec3 ray = vec3(fixture.x - vWetP.x, fixture.y, fixture.z - vWetP.z);
+  float d2 = max(dot(ray,ray), 1.0);
+  vec3 L = ray * inversesqrt(d2);
+  float diffuse = max(0.0, L.y);
+  float reflected = max(0.0, dot(reflect(-L, vec3(0.,1.,0.)), viewDir));
+  return (diffuse + wet * 2.8 * pow(reflected, 14.0)) * 180.0 / (100.0 + d2);
+}`,
       )
       .replace(
         "#include <roughnessmap_fragment>",
@@ -132,6 +144,12 @@ ${NOISE_GLSL}`,
   }
 }`,
       )
+      .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+if (uCircuitLights > 0.001) {
+  vec3 sight = normalize(cameraPosition - vWetP);
+  float lit = fixtureLight(vLampA, sight, uWet) + fixtureLight(vLampB, sight, uWet);
+  reflectedLight.directDiffuse += lit * uCircuitLights * (diffuseColor.rgb + 0.055 * uWet) * vec3(1.0, 0.94, 0.83);
+}`)
       .replace(
         "#include <normal_fragment_maps>",
         /* glsl */ `#include <normal_fragment_maps>

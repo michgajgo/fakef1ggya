@@ -643,7 +643,7 @@ export class Race {
       this.fpsT = now;
       // a smoothed reading for the readout, so the number does not flicker frame to frame
       this.fps = Math.round(this.fps ? this.fps * 0.4 + rate * 0.6 : rate);
-      const budget = Math.max(1000 / 120, this.refreshMs);
+      const budget = this.opts.perf ? Math.max(1000 / 120, this.refreshMs) : 1000 / 60;
       const target = 1000 / budget;
       // a machine that stays well under its frame rate loses the bloom before it loses its lines
       if (this.phase !== "grid" && this.post.isOn && this.fps < target * 0.7) {
@@ -655,7 +655,7 @@ export class Race {
           // a badly missed frame rate is corrected in bigger steps, so the picture settles on
           // something smooth within a couple of seconds instead of creeping down
           const step = this.fps < target * 0.7 ? 256 : this.fps < target * 0.85 ? 128 : 64;
-          const floor = this.opts.perf ? 640 : 900;
+          const floor = this.opts.perf ? 640 : 720;
           if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
         } else if (this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
           if (++this.stableSeconds >= 8 && this.lines < this.lineCap) {
@@ -1533,8 +1533,9 @@ export class Race {
       const lm = c.rig.light.material as THREE.MeshStandardMaterial;
       const warning = this.sky.dark > 0.5 || this.sky.rain > 0.001;
       const pulse = (this.tSec * 2 + c.idx * 0.13) % 1 < 0.45;
-      lm.emissiveIntensity = warning && pulse ? 9 : 0;
+      lm.emissiveIntensity = warning && pulse ? 9 + this.sky.dark * 7 : 0;
       const glow = c.rig.lightGlow.material as THREE.MeshBasicMaterial;
+      c.rig.lightGlow.scale.setScalar(1 + this.sky.dark * 0.55);
       glow.opacity = Math.min(0.9, Math.max(0, lm.emissiveIntensity - 1.2) / 6);
       c.rig.lightGlow.visible = glow.opacity > 0.02;
     }
@@ -1559,7 +1560,7 @@ export class Race {
     m.updateProjectionMatrix();
     // the mirror scene itself is redrawn every other frame: the picture in the mirror stays, only the
     // cars behind move at 60 a second, which the eye cannot tell from the main picture
-    const mirrorHz = this.opts.perf ? 30 : 60;
+    const mirrorHz = this.opts.perf || (this.fps > 0 && this.fps < 64) ? 30 : 60;
     const now = performance.now();
     if (now - this.mirrorTime >= 1000 / mirrorHz - 0.5) {
       this.mirrorTime = now;
