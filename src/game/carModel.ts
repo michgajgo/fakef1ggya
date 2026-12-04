@@ -191,7 +191,7 @@ export type CarGeometry = {
   // wing halves in their own frames (origin at the pivot)
   wingL: { carbon: G; accent: G; paint: G };
   wingR: { carbon: G; accent: G; paint: G };
-  rear: { carbon: G; paint: G };
+  rear: { carbon: G; paint: G; main: G };
   rearFlap: G;
   helmet: G; visor: G; helmetStripe: G;
   light: G;
@@ -228,11 +228,12 @@ function frontWingHalf(side: 1 | -1) {
 }
 
 function rearWing() {
-  const carbon: G[] = [], accent: G[] = [], paint: G[] = [];
+  const carbon: G[] = [], accent: G[] = [], paint: G[] = [], main: G[] = [];
   const S = 0.5;
   const t = (x: number) => Math.min(1, Math.abs(x) / S);
-  // spoon-shaped main plane and the DRS flap above it
-  carbon.push(sweptWing(-S, S, 14, (x) => ({ z: -2.27, y: 0.83 + 0.06 * t(x) ** 2, c: 0.33, a: 0.18 + 0.08 * t(x), t: 0.1 })));
+  // spoon-shaped main plane and the DRS flap above it. The main plane is its own bag so the
+  // Apex car can paint it gold like the reference renders while the rivals keep it carbon.
+  main.push(sweptWing(-S, S, 14, (x) => ({ z: -2.27, y: 0.83 + 0.06 * t(x) ** 2, c: 0.33, a: 0.18 + 0.08 * t(x), t: 0.1 })));
   accent.push(sweptWing(-S, S, 14, (x) => ({ z: -2.54, y: 0.925 + 0.05 * t(x) ** 2, c: 0.2, a: 0.62, t: 0.1 }), FOIL_S));
   // gurney flap along the main plane's trailing edge
   carbon.push(box(0.96, 0.016, 0.007, 0, 0.896, -2.598));
@@ -252,7 +253,7 @@ function rearWing() {
   // the flap is its own geometry around its own hinge: it lifts when the wing opens
   const flap = merge(accent);
   flap.translate(-REAR_FLAP_PIVOT.x, -REAR_FLAP_PIVOT.y, -REAR_FLAP_PIVOT.z);
-  return { carbon: move(carbon), paint: move(paint), flap };
+  return { carbon: move(carbon), paint: move(paint), main: move(main), flap };
 }
 
 export function carGeometry(): CarGeometry {
@@ -466,7 +467,7 @@ export function carGeometry(): CarGeometry {
     body: { paint: merge(b.paint), carbon: merge(b.carbon), dark: merge(b.dark), metal: merge(b.metal), glass: merge(b.glass), halo: merge(b.halo) },
     wingL: frontWingHalf(1),
     wingR: frontWingHalf(-1),
-    rear: { carbon: rear.carbon, paint: rear.paint },
+    rear: { carbon: rear.carbon, paint: rear.paint, main: rear.main },
     rearFlap: rear.flap,
     helmet, visor, helmetStripe, light, tcam,
     steering: { body: ni(swBody), grips, screen: ni(screen) },
@@ -609,12 +610,14 @@ function textTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) =
 // carbon below the sidepod line, an accent sweep, spine stripe, nose tip, team name and number.
 function liveryMaterial(primary: string, secondary: string, team: string, num: number, alt: string | null, cheap = false) {
   const ink = lum(primary) > 0.62 ? "#15161a" : "#ffffff";
+  // The reference renders letter the Apex sidepods with its title sponsor, not the team name.
+  const decalText = team === "APX GP" ? "Expensify" : team;
   const decal = textTexture(512, 96, (g) => {
     g.fillStyle = ink;
-    g.font = "800 58px Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif";
+    g.font = "italic 800 62px 'Titillium Web', Pretendard, Arial, sans-serif";
     g.textBaseline = "middle";
     g.textAlign = "center";
-    g.fillText(team, 256, 50, 490);
+    g.fillText(decalText, 256, 50, 490);
   });
   const number = textTexture(128, 128, (g) => {
     g.fillStyle = ink;
@@ -631,13 +634,27 @@ function liveryMaterial(primary: string, secondary: string, team: string, num: n
     g.textBaseline = "middle";
     g.fillText(String(num), 64, 68, 124);
   });
-  // "APXGP" on the nose tip, as in the reference renders
+  // "APXGP" on the nose panel, as in the reference renders
   const badge = textTexture(256, 64, (g) => {
     g.fillStyle = "#15161a";
     g.font = "800 40px 'Titillium Web', Arial, sans-serif";
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.fillText("APXGP", 128, 34, 236);
+  });
+  // the black double chevron the reference car wears on the gold nose panel
+  const arrow = textTexture(128, 64, (g) => {
+    g.strokeStyle = "#15161a";
+    g.lineWidth = 13;
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    for (const dx of [0, 34]) {
+      g.beginPath();
+      g.moveTo(10 + dx, 11);
+      g.lineTo(56 + dx, 32);
+      g.lineTo(10 + dx, 53);
+      g.stroke();
+    }
   });
   // Rivals use the cheaper standard shader. Clearcoat is only worth its cost on the car the
   // camera is sitting on; in a pack of twenty it was the most expensive surface on the screen.
@@ -651,6 +668,7 @@ function liveryMaterial(primary: string, secondary: string, team: string, num: n
     uNum: { value: number },
     uNumDark: { value: numberDark },
     uBadge: { value: badge },
+    uArrow: { value: arrow },
     uAlt: { value: new THREE.Color(alt ?? secondary) },
     uAltOn: { value: alt ? 1 : 0 },
     // APX GP: the reference renders show a wide gold panel from the nose over the engine cover
@@ -663,7 +681,7 @@ function liveryMaterial(primary: string, secondary: string, team: string, num: n
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLp = position;\nvLn = objectNormal;");
     sh.fragmentShader = sh.fragmentShader
       .replace("#include <common>", `#include <common>
-uniform vec3 uSecond; uniform vec3 uThird; uniform sampler2D uDecal; uniform sampler2D uNum; uniform sampler2D uNumDark; uniform sampler2D uBadge; uniform vec3 uAlt; uniform float uAltOn; uniform float uWide;
+uniform vec3 uSecond; uniform vec3 uThird; uniform sampler2D uDecal; uniform sampler2D uNum; uniform sampler2D uNumDark; uniform sampler2D uBadge; uniform sampler2D uArrow; uniform vec3 uAlt; uniform float uAltOn; uniform float uWide;
 varying vec3 vLp; varying vec3 vLn;
 float lineAA(float d, float w) { float a = fwidth(d) + 1e-4; return 1.0 - smoothstep(w - a, w + a, abs(d)); }
 float stepAA(float e, float v) { float a = fwidth(v) + 1e-4; return smoothstep(e - a, e + a, v); }
@@ -683,10 +701,18 @@ float inRect(vec2 uv) { return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.
   c = mix(c, uAlt, uAltOn * lineAA(p.x, 0.08) * step(0.6, n.y) * step(0.9, p.z) * step(p.z, 1.6));
   c = mix(c, uAlt, uAltOn * stepAA(2.2, p.z));
   // 에이펙스 GP: 참고 렌더처럼 코끝에서 엔진 커버까지 이어지는 넓은 금색 패널.
-  // 금색은 상면 가운데 띠로만 흐르고 옆면·사이드포드는 검정으로 남긴다.
-  c = mix(c, uSecond, uWide * stepAA(0.28, n.y) * stepAA(-2.65, p.z) * stepAA(p.z, 2.5) * (1.0 - smoothstep(0.3, 0.4, abs(p.x))) * 0.95);
-  // 코끝은 금색으로 감싸고, 그 위에 검정 APXGP 배지를 얹는다.
-  c = mix(c, uSecond, uWide * stepAA(2.16, p.z) * 0.95);
+  // 금색은 상면 가운데 띠로만 흐르고 옆면·사이드포드는 검정으로 남긴다. 코끝(2.62m 앞)은
+  // 검정으로 두어 그 위에 APXGP 배지가 앉는다.
+  float goldPanel = stepAA(0.28, n.y) * stepAA(-2.65, p.z) * (1.0 - smoothstep(0.3, 0.42, abs(p.x))) * (1.0 - stepAA(2.62, p.z));
+  c = mix(c, uSecond, uWide * goldPanel * 0.95);
+  // 참고 렌더의 검정 차체 위에 깔린 회색 카모 패치.
+  {
+    vec2 q = p.xz * 2.6 + vec2(p.y * 1.9, -p.y * 1.3);
+    float n1 = sin(q.x * 1.35 + sin(q.y * 1.05) * 2.1);
+    float n2 = sin(q.y * 1.55 + sin(q.x * 0.85) * 2.4);
+    float camo = smoothstep(0.5, 0.92, n1 * n2 + 0.3);
+    c = mix(c, vec3(0.052, 0.055, 0.061), uWide * camo * (1.0 - goldPanel) * 0.85);
+  }
   // 사이드포드 어깨를 따라 얇게 흐르는 금색 라인
   c = mix(c, uSecond, uWide * stepAA(0.38, n.y) * stepAA(p.z, 0.2) * stepAA(-2.3, p.z) * lineAA(abs(p.x) - 0.46, 0.05) * 0.9);
   if (abs(n.x) > 0.45 && abs(p.x) > 0.12) {
@@ -705,6 +731,12 @@ float inRect(vec2 uv) { return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.
     vec4 d = texture(uBadge, uv);
     c = mix(c, d.rgb, d.a * inRect(uv));
   }
+  // 금색 패널의 검정 더블 셰브런 (참고 렌더의 노즈 마킹)
+  if (uWide > 0.5 && n.y > 0.4 && p.z > 2.33 && p.z < 2.51 && abs(p.x) < 0.11) {
+    vec2 uv = vec2((0.11 - p.x) / 0.22, (p.z - 2.33) / 0.18);
+    vec4 d = texture(uArrow, uv);
+    c = mix(c, d.rgb, d.a * inRect(uv));
+  }
   if (abs(p.x) < 0.03 && abs(n.x) > 0.6 && p.z < -1.2) {
     vec2 uv = vec2(p.x > 0.0 ? (-1.62 - p.z) / 0.2 : (p.z + 1.82) / 0.2, (p.y - 0.73) / 0.2);
     vec4 d = texture(uNum, uv);
@@ -721,7 +753,7 @@ float inRect(vec2 uv) { return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.
   totalEmissiveRadiance += vec3(0.42, 0.52, 0.78) * (rim * 0.075);
 }`);
   };
-  m.customProgramCacheKey = () => "livery-v4";
+  m.customProgramCacheKey = () => "livery-v5";
   return m;
 }
 
@@ -774,6 +806,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const g = carGeometry();
   const m = sharedMat();
   const second = seat === 1;
+  const apx = (team.livery ?? team.name) === "APX GP";
   // the clearcoat paint is kept for the player's car only: a field of twenty clearcoat cars is
   // what made a pack cost more than a lone lap
   const paint = liveryMaterial(team.primary, team.secondary, team.livery ?? team.name, num, second ? team.accent : null, !player);
@@ -817,11 +850,13 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const tcam = add(body, g.tcam, second ? new THREE.MeshStandardMaterial({ color: 0xf5e400, roughness: 0.4, emissive: 0x2a2600 }) : m.dark, false);
   const detail: THREE.Object3D[] = [...driver, tcam, halo];
 
-  const wingGroup = (parts: { carbon?: G; accent?: G; paint?: G }, pivot: THREE.Vector3) => {
+  const wingGroup = (parts: { carbon?: G; accent?: G; paint?: G; main?: G }, pivot: THREE.Vector3) => {
     const grp = new THREE.Group();
     grp.position.copy(pivot);
     if (parts.carbon) add(grp, parts.carbon, m.carbon);
     if (parts.accent) add(grp, parts.accent, accent);
+    // the rear wing main plane is painted on the Apex car, carbon on everyone else
+    if (parts.main) add(grp, parts.main, apx ? accent : m.carbon);
     if (parts.paint) add(grp, parts.paint, plain);
     body.add(grp);
     return grp;
@@ -832,6 +867,26 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   // only the player's car can open DRS, so the rivals do not carry a flap mesh of their own
   const drsFlap = player ? wingGroup({ accent: g.rearFlap }, REAR_FLAP_PIVOT) : new THREE.Group();
   if (player) softHinge(drsFlap);
+  // "APXGP" on the rear wing endplates, as the reference renders letter them. Two small
+  // planes, added only to the Apex car and dropped by the distance LOD with the other details.
+  if (apx) {
+    const endTex = textTexture(256, 96, (ctx) => {
+      ctx.fillStyle = "#f2f4f8";
+      ctx.font = "800 52px 'Titillium Web', Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("APXGP", 128, 52, 236);
+    });
+    const endMat = new THREE.MeshStandardMaterial({ map: endTex, transparent: true, alphaTest: 0.25, roughness: 0.42, metalness: 0.12, side: THREE.DoubleSide });
+    for (const sx of [1, -1]) {
+      const plane = new THREE.PlaneGeometry(0.44, 0.16);
+      plane.rotateY((sx * Math.PI) / 2);
+      const mesh = new THREE.Mesh(plane, endMat);
+      mesh.position.set(sx * 0.526, 0.33, 0.06);
+      rearWing.add(mesh);
+      detail.push(mesh);
+    }
+  }
 
   const light = new THREE.Mesh(g.light, (m.light as THREE.MeshStandardMaterial).clone());
   body.add(light);

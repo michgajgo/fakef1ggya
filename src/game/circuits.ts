@@ -90,7 +90,7 @@ export type Team = {
 
 export const TEAMS: Team[] = [
   // F1 The Movie's fictional team: black and gold, "APX GP" painted on the body
-  { id: "apex", name: "에이펙스 GP", car: "APX-01", engine: "에이펙스", primary: "#15161a", secondary: "#c9a227", accent: "#f0d98c", helmet: "#c9a227", livery: "APX GP" },
+  { id: "apex", name: "에이펙스 GP", car: "APX-01", engine: "에이펙스", primary: "#15161a", secondary: "#d2a34c", accent: "#f0d98c", helmet: "#c9a227", livery: "APX GP" },
   { id: "mclaren", name: "맥라렌", car: "MCL40", engine: "메르세데스", primary: "#ff8000", secondary: "#1c1e22", accent: "#47c7fc", helmet: "#ffd400" },
   { id: "ferrari", name: "페라리", car: "SF-26", engine: "페라리", primary: "#dc0000", secondary: "#ffffff", accent: "#ffe500", helmet: "#ffe500" },
   { id: "mercedes", name: "메르세데스", car: "F1 W17", engine: "메르세데스", primary: "#c3c8cc", secondary: "#101214", accent: "#00d7b6", helmet: "#f2f2f2" },
