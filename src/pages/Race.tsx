@@ -267,8 +267,7 @@ export default function RacePage() {
       const keyStep = dt * (kt ? 4 : 6);
       kSteer += Math.max(-keyStep, Math.min(keyStep, kt - kSteer));
       const vision = visionRef.current, v = vision?.state;
-      // while waiting on the grid and under the lights, whatever the hands hold is straight ahead
-      if (vision) vision.centering = r.phase === "racing" || r.phase === "finished" ? "slow" : "fast";
+      if (vision) vision.centering = inRoom && (r.phase === "grid" || r.phase === "lights") ? "fast" : "slow";
       checkTick.current(dt);
       // holding the brake at a standstill selects reverse, like a road car's automatic
       revHold = brk && !gas && r.playerSpeed < 0.4 ? revHold + dt : brk && revHold > 0.45 ? revHold : 0;
@@ -405,7 +404,7 @@ export default function RacePage() {
     stopMusic();
     r.enableAudio();
     r.audio?.mute(muted);
-    if (practice) r.startPractice();
+    if (practice && inRoom) r.startPractice();
     // a guest room drops the lights on a fixed clock so every screen starts together
     else r.startLights(inRoom);
     // Once the microphone is on it stays on: closing it when the race started was what made the
@@ -422,28 +421,6 @@ export default function RacePage() {
     raceRef.current?.enableAudio(); // unlock sound while this still counts as a click
     // the intro theme keeps playing through the camera and radio checks; begin() fades it out
     // once the race screen is actually up
-    // practice and time trial are free running, not a race start: no pose hold and no radio test
-    // between the button and the first metre. The camera still comes on (the hands need it), but
-    // the car goes now, so a camera or microphone that misbehaves can never block a practice run.
-    if (practice) {
-      // The time trial gets the same camera pose check as a race, so the hands are recognised and
-      // calibrated before the first metre. Plain practice still goes at once, so a camera that
-      // misbehaves can never block a run.
-      if (tt && control === "camera") {
-        if (cam === "loading") return;
-        // a broken camera must not lock the time trial: fall back to the keys and go
-        if (cam !== "on" && !(await startCamera())) { begin(); return; }
-        poseHold.current = 0;
-        poseDone.current = false;
-        setPoseProgress(0);
-        setCheck("pose");
-        return;
-      }
-      if (tt) { begin(); return; }
-      if (control === "camera" && cam !== "on") void startCamera();
-      begin();
-      return;
-    }
     if (control === "camera") {
       if (cam === "loading") return;
       if (cam !== "on" && !(await startCamera())) return;
@@ -453,13 +430,12 @@ export default function RacePage() {
       setCheck("pose");
       return;
     }
-    if (voiceCheck) { setCheck("voice"); return; }
+    if (!practice && voiceCheck) { setCheck("voice"); return; }
     begin();
   }
 
   function afterPose() {
-    // a time trial is a free run: the pose check is enough, there is no radio test before it
-    if (!tt && radioOnRef.current && radioRef.current!.status !== "unsupported") setCheck("voice");
+    if (!practice && radioOnRef.current && radioRef.current!.status !== "unsupported") setCheck("voice");
     else { setCheck(null); beginRef.current(); }
   }
 
@@ -480,20 +456,24 @@ export default function RacePage() {
   const checkTick = useRef((_dt: number) => {});
   checkTick.current = (dt) => {
     if (checkRef.current !== "pose" || poseDone.current) return;
-    const v = visionRef.current?.state;
-    const ok = !!v && v.hands === 2 && v.gesture === "drive";
+    const vision = visionRef.current;
+    const ok = vision?.hasWheelGrip();
     // the tracker drops a frame here and there, so the hold fills quickly and drains slowly: the
     // pose counts as soon as the hands have been seen long enough, without pressing anything
     poseHold.current = Math.max(0, poseHold.current + (ok ? dt * 1.25 : -dt * 0.7));
     const p = Math.min(1, poseHold.current / 1.2);
     setPoseProgress((old) => (Math.abs(old - p) > 0.04 || (p === 1) !== (old === 1) ? p : old));
     if (p >= 1) {
-      // straight on to the radio check (or the lights): no "건너뛰기" press needed
       poseDone.current = true;
-      visionRef.current?.calibrate();
-      setTimeout(() => afterPoseRef.current(), 400);
+      vision?.calibrate();
     }
   };
+
+  useEffect(() => {
+    if (check !== "pose" || poseProgress < 1) return;
+    const timer = window.setTimeout(() => afterPoseRef.current(), 400);
+    return () => window.clearTimeout(timer);
+  }, [check, poseProgress]);
 
   // radio check: the engineer calls, the driver answers "박스 박스" - the same words that call
   // the car in during the race, so the test proves the pit call itself works on this device
@@ -623,16 +603,11 @@ export default function RacePage() {
   const talkRef = useRef(talk);
   talkRef.current = talk;
   const phase = hud?.phase ?? "grid";
-  // The lights go out: take the hands exactly as they are held now as straight ahead and drop
-  // whatever steering was left over from the start checks, so the wheel answers from the first metre.
   useEffect(() => {
     if (phase !== "lights" && phase !== "racing") return;
-    // The hands are read again the moment the start lights come on, and once more as they go out:
-    // whatever the driver is holding under the lights becomes straight ahead, so the wheel is
-    // level from the first metre instead of keeping the angle the pre-race check happened to see.
     wheel.current.s = 0;
-    visionRef.current?.calibrate();
-  }, [phase]);
+    if (inRoom && visionRef.current?.hasWheelGrip()) visionRef.current.calibrate();
+  }, [phase, inRoom]);
   const pit = hud?.pit;
   const listening = radioOn && radioStatus === "listening";
   const player = hud?.tower.findIndex((t) => t.player) ?? -1;
@@ -659,7 +634,7 @@ export default function RacePage() {
   }, []);
   const uiScale = vp.w ? Math.max(0.72, Math.min(1, vp.w / 1700, vp.h / 1000)) : 1;
 
-  const view = { COMPOUNDS, LEVELS, WEATHER, afterPose, allReady, assist, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, vis, visionRef, voiceCheck, voiceTest, vp, weather };
+  const view = { COMPOUNDS, LEVELS, WEATHER, allReady, assist, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, vis, visionRef, voiceCheck, voiceTest, vp, weather };
   return (
     <RaceCtx.Provider value={view}>
       <RaceView />

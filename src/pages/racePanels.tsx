@@ -10,7 +10,7 @@ import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, MicIcon, PracticeResul
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RacePanels() {
   const c = useContext(RaceCtx);
-  const { LEVELS, WEATHER, afterPose, allReady, assist, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather } = c;
+  const { LEVELS, WEATHER, allReady, assist, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather } = c;
   // a finger on any screen button is touch driving: from then on the car accelerates itself
   const touched = (e: TouchEvent) => { e.preventDefault(); touchDrive.current = true; };
   // On a phone (or on a keyboard without a camera) DRS is a button rather than a hand signal.
@@ -155,16 +155,16 @@ export function RacePanels() {
       )}
       {phase === "lights" && camReady && (
         <div className="lg-chip pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 px-4 py-2 text-center text-sm font-semibold sm:text-base max-sm:top-[52%]" style={{ wordBreak: "keep-all" }} aria-live="polite">
-          {vis.hands === 2 ? <span className="text-[#2bd46b]">핸들을 잡았어요 · 지금 자세가 가운데예요</span> : "두 주먹을 가슴 앞에 똑바로 들고 기다려요"}
+          {vis.hands === 2 ? <span className="text-[#2bd46b]">핸들 인식 중 · 신호가 꺼지면 출발</span> : "두 주먹을 가슴 앞에 똑바로 들고 기다려요"}
         </div>
       )}
 
       {/* pre-race setup */}
       {phase === "grid" && !loading && check && (
         <CheckPanel
-          step={check} voiceOn={voiceCheck} vision={visionRef.current} vis={vis} progress={poseProgress}
+          step={check} voiceOn={!practice && voiceCheck} vision={visionRef.current} vis={vis} progress={poseProgress}
           engineer={engineer} test={voiceTest} radioStatus={radioStatus} radioMode={radioMode}
-          onSkipPose={afterPose} onStart={startNow} onMic={micToggle}
+          onStart={startNow} onMic={micToggle}
           onBack={() => { setCheck(null); radioRef.current?.stop(); }}
         />
       )}
@@ -362,7 +362,7 @@ export function RacePanels() {
                     </>
                   ) : (
                     <button onClick={go} disabled={control === "camera" && cam === "loading"} className="lg-btn lg-cta px-6 py-3 font-display text-lg font-bold disabled:cursor-wait">
-                      {control === "camera" ? (cam === "loading" ? "카메라 준비 중…" : cam === "on" ? "자세 확인하고 출발" : "카메라 켜고 자세 확인") : voiceCheck ? "무전 시험하고 출발" : tt ? "타임 트라이얼 시작" : practice ? "연습 시작" : "출발 신호 받기"}
+                      {control === "camera" ? (cam === "loading" ? "카메라 준비 중…" : cam === "on" ? "자세 확인하고 출발" : "카메라 켜고 자세 확인") : !practice && voiceCheck ? "무전 시험하고 출발" : tt ? "타임 트라이얼 시작" : practice ? "연습 시작" : "출발 신호 받기"}
                     </button>
                   )}
                 </div>

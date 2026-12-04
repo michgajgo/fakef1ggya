@@ -10,10 +10,10 @@ export const SECTOR_BG: Record<SectorColor, string> = { none: "bg-white/15", yel
 
 export const VOICE_TEST0: VoiceTest = { heard: "", state: "wait", misses: 0, quiet: false };
 
-export function CheckPanel({ step, voiceOn, vision, vis, progress, engineer, test, radioStatus, radioMode, onSkipPose, onStart, onMic, onBack }: {
+export function CheckPanel({ step, voiceOn, vision, vis, progress, engineer, test, radioStatus, radioMode, onStart, onMic, onBack }: {
   step: "pose" | "voice"; voiceOn: boolean; vision: Vision | null; vis: Pick<VisionState, "hands" | "source" | "gesture" | "quality">;
   progress: number; engineer: string; test: VoiceTest; radioStatus: VoiceStatus; radioMode: RadioMode;
-  onSkipPose: () => void; onStart: () => void; onMic: () => void; onBack: () => void;
+  onStart: () => void; onMic: () => void; onBack: () => void;
 }) {
   const steps = [["pose", "자세"], ...(voiceOn ? [["voice", "음성"]] : []), ["go", "출발"]] as [string, string][];
   const at = steps.findIndex(([k]) => k === step);
@@ -47,14 +47,13 @@ export function CheckPanel({ step, voiceOn, vision, vis, progress, engineer, tes
             </div>
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <button type="button" onClick={onBack} className="lg-btn px-4 py-2 text-sm">설정으로</button>
-              <button type="button" onClick={onSkipPose} className="lg-btn px-4 py-2 text-sm">건너뛰기</button>
             </div>
           </div>
         ) : (
           <div className="mt-4">
             <h2 className="font-display text-xl font-bold sm:text-2xl">팀 라디오를 시험해 볼게요</h2>
             <p className="mt-1 text-sm leading-[1.7] text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
-              엔지니어가 부르면 <b className="text-white">“박스 박스”</b>라고 말해 보세요. 알아들으면 바로 출발해요. 달리는 중에도 똑같이 말하면 피트로 들어오고, “취소”라고 하면 그대로 달려요.
+              엔지니어가 부르면 <b className="text-white">“박스 박스”</b>라고 말해 보세요. 알아들으면 출발 신호가 켜져요. 달리는 중에도 똑같이 말하면 피트로 들어오고, “취소”라고 하면 그대로 달려요.
               {radioMode === "push" && " 달리는 중엔 무전 버튼(V)을 누르고 말해요."}
               {" 엔지니어의 답은 목소리 없이 화면 글자로 나와요."}
             </p>

@@ -563,7 +563,7 @@ export class Race {
     this.lightsOutAt = fixed ? 5 : 5 + 0.4 + Math.random() * 1.4;
   }
 
-  // practice needs no start: the car is free to go at once
+  // Guest practice has already counted down in the lobby.
   startPractice() {
     if (this.phase !== "grid") return;
     this.phase = "racing"; this.raceTime = 0; this.audio?.beep(true);

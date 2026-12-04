@@ -629,6 +629,12 @@ export class Vision {
     s.brake = this.gesture === "brake";
   }
 
+  hasWheelGrip() {
+    const { ready, hands, source, gesture } = this.state;
+    return ready && hands === 2 && source === "hands" && gesture === "drive"
+      && performance.now() - this.lastT < 300;
+  }
+
   calibrate() {
     // the middle of the last few frames: one noisy sample must not become "straight ahead"
     const med = this.rawHist.length >= 3 ? [...this.rawHist].sort((a, b) => a - b)[1] : this.state.rawAngle;
