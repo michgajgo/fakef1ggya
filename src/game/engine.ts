@@ -25,6 +25,7 @@ export type RaceOptions = {
   practice?: boolean; // alone on track, no lap limit, every lap time kept
   tt?: boolean; // time trial: practice plus the live gap to your own best lap
   solo?: boolean; // a guest room: only the real players are on track, no computer cars
+  physicsHz?: 120 | 500;
   perf?: boolean; // 120 fps first: a lower resolution ceiling and a lighter rain field
 };
 
@@ -211,7 +212,7 @@ export class Race {
   private renderer: THREE.WebGLRenderer;
   private post: PostFX;
   // reflections that follow the sky: the paint, the kerbs and the wet road mirror the real time of day
-  private env: SkyEnv;
+  private env: SkyEnv | null;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   // seconds spent under the frame budget with the post chain on: past this it is switched off once
@@ -239,6 +240,25 @@ export class Race {
   private nextFrame = 0;
   // leftover time the fixed physics step has not used yet (see frame)
   private acc = 0;
+  private readonly stepSeconds: number;
+  private readonly maxSteps: number;
+  private physicsSteps = 0;
+  private droppedPhysicsSeconds = 0;
+  private resetFrameClock = () => {
+    if (document.hidden) return;
+    const now = performance.now();
+    this.last = this.previousRaf = this.fpsT = now;
+    this.nextFrame = this.acc = this.renderAcc = this.fpsN = 0;
+    for (const car of this.cars) {
+      car.prevS = car.s;
+      car.prevD = car.d;
+      car.prevPsi = car.psi;
+    }
+  };
+
+  get simulationTiming() {
+    return { stepHz: 1 / this.stepSeconds, steps: this.physicsSteps, droppedSeconds: this.droppedPhysicsSeconds };
+  }
   private previousRaf = 0;
   private refreshMs = 1000 / 60;
   private stableSeconds = 0;
@@ -303,8 +323,8 @@ export class Race {
   // soft shadow maps: 1536 lines over the stretch of road around the car. One downgrade to 1024
   // is allowed if the machine cannot hold its frame rate; the program is never rebuilt for it.
   private shadowSize = 1536;
+  private shadowAt = -Infinity;
   private shadowSlowT = 0;
-  private frameNo = 0;
   // the orbit test camera's options are read once, not rebuilt from the query every frame
   private orbitNear = /orbit=near/.test(location.search);
   private orbitAng = new URLSearchParams(location.search).get("ang");
@@ -372,6 +392,10 @@ export class Race {
     this.practice = !!opts.practice;
     this.tt = !!opts.tt && this.practice;
     this.solo = !!opts.solo;
+    // Keep the tuned 120 Hz path for normal play and rooms. Only offline practice opts in.
+    const experiment = this.practice && !this.tt && !this.solo && opts.physicsHz === 500;
+    this.stepSeconds = experiment ? 1 / 500 : 1 / 120;
+    this.maxSteps = Math.round((8 / 120) / this.stepSeconds);
     this.track = new Track(meta, raw);
     this.hour = opts.startHour;
     // MSAA up to a 2x screen: a tablet used to get neither the extra pixels nor the smoothing,
@@ -379,18 +403,21 @@ export class Race {
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" }));
     this.level = LEVELS[opts.difficulty] ?? LEVELS[2];
     this.pitNext = opts.tire === "medium" ? "hard" : "medium";
-    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMapping = THREE.AgXToneMapping;
     r.outputColorSpace = THREE.SRGBColorSpace;
     // Soft PCF shadows: the light covers only the section of road around the player (see world.ts),
     // so the pass is a fraction of what a whole-circuit shadow camera would cost.
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.type = THREE.PCFShadowMap;
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
-    this.env = new SkyEnv(r, this.scene);
+    const supportsHdr = r.extensions.has("EXT_color_buffer_float") || r.extensions.has("EXT_color_buffer_half_float");
+    this.env = supportsHdr ? new SkyEnv(r, this.scene) : null;
     // a phone screen already runs at two or three device pixels per point: it gets the bloom and
     // the grade, but not four more multisamples on top
     const coarsePointer = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-    this.post = new PostFX(r, this.scene, this.camera, coarsePointer ? 2 : 4);
+    this.post = new PostFX(r, this.scene, this.camera, coarsePointer || opts.perf ? 0 : 2);
+    this.post.setEnabled(supportsHdr);
+    this.shadowSize = opts.perf ? 1024 : 1536;
     this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.mirrorRT.texture.minFilter = THREE.LinearFilter;
@@ -402,6 +429,7 @@ export class Race {
     this.mirrorQuad.frustumCulled = false;
     this.mirrorScene.add(this.mirrorQuad);
     this.world = buildWorld(this.scene, this.track, r);
+    this.world.setShadowSize(this.shadowSize);
     this.weather = opts.weather ?? "clear";
     this.rainRate = this.surfaceWater = WEATHER[this.weather].rain;
     this.startsWet = this.weather === "rain";
@@ -428,7 +456,8 @@ export class Race {
     // corner, the first rain shower or the first damaged wing compiles a new program mid-race and
     // shows up as a single long frame.
     this.precompile();
-    this.last = performance.now();
+    this.resetFrameClock();
+    document.addEventListener("visibilitychange", this.resetFrameClock);
     this.raf = requestAnimationFrame(this.frame);
   }
 
@@ -657,7 +686,6 @@ export class Race {
 
   private frame = (now: number) => {
     if (this.disposed) return;
-    this.frameNo++;
     this.raf = requestAnimationFrame(this.frame);
     const interval = now - this.previousRaf;
     this.previousRaf = now;
@@ -717,17 +745,7 @@ export class Race {
     // local time keeps moving once the lights come on
     if (this.phase !== "grid") this.hour = (this.hour + (dt * CLOCK_SPEED) / 3600) % 24;
     if (Math.abs(this.hour - this.skyT) > 0.004) this.updateSky();
-    // A fixed physics step: the springs in the car (roll, pitch, tyre slip) used to be integrated
-    // with whatever dt the frame happened to have, so a 144 Hz screen and a 60 Hz screen made the
-    // same car wobble differently and a long frame could make it ring. The step is now always
-    // 1/120 s and the loop is already capped at 120 pictures a second, so it is one step a frame.
-    const STEP = 1 / 120;
-    this.acc = Math.min(0.2, this.acc + dt);
-    const steps = Math.min(8, Math.floor(this.acc / STEP));
-    if (steps) {
-      this.acc -= steps * STEP;
-      for (let k = 0; k < steps; k++) this.step(STEP);
-    }
+    this.advancePhysics(dt);
     // The page is redrawn ten times a second: every React pass is a few milliseconds of main
     // thread, and at 144 fps that alone is a visible hiccup ten times a second.
     if (now - this.hudT > 125) { this.hudT = now; this.emitHud(); }
@@ -739,7 +757,20 @@ export class Race {
     this.renderAcc = 0;
   };
 
-  private updateSky() {
+  private advancePhysics(dt: number) {
+    const available = this.acc + dt;
+    // Keep catch-up bounded, carrying short stalls into the next frame and tracking discarded time.
+    const due = Math.floor((available + 1e-10) / this.stepSeconds);
+    const steps = Math.min(this.maxSteps, due);
+    const maxBacklog = this.maxSteps * this.stepSeconds;
+    const remaining = Math.max(0, available - steps * this.stepSeconds);
+    this.acc = Math.min(maxBacklog, remaining);
+    this.droppedPhysicsSeconds += remaining - this.acc;
+    this.physicsSteps += steps;
+    for (let i = 0; i < steps; i++) this.step(this.stepSeconds);
+  }
+
+  private updateSky(refreshEnvironment = false) {
     this.skyT = this.hour;
     skyAt(this.hour, this.skyHeading, this.sky);
     applyWeather(this.sky, this.weather, this.rainRate, this.mist);
@@ -756,7 +787,7 @@ export class Race {
       this.sky.exposure *= 1 + 0.16 * lift;
     }
     this.world.setSky(this.sky, this.wetness);
-    this.env.update(this.sky);
+    this.env?.update(this.sky, performance.now(), refreshEnvironment);
     this.audio?.setRain(this.rainRate);
     const k = this.sky;
     this.rain.setLook(k.rain, k.fog, k.lamps, k.dark);
@@ -778,7 +809,7 @@ export class Race {
       car.compound = this.aiStartTire();
       car.rig.band.color.set(TIRES[car.compound].color);
     }
-    this.updateSky();
+    this.updateSky(true);
   }
 
   // A rain race gets the occasional strike: a double flicker in the sky and, a moment later,
@@ -846,7 +877,7 @@ export class Race {
   setStartHour(h: number) {
     if (this.phase !== "grid") return;
     this.hour = h;
-    this.updateSky();
+    this.updateSky(true);
   }
 
   private step(dt: number) {
@@ -1569,11 +1600,11 @@ export class Race {
     const sub = Math.max(1, Math.ceil(dt / 0.008)), h = dt / sub;
     const decay = Math.exp(-dt * 2.5);
     const wet = this.wetness > 0.13;
-    // Render interpolation: physics runs at a fixed 120 Hz, the screen may run at 60, 90 or 144.
+    // Render interpolation: the screen and the fixed physics loop have independent rates.
     // Drawing the latest state directly made the car step by a whole physics slice on some frames
     // and not at all on others. Placing it between the last two states gives every screen one
     // evenly spaced picture, and one physics step of latency (8 ms) is below what a driver feels.
-    const alpha = Math.max(0, Math.min(1, this.acc / (1 / 120)));
+    const alpha = Math.min(1, this.acc / this.stepSeconds);
     for (const c of this.cars) {
       let dp = c.psi - c.prevPsi;
       dp = Math.atan2(Math.sin(dp), Math.cos(dp));
@@ -1593,7 +1624,8 @@ export class Race {
       // the wheel's rim and sidewall band are a few pixels at 55 m, but a dozen draw calls on
       // every rival. The player's car always keeps its detail because the camera sits on it.
       if (!c.player) {
-        const near = r.position.distanceToSquared(this.camera.position) < 55 * 55;
+        const detailRadius = c.rig.detail[0].visible ? 62 : 52;
+        const near = r.position.distanceToSquared(this.camera.position) < detailRadius ** 2;
         if (c.rig.detail[0].visible !== near) for (const o of c.rig.detail) o.visible = near;
       }
       // Real shadows for the cars around the camera, contact shadows for the rest: a rival
@@ -1695,7 +1727,10 @@ export class Race {
       const scissor = r.getScissorTest();
       r.setScissorTest(false);
       r.setRenderTarget(this.mirrorRT);
+      const shadowUpdate = r.shadowMap.needsUpdate;
+      r.shadowMap.needsUpdate = false;
       r.render(this.scene, m);
+      r.shadowMap.needsUpdate = shadowUpdate;
       r.setRenderTarget(target);
       r.setScissorTest(scissor);
     }
@@ -1802,16 +1837,15 @@ export class Race {
     // a strike lifts the exposure for a few frames, so the light reaches the car, the barriers
     // and the rear-view mirror too, not only the sky
     this.renderer.toneMappingExposure = this.sky.exposure * (1 + this.flash * 0.35);
-    // When the frame budget is already tight, refresh the shadow map on alternate frames: the map
-    // is then at most 8 ms stale, which is invisible at racing speed, and the cost is halved.
-    // 120 fps mode updates the shadow map on alternate frames from the start: a shadow one frame
-    // old is invisible at speed, and half the shadow pass is real headroom for the next frame.
-    const shadowEvery = this.opts.perf ? 2 : this.workMs > 10.5 ? 2 : 1;
-    this.renderer.shadowMap.autoUpdate = shadowEvery === 1;
-    if (shadowEvery > 1) this.renderer.shadowMap.needsUpdate = this.frameNo % shadowEvery === 0;
-    // A restrained radial smear once the car is really moving: it sells the speed without
-    // blurring the braking boards or the car itself (the centre of the frame stays sharp).
-    this.post.setMotion(Math.min(0.85, Math.max(0, (Math.abs(p.v) - 26) / 78)));
+    // The mirror uses the main view's shadow map. Only the primary render refreshes it.
+    // Count scheduled renders rather than raw RAF callbacks (which may be skipped at 144 Hz).
+    const shadowHz = this.opts.perf || this.workMs > 10.5 ? 40 : 60;
+    const shadowNow = performance.now();
+    this.renderer.shadowMap.autoUpdate = false;
+    if (shadowNow - this.shadowAt >= 1000 / shadowHz - 0.5) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowAt = shadowNow;
+    }
     this.post.render(this.scene, cam);
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
     if (this.cameraMode === "tcam" || this.cameraMode === "cockpit") this.renderMirror(root, fwd);
@@ -1959,6 +1993,7 @@ export class Race {
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
+    document.removeEventListener("visibilitychange", this.resetFrameClock);
     this.resizeObs.disconnect();
     this.world.dispose();
     this.smoke.dispose();
@@ -1976,7 +2011,7 @@ export class Race {
         mats.forEach((x) => x.dispose());
       }
     });
-    this.env.dispose();
+    this.env?.dispose();
     this.post.dispose();
     this.mirrorRT?.dispose();
     (this.mirrorQuad?.material as THREE.Material | undefined)?.dispose();

@@ -82,6 +82,7 @@ const FILE_NOTE: Record<string, string> = {
   "vite.config.ts": "미리보기·빌드 설정",
   "wrangler.jsonc": "게시(호스팅) 설정",
   "worker/index.ts": "게시된 주소의 서버 시작점",
+  "test/race-browser.mjs": "출발 신호, 물리 스텝, 가속과 DRS를 확인하는 브라우저 시험",
   "scripts/source-files.mjs": "이 소스코드 화면에 파일 목록과 내용을 만들어 줘요",
   "AGENTS.md": "만들면서 정한 것들을 적은 작업 노트",
   "DESIGN.md": "기본 틀의 디자인 규칙",

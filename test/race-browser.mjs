@@ -1,0 +1,97 @@
+// Run against a served production build with the standard Playwright package.
+// PLAYWRIGHT_MODULE and CHROMIUM_PATH can point to a locally installed browser toolchain.
+import assert from "node:assert/strict";
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
+const base = process.env.F1_TEST_URL ?? "http://localhost:4173/fakef1ggya/";
+const executablePath = process.env.CHROMIUM_PATH;
+const browser = await chromium.launch({
+  executablePath,
+  args: process.env.F1_SOFTWARE_GL ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : [],
+});
+try {
+  const page = await browser.newPage({ viewport: { width: 860, height: 540 } });
+  const errors = [];
+  await page.route("**/api/multiplayer/**", (route) => route.fulfill({ status: 503 }));
+  await page.route("**/api/room/**", (route) => route.fulfill({ status: 503 }));
+  await page.routeWebSocket(/^wss?:/, (socket) => socket.close());
+  await page.addInitScript(() => {
+    let seed = 857;
+    Math.random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    };
+  });
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (/Shader Error|INVALID_FRAMEBUFFER_OPERATION|Framebuffer is incomplete/.test(message.text())) errors.push(message.text());
+  });
+  const run = async (physics, fps, extra = "") => {
+    await page.goto(new URL(`race/shanghai?mode=practice&control=keyboard&radio=0&aplog=1&tod=12&weather=clear&physics=${physics}${extra}`, base).href);
+    await page.waitForFunction(() => Boolean(window.__race), null, { timeout: 90000 });
+    await page.evaluate(() => cancelAnimationFrame(window.__race.raf));
+    // Start through the ordinary practice UI, then advance simulation time deterministically.
+    if (!extra) await page.getByRole("button", { name: "연습 시작", exact: true }).click();
+    const result = await page.evaluate(({ fps, extra }) => {
+      const race = window.__race;
+      if (extra) return { rate: race.simulationTiming.stepHz };
+      const player = race.player;
+      const frame = () => race.advancePhysics(1 / fps);
+      race.input.auto = false;
+      race.input.throttle = 0;
+      const initialS = player.s;
+      let sawLight = false;
+      let steps = 0;
+      if (race.phase !== "lights") throw new Error("Start button skipped the lights");
+      const stepHz = race.simulationTiming.stepHz;
+      // Advance one physics tick at a time under the lights so each run starts
+      // its three seconds of identical throttle on the same simulation tick.
+      race.acc = 0;
+      while (race.phase === "lights" && steps++ < stepHz * 8) {
+        race.advancePhysics(1 / stepHz);
+        sawLight ||= race.lightsOn > 0;
+        if (player.s !== initialS || player.v !== 0) throw new Error("Moved before throttle");
+      }
+      if (!sawLight || race.phase !== "racing") throw new Error("Lights did not complete");
+      race.input.throttle = 1;
+      const begin = race.simulationTiming;
+      for (let i = 0; i < fps * 3; i++) frame();
+      const end = race.simulationTiming;
+      const result = { speed: player.v * 3.6, distance: player.s - initialS,
+        rate: end.stepHz, steps: end.steps - begin.steps, lost: end.droppedSeconds - begin.droppedSeconds };
+      player.s = race.track.drsZones[0].a + 5;
+      race.input.drs = true;
+      race.updateDrs(player);
+      if (!race.drsOn) throw new Error("Dry practice DRS failed in its zone");
+      race.rainRate = 1;
+      race.updateDrs(player);
+      if (race.drsOn) throw new Error("DRS stayed open in rain");
+      race.render(1 / fps);
+      const gl = race.renderer.getContext();
+      if (gl.getError() !== gl.NO_ERROR) throw new Error("WebGL render error");
+      return result;
+    }, { fps, extra });
+    console.log({ physics, fps, ...result });
+    return result;
+  };
+
+  for (const rate of [120, 500]) {
+    const results = [];
+    for (const fps of [30, 60, 144]) {
+      const result = await run(rate, fps);
+      assert.equal(result.rate, rate);
+      assert.equal(result.steps, 3 * rate);
+      assert.equal(result.lost, 0);
+      assert(result.speed > 40, "car accelerated after green");
+      results.push(result);
+    }
+    for (const result of results.slice(1)) {
+      assert(Math.abs(result.speed - results[0].speed) < 0.3, "speed varies with display cadence");
+      assert(Math.abs(result.distance - results[0].distance) < 0.2, "distance varies with display cadence");
+    }
+  }
+  assert.equal((await run(500, 60, "&room=ABC123&name=Test")).rate, 120);
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

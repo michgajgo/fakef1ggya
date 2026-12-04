@@ -34,11 +34,9 @@ export type World = {
   dispose(): void;
 };
 
-const disposables: { dispose(): void }[] = [];
-const keep = <X extends { dispose(): void }>(x: X) => (disposables.push(x), x);
-
 export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.WebGLRenderer): World {
-  disposables.length = 0;
+  const disposables: { dispose(): void }[] = [];
+  const keep = <X extends { dispose(): void }>(x: X) => (disposables.push(x), x);
   // Each venue starts from its scenery type, then takes the planting and the ground of the real
   // place from its own backdrop entry.
   const bk = BACKDROPS[track.meta.id] ?? {};
@@ -204,6 +202,29 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     scene.add(m);
     return m;
   };
+  // Contiguous sections retain their original UVs and vertex attributes. Each can be culled
+  // independently by the main camera, mirror or shadow camera without touching the track data.
+  const splitStrip = (mesh: THREE.Mesh, name: string, verticesPerSection: number) => {
+    const source = mesh.geometry;
+    const count = source.getAttribute("position").count;
+    for (let from = 0; from < count; from += verticesPerSection) {
+      const end = Math.min(count, from + verticesPerSection);
+      const geo = keep(new THREE.BufferGeometry());
+      for (const [name, attr] of Object.entries(source.attributes)) {
+        const array = attr.array.subarray(from * attr.itemSize, end * attr.itemSize);
+        geo.setAttribute(name, new THREE.BufferAttribute(array, attr.itemSize, attr.normalized));
+      }
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+      const section = new THREE.Mesh(geo, mesh.material);
+      section.name = name;
+      section.receiveShadow = mesh.receiveShadow;
+      section.castShadow = mesh.castShadow;
+      scene.add(section);
+    }
+    scene.remove(mesh);
+  };
+  const stripSamples = Math.max(1, Math.round(320 / track.step));
   const offsetMat = (m: THREE.Material, units: number) => {
     m.polygonOffset = true; m.polygonOffsetFactor = -units; m.polygonOffsetUnits = -units * 4;
     return keep(m);
@@ -257,7 +278,10 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       const rub = (k: number, d: number) => {
         const off = d - track.raceD[k % n];
         const corner = Math.min(1, Math.abs(track.kappa[k % n]) * 55);
-        const patches = 0.025 * Math.sin(k * 0.07 + d * 0.3) + 0.025 * Math.sin(k * 0.023 - d * 0.18);
+        const sample = k % n;
+        const x = track.px[sample] + track.nx[sample] * d, z = track.pz[sample] + track.nz[sample] * d;
+        const patches = 0.036 * Math.sin(x * 0.072 + z * 0.051) * Math.cos(z * 0.086)
+          + 0.024 * Math.sin(x * 0.23 - z * 0.13);
         const polish = (0.16 + 0.19 * corner) * Math.exp(-(off * off) / (4.6 + corner));
         const value = 0.97 + patches - polish;
         return [value, value * 0.985, value * 0.97];
@@ -267,7 +291,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         [rub(i, d1), rub(i + 1, d1), rub(i, d0), rub(i + 1, d0)]);
     }
   }
-  const roadGeo = toMesh(road, roadMat).geometry;
+  const roadMesh = toMesh(road, roadMat);
+  const roadGeo = roadMesh.geometry;
   const coords = roadGeo.getAttribute("uv");
   const offsets = new Float32Array(coords.count);
   for (let v = 0; v < coords.count; v++) {
@@ -275,21 +300,6 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     offsets[v] = coords.getX(v) * 11 - track.raceD[k];
   }
   roadGeo.setAttribute("lineOffset", new THREE.BufferAttribute(offsets, 1));
-  // Wet-road glow: the lamps' smears lying on the tarmac after dark, and a faint sheen of the sky by
-  // day, drawn as one additive sheet that shares the road's own geometry. It is what makes a wet
-  // circuit read at night; the per-pixel water shader above does the water itself.
-  const sheenTex = keep(T.wetSheenTexture());
-  sheenTex.wrapS = sheenTex.wrapT = THREE.RepeatWrapping;
-  sheenTex.repeat.set(1.15, 0.085);
-  const sheenMat = keep(new THREE.MeshBasicMaterial({
-    map: sheenTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
-    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8,
-  }));
-  const sheenRoad = new THREE.Mesh(roadGeo, sheenMat);
-  sheenRoad.position.y = 0.03;
-  sheenRoad.renderOrder = 1;
-  scene.add(sheenRoad);
-
   // run-off between the kerb and the wall
   // painted run-off: its own aggregate-and-paint-wear tile, tinted per vertex, so a green apron
   // looks like weathered paint over tarmac rather than a flat green slab
@@ -441,12 +451,15 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       }
     }
   }
-  toMesh(wall, wallMat).castShadow = true;
+  const wallMesh = toMesh(wall, wallMat);
+  wallMesh.castShadow = true;
+  splitStrip(wallMesh, "Barrier section", stripSamples * 12);
   toMesh(gridWall, keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide })));
   toMesh(wallTop, topMat);
   if (fence.pos.length) {
     const ft = keep(T.fenceTexture());
-    toMesh(fence, keep(new THREE.MeshStandardMaterial({ map: ft, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6 })), false);
+    const fenceMesh = toMesh(fence, keep(new THREE.MeshStandardMaterial({ map: ft, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6 })), false);
+    splitStrip(fenceMesh, "Fence section", stripSamples * 12);
   }
 
   // bridge embankment / pillars where the track is raised (Suzuka crossover)
@@ -884,19 +897,19 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     const previous = new Float32Array(coords.count * 3), next = new Float32Array(coords.count * 3);
     let j = 0;
     for (let v = 0; lamps.length && v < coords.count; v++) {
-      const sample = Math.round(coords.getY(v) * 9 / track.step);
       // All six vertices of a road quad use the pair at the segment midpoint.
       const segment = Math.floor(v / (lanes * 6));
       while (j < lamps.length && lamps[j].sample <= segment) j++;
       const a = lamps[(j + lamps.length - 1) % lamps.length], b = lamps[j % lamps.length];
-      const y = track.py[sample % n];
-      previous.set([a.x, a.y - y, a.z], v * 3);
-      next.set([b.x, b.y - y, b.z], v * 3);
+      previous.set([a.x, a.y, a.z], v * 3);
+      next.set([b.x, b.y, b.z], v * 3);
     }
     roadGeo.setAttribute("lampA", new THREE.BufferAttribute(previous, 3));
     roadGeo.setAttribute("lampB", new THREE.BufferAttribute(next, 3));
     scene.add(poleM, headM);
   }
+
+  splitStrip(roadMesh, "Road section", stripSamples * lanes * 6);
 
   // ---------- grass tufts on the verges
   // A flat green plane is the giveaway of a cheap circuit. Thousands of instanced blade clusters
@@ -1032,11 +1045,26 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     const tmp = new THREE.Object3D();
     const plant = (geo: THREE.BufferGeometry, mat: THREE.MeshStandardMaterial, mats: THREE.Matrix4[], shades?: THREE.Color[]) => {
       if (!mats.length) return;
-      const im = new THREE.InstancedMesh(keep(geo), mat, mats.length);
-      mats.forEach((m, k) => im.setMatrixAt(k, m));
-      if (shades) shades.forEach((c, k) => im.setColorAt(k, c));
-      im.computeBoundingSphere();
-      scene.add(im);
+      const cells = new Map<string, number[]>();
+      for (const [i, matrix] of mats.entries()) {
+        const x = Math.floor(matrix.elements[12] / 320), z = Math.floor(matrix.elements[14] / 320);
+        const id = `${x},${z}`;
+        const indices = cells.get(id);
+        if (indices) indices.push(i);
+        else cells.set(id, [i]);
+      }
+      keep(geo);
+      for (const indices of cells.values()) {
+        const mesh = keep(new THREE.InstancedMesh(geo, mat, indices.length));
+        indices.forEach((i, slot) => {
+          mesh.setMatrixAt(slot, mats[i]);
+          if (shades) mesh.setColorAt(slot, shades[i]);
+        });
+        mesh.computeBoundingBox();
+        mesh.computeBoundingSphere();
+        mesh.name = "Vegetation cell";
+        scene.add(mesh);
+      }
     };
     const pad = 380;
     const margin = track.meta.street ? 12 : 26;
@@ -1072,7 +1100,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         tmp.updateMatrix(); foliage.push(tmp.matrix.clone());
         trunks.push(trunkAt(sp, h, 1));
       }
-      const leafGeo = keep(new THREE.IcosahedronGeometry(1, 1));
+      const leafGeo = new THREE.IcosahedronGeometry(1, 1);
       const crown = leafGeo.getAttribute("position");
       const shades = new THREE.Float32BufferAttribute(new Float32Array(crown.count * 3), 3);
       for (let i = 0; i < crown.count; i++) {
@@ -1083,7 +1111,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         const shade = 0.77 + 0.17 * y + 0.06 * lobe;
         shades.setXYZ(i, shade, shade, shade * 0.9);
       }
-      leafGeo.computeVertexNormals();
+      // Keep the smooth sphere normals across the perturbed silhouette. Vertex colours show
+      // overlapping foliage shades without harsh flat faces or extra leaf draw calls.
       leafGeo.setAttribute("color", shades);
       const leafMat = keep(new THREE.MeshStandardMaterial({ color: cfg.leaf, roughness: 0.94, vertexColors: true }));
       const tint = new THREE.Color();
@@ -1325,7 +1354,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         // Singapore: Marina Bay Sands and the observation wheel
         for (let k = 0; k < 3; k++) add(new THREE.Mesh(keep(new THREE.BoxGeometry(30, 200, 34)), cityMat), k * 64 - 64, 100, 0);
         add(new THREE.Mesh(keep(new THREE.BoxGeometry(230, 8, 46)), cityMat), 0, 204, 0);
-        addWheel(scene, at.x + 320, at.z - 240, 70, 0xff4fd8);
+        addWheel(scene, keep, at.x + 320, at.z - 240, 70, 0xff4fd8);
       } else if (kind === "cota") {
         // Austin: the red observation tower
         add(new THREE.Mesh(keep(new THREE.CylinderGeometry(9, 13, 92, 10)), stoneMat), 0, 46, 0);
@@ -1353,7 +1382,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     }
   }
 
-  if (track.meta.id === "suzuka") addWheel(scene, p0.x + (track.wallL[0] + 120) * track.nx[0], p0.z + (track.wallL[0] + 120) * track.nz[0], 25, 0xffffff);
+  if (track.meta.id === "suzuka") addWheel(scene, keep, p0.x + (track.wallL[0] + 120) * track.nx[0], p0.z + (track.wallL[0] + 120) * track.nz[0], 25, 0xffffff);
 
   // ---------- clouds as soft billboards on a dome, tinted by the time of day
   const clouds = new THREE.Group();
@@ -1420,7 +1449,6 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   }
 
   const hillsCol = new THREE.Color(cfg.hills), tmpC = new THREE.Color();
-  const SHEEN_WHITE = new THREE.Color(1, 1, 1);
   return {
     sun,
     startLights,
@@ -1448,10 +1476,6 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       hemi.intensity *= 1 + 0.65 * k.lamps;
       sun.intensity *= 1 + 0.12 * k.lamps;
       for (const m of cmats) { m.color.copy(k.cloud).lerp(k.fog, 0.6 * haze); m.opacity = k.cloudA * (1 - 0.5 * haze); }
-      // the reflected light lying on the wet tarmac: faint by day, the lamps' own smears after dark
-      sheenMat.opacity = Math.min(0.78, wetness * (0.12 + 0.72 * k.lamps));
-      sheenRoad.visible = sheenMat.opacity > 0.002;
-      sheenMat.color.copy(k.fog).lerp(SHEEN_WHITE, 0.6).multiplyScalar(0.45 + 0.9 * k.lamps);
       cloudBase.copy(k.cloud);
       const shown = Math.round(puffs.length * (0.25 + 0.75 * k.cover)), grow = 1 + 0.6 * Math.max(0, (k.cover - 0.6) / 0.4);
       puffs.forEach(([sp, w], i) => { sp.visible = i < shown; sp.scale.set(w * grow, w * 0.42 * grow, 1); });
@@ -1514,13 +1538,14 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       }
     },
     dispose() {
+      sun.shadow.dispose();
       for (const d of disposables) d.dispose();
       disposables.length = 0;
     },
   };
 }
 
-function addWheel(scene: THREE.Scene, x: number, z: number, r: number, color: number) {
+function addWheel(scene: THREE.Scene, keep: <X extends { dispose(): void }>(resource: X) => X, x: number, z: number, r: number, color: number) {
   const g = new THREE.Group();
   const mat = keep(new THREE.MeshStandardMaterial({ color: 0x9aa0aa, metalness: 0.7, roughness: 0.4, emissive: color, emissiveIntensity: color === 0xffffff ? 0 : 1.2 }));
   const ring = new THREE.Mesh(keep(new THREE.TorusGeometry(r, r * 0.02, 6, 64)), mat);
