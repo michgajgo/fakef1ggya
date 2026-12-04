@@ -13,13 +13,13 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="에쁘 1 시뮬 ㅠㅠㅠ" />
     <meta name="twitter:image" content="https://michgajgo.github.io/fakef1ggya/profile.png" />
-    <meta name="color-scheme" content="dark light" />
+    <meta name="color-scheme" content="dark" />
     <script>
-      // 기기 설정(라이트/다크)을 첫 그림 전에 바로 반영해, 어두운 화면이 한 번 번쩍이지 않게 해요.
+      // 게임은 항상 다크 모드: 첫 그림 전에 고정해, 라이트 기기에서도 흰 화면이 번쩍이지 않게 해요.
       (function () {
         try {
-          var dark = !window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches;
-          document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+          document.documentElement.setAttribute("data-theme", "dark");
+          document.documentElement.style.colorScheme = "dark";
         } catch (e) {}
       })();
     </script>

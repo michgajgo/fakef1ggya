@@ -36,20 +36,21 @@ export function partOfDay(h: number) {
 
 // Starting conditions and their visual presets.
 // cover: share of the sky under cloud; rain: 0 dry .. 1 heavy; grip/brake: what the wet road leaves.
-export type Weather = "clear" | "cloudy" | "overcast" | "rain";
+export type Weather = "clear" | "cloudy" | "overcast" | "drizzle" | "rain";
 export const WEATHER: Record<Weather, { name: string; icon: string; cover: number; rain: number; grip: number; brake: number; note: string }> = {
   clear: { name: "맑음", icon: "☀", cover: 0.18, rain: 0, grip: 1, brake: 1, note: "마른 노면" },
   cloudy: { name: "구름 많음", icon: "⛅", cover: 0.6, rain: 0, grip: 1, brake: 1, note: "마른 노면" },
   overcast: { name: "흐림", icon: "☁", cover: 1, rain: 0, grip: 1, brake: 1, note: "마른 노면 · 조금 어두워요" },
-  rain: { name: "비", icon: "☂", cover: 1, rain: 1, grip: 0.84, brake: 0.86, note: "젖은 노면 · 미끄러워요" },
+  drizzle: { name: "약한 비", icon: "🌦", cover: 1, rain: 0.45, grip: 0.93, brake: 0.94, note: "조금 젖은 노면 · 미끄러워요" },
+  rain: { name: "많은 비", icon: "☂", cover: 1, rain: 1, grip: 0.84, brake: 0.86, note: "젖은 노면 · 미끄러워요" },
 };
-export const WEATHERS: Weather[] = ["clear", "cloudy", "overcast", "rain"];
+export const WEATHERS: Weather[] = ["clear", "cloudy", "overcast", "drizzle", "rain"];
 
 // desert circuits rarely see rain; `not` rerolls into something different from what is showing
 export function randomWeather(desert = false, not?: Weather): Weather {
   const odds: [Weather, number][] = desert
-    ? [["clear", 0.62], ["cloudy", 0.24], ["overcast", 0.08], ["rain", 0.06]]
-    : [["clear", 0.36], ["cloudy", 0.28], ["overcast", 0.16], ["rain", 0.2]];
+    ? [["clear", 0.62], ["cloudy", 0.24], ["overcast", 0.08], ["drizzle", 0.04], ["rain", 0.04]]
+    : [["clear", 0.34], ["cloudy", 0.27], ["overcast", 0.16], ["drizzle", 0.12], ["rain", 0.16]];
   const pool = odds.filter(([w]) => w !== not);
   let r = Math.random() * pool.reduce((s, [, p]) => s + p, 0);
   for (const [w, p] of pool) if ((r -= p) <= 0) return w;
@@ -168,7 +169,7 @@ export function applyWeather(out: SkyState, w: Weather, rain = WEATHER[w].rain, 
   // Only while it actually rains, so a dry race never picks up fog it did not have. The bank is
   // rolled per race (and again when a shower starts), so one wet race is clear, the next is
   // hazy and the next is a proper pea-souper where the car in front fades out.
-  if (rain > 0.02 && mist > 0) {
+  if (mist > 0 && (rain > 0.02 || w === "overcast" || w === "cloudy" || w === "rain")) {
     const m = mist * Math.min(1, 0.45 + 0.55 * rain);
     out.fogNear = Math.max(35, out.fogNear * (1 - 0.70 * m));
     out.fogFar = Math.max(90, out.fogFar * (1 - 0.82 * m));

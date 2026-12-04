@@ -42,6 +42,10 @@ export default function RacePage() {
   const [weather, setWeatherState] = useState<Weather>(() => parseWeather(sp.get("weather")) ?? randomWeather(desert));
   const weatherRef = useRef(weather);
   weatherRef.current = weather;
+  // fog thickness while it rains: picked on the start screen, 0 none .. 1.35 a wall of grey
+  const [mist, setMistState] = useState(0.8);
+  const mistRef = useRef(mist);
+  mistRef.current = mist;
   const [check, setCheck] = useState<Check>(null);
   const [engineer, setEngineer] = useState("");
   const [diff, setDiff] = useState<Level>(parseLevel(sp.get("diff")));
@@ -122,7 +126,7 @@ export default function RacePage() {
     let race: Race | null = null, gone = false;
     loadTrack(meta.id).then((raw) => {
       if (gone) return;
-      race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, assist, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, practice, tt, perf, solo: inRoom }, raw, miniRef.current!);
+      race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, assist, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, mist: mistRef.current, practice, tt, perf, solo: inRoom }, raw, miniRef.current!);
       // the race opens on the broadcast T-cam: airbox height behind the halo, nose and both front
       // tyres in frame, with the rear-view mirror at the top. C still cycles the other views.
       race.cameraMode = "tcam";
@@ -348,7 +352,7 @@ export default function RacePage() {
       r.input.steerAssist = assist && !manual && !(v?.ready && v.source === "none" && v.lostFor > 700);
       // The camera and the touch screen get the corner line the car learned: full lock in a
       // hairpin is the one thing a hand in front of a webcam or a thumb button cannot give.
-      r.input.cornerAssist = v?.ready ? (assist ? 1 : 0.55) : touch ? (assist ? 0.9 : 0.5) : 0;
+      r.input.cornerAssist = v?.ready ? (assist ? 0.55 : 0.3) : touch ? (assist ? 0.5 : 0.28) : 0;
       // DRS is held while the open hand is up, and the engine decides whether it may open.
       // The touch button writes its own flag, so a tap never steers the car (K is steering too).
       r.input.drs = !!(v?.ready && v.drs) || !!k.DRS || (control === "keyboard" && !!k.KeyD) || !!pad?.drs;
@@ -535,6 +539,19 @@ export default function RacePage() {
     raceRef.current?.setWeather(w);
   }
 
+  // rain intensity: none (dry, grey sky), light rain, or a full wet race
+  function setRainLevel(v: number) {
+    const w: Weather = v === 0 ? "overcast" : v <= 0.5 ? "drizzle" : "rain";
+    setWeatherState(w);
+    raceRef.current?.setWeather(w);
+  }
+
+  // fog bank thickness while it rains
+  function setMistLevel(m: number) {
+    setMistState(m);
+    raceRef.current?.setMist(m);
+  }
+
   function rerollTime() {
     const h = randomStartHour();
     setStartHour(h);
@@ -637,7 +654,7 @@ export default function RacePage() {
   }, []);
   const uiScale = vp.w ? Math.max(0.72, Math.min(1, vp.w / 1700, vp.h / 1000)) : 1;
 
-  const view = { COMPOUNDS, LEVELS, WEATHER, allReady, assist, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, vis, visionRef, voiceCheck, voiceTest, vp, weather };
+  const view = { COMPOUNDS, LEVELS, WEATHER, allReady, assist, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, mist, setMistLevel, setRainLevel, vis, visionRef, voiceCheck, voiceTest, vp, weather };
   return (
     <RaceCtx.Provider value={view}>
       <RaceView />

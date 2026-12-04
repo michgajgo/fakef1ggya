@@ -22,6 +22,7 @@ export type RaceOptions = {
   driver: string; // the player's seat: a driver code from DRIVERS
   startHour: number; // local time at the lights, 0..24
   weather?: Weather; // conditions at the start
+  mist?: number; // fog thickness while it rains: 0 none .. 1.35 a bank you cannot see through
   practice?: boolean; // alone on track, no lap limit, every lap time kept
   tt?: boolean; // time trial: practice plus the live gap to your own best lap
   solo?: boolean; // a guest room: only the real players are on track, no computer cars
@@ -191,7 +192,7 @@ export class Race {
   track: Track;
   // cornerAssist: 0..1, how much the corner line the car learned helps the driver. It is only
   // raised for the camera and the touch screen, where full lock is hardest to give in time.
-  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: true, steerAssist: true, drs: false, cornerAssist: 0 };
+  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: false, steerAssist: false, drs: false, cornerAssist: 0 };
   phase: Hud["phase"] = "grid";
   onHud?: (h: Hud) => void;
   onLap?: (lap: LapEntry) => void;
@@ -317,9 +318,12 @@ export class Race {
   private spray: Spray;
   private splash: Splash;
   private weather: Weather = "clear";
-  // how thick the fog is while it rains: rolled per race (and again when a new shower starts)
+  // how thick the fog is while it rains: set from the grid, or rolled per race (and again when
+  // a new shower starts) when the driver leaves it on auto
   private mist = randomMist();
+  private mistSet: number | null = null;
   private rainRate = 0;
+  private startRain = 0;
   private surfaceWater = 0;
   private weatherStage = 0;
   private startsWet = false;
@@ -385,7 +389,7 @@ export class Race {
     // so the pass is a fraction of what a whole-circuit shadow camera would cost.
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
+    this.camera = new THREE.PerspectiveCamera(80, 1, 0.3, 9000);
     this.env = new SkyEnv(r, this.scene);
     // a phone screen already runs at two or three device pixels per point: it gets the bloom and
     // the grade, but not four more multisamples on top
@@ -403,8 +407,11 @@ export class Race {
     this.mirrorScene.add(this.mirrorQuad);
     this.world = buildWorld(this.scene, this.track, r);
     this.weather = opts.weather ?? "clear";
-    this.rainRate = this.surfaceWater = WEATHER[this.weather].rain;
-    this.startsWet = this.weather === "rain";
+    this.startRain = WEATHER[this.weather].rain;
+    this.rainRate = this.surfaceWater = this.startRain;
+    this.startsWet = this.startRain > 0.05;
+    this.mistSet = opts.mist ?? null;
+    if (this.mistSet !== null) this.mist = this.mistSet;
     this.rain = new Rain(this.scene, opts.perf ? 2600 : 4600);
     this.spray = new Spray(this.scene);
     this.splash = new Splash(this.scene);
@@ -769,9 +776,10 @@ export class Race {
   setWeather(w: Weather) {
     if (this.phase !== "grid") return;
     this.weather = w;
-    this.startsWet = w === "rain";
-    this.rainRate = this.surfaceWater = WEATHER[w].rain;
-    this.mist = randomMist();
+    this.startRain = WEATHER[w].rain;
+    this.startsWet = this.startRain > 0.05;
+    this.rainRate = this.surfaceWater = this.startRain;
+    this.mist = this.mistSet ?? randomMist();
     this.pitNext = this.wetness > 0.22 ? this.tireFor(Infinity) : this.player.compound === "medium" ? "hard" : "medium";
     for (const car of this.cars) {
       if (car.player) continue;
@@ -822,7 +830,7 @@ export class Race {
       this.weatherStage = 1;
       this.weather = "rain";
       // each shower brings its own mist: sometimes none, sometimes a proper fog bank
-      this.mist = randomMist();
+      this.mist = this.mistSet ?? randomMist();
       this.radio("비가 오기 시작했어요. 노면이 젖으면 인터미디어트를 준비하세요.", 0);
       this.audio?.weatherRadio();
     }
@@ -832,7 +840,7 @@ export class Race {
       this.radio("비가 그쳤어요. 노면이 마를 때까지 빗길 타이어를 유지하세요.", 0);
       this.audio?.weatherRadio();
     }
-    const targetRain = this.weatherStage === 1 || (initialRain && this.weatherStage === 0) ? 1 : 0;
+    const targetRain = this.weatherStage === 1 ? 1 : initialRain && this.weatherStage === 0 ? this.startRain : 0;
     this.rainRate += (targetRain - this.rainRate) * (1 - Math.exp(-dt / 7));
     this.surfaceWater += (this.rainRate - this.surfaceWater) * (1 - Math.exp(-dt / (targetRain ? 24 : 33)));
     if (this.weatherStage === 2 && this.surfaceWater < 0.20) {
@@ -840,6 +848,14 @@ export class Race {
       this.radio("노면이 말랐어요. 슬릭 타이어로 돌아갈 타이밍이에요.", 0);
       this.audio?.weatherRadio();
     }
+  }
+
+  // grid setup: fog thickness, picked on the start screen
+  setMist(m: number) {
+    if (this.phase !== "grid") return;
+    this.mistSet = Math.max(0, m);
+    this.mist = this.mistSet;
+    this.updateSky();
   }
 
   // grid setup: a different start time before the lights
@@ -1272,9 +1288,10 @@ export class Race {
     const kMax = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v, assist)) / v2);
     const want = Math.max(-1, Math.min(1, -kWant / kMax));
     const miss = want - steer;
-    // how much of the missing lock is given back: up to a third, only in a real corner
-    const help = Math.min(1, Math.abs(want) * 2.2) * 0.34 * assist;
-    return steer + Math.max(-0.35, Math.min(0.35, miss * help));
+    // how much of the missing lock is given back: a small nudge in a real corner, so the hands
+    // stay in charge of the wheel instead of the car steering itself
+    const help = Math.min(1, Math.abs(want) * 2.2) * 0.16 * assist;
+    return steer + Math.max(-0.2, Math.min(0.2, miss * help));
   }
 
   private humanSteer(c: Car, dt: number) {
@@ -1769,7 +1786,7 @@ export class Race {
       cam.position.copy(this.camPos).add(jitter);
       cam.lookAt(this.camLook);
       cam.near = 0.3;
-      cam.fov += ((near ? 64 : 60) + vf * (near ? 0.1 : 0.13) - cam.fov) * (1 - Math.exp(-dt * 4));
+      cam.fov += ((near ? 72 : 68) + vf * (near ? 0.1 : 0.13) - cam.fov) * (1 - Math.exp(-dt * 4));
     } else {
       // Both mounts follow the road grade. Suspension motion stays on the visible car.
       const roof = this.cameraMode === "tcam";
@@ -1783,7 +1800,7 @@ export class Race {
       cam.position.copy(eye);
       cam.lookAt(target);
       cam.near = roof ? 0.09 : 0.035;
-      cam.fov += ((roof ? 58 : 76) + Math.min(3, Math.abs(p.v) * 0.035) - cam.fov) * (1 - Math.exp(-dt * 5));
+      cam.fov += ((roof ? 65 : 82) + Math.min(3, Math.abs(p.v) * 0.035) - cam.fov) * (1 - Math.exp(-dt * 5));
       this.camInit = false;
       if (p.rig.display && performance.now() - this.displayT > 66) {
         this.displayT = performance.now();

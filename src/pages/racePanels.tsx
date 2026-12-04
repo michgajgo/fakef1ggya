@@ -10,7 +10,8 @@ import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, MicIcon, PracticeResul
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RacePanels() {
   const c = useContext(RaceCtx);
-  const { LEVELS, WEATHER, allReady, assist, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather } = c;
+  const { LEVELS, WEATHER, allReady, assist, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setAssist, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
+  const rainLevel = weather === "rain" ? 1 : weather === "drizzle" ? 0.45 : 0;
   // a finger on any screen button is touch driving: from then on the car accelerates itself
   const touched = (e: TouchEvent) => { e.preventDefault(); touchDrive.current = true; };
   // On a phone (or on a keyboard without a camera) DRS is a button rather than a hand signal.
@@ -192,6 +193,22 @@ export function RacePanels() {
                 <b className={weather === "rain" ? "text-[#7cc4ff]" : ""}><span aria-hidden>{WEATHER[weather].icon} </span>{WEATHER[weather].name}</b>
                 <span className="text-[#aab2c3]">{WEATHER[weather].note}</span>
                 <button type="button" onClick={rerollWeather} className="lg-btn px-2 py-1 text-xs">다른 날씨</button>
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+              <span className="flex items-center gap-1.5">
+                <span className="text-[#8a93a6]">비 강도</span>
+                {[{ v: 0, l: "비 없음" }, { v: 0.45, l: "적은 비" }, { v: 1, l: "많은 비" }].map((x) => (
+                  <button key={x.v} type="button" onClick={() => setRainLevel(x.v)} aria-pressed={Math.abs(rainLevel - x.v) < 0.01}
+                    className={`lg-chip px-2 py-1 ${Math.abs(rainLevel - x.v) < 0.01 ? "lg-chip-on" : ""}`}>{x.l}</button>
+                ))}
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="text-[#8a93a6]">안개</span>
+                {[{ v: 0, l: "없음" }, { v: 0.45, l: "옅게" }, { v: 0.8, l: "보통" }, { v: 1.35, l: "짙게" }].map((x) => (
+                  <button key={x.v} type="button" onClick={() => setMistLevel(x.v)} aria-pressed={Math.abs(mist - x.v) < 0.01}
+                    className={`lg-chip px-2 py-1 ${Math.abs(mist - x.v) < 0.01 ? "lg-chip-on" : ""}`}>{x.l}</button>
+                ))}
               </span>
             </div>
             {inRoom && (
