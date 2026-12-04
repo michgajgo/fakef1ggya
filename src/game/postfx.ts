@@ -33,7 +33,8 @@ const GradeShader = {
              + texture2D(tDiffuse, vUv - vec2(o.x, 0.0)).rgb
              + texture2D(tDiffuse, vUv + vec2(0.0, o.y)).rgb
              + texture2D(tDiffuse, vUv - vec2(0.0, o.y)).rgb;
-      c += (c - n * 0.25) * uSharpen;
+      vec3 detail = c - n * 0.25;
+      c += clamp(detail, vec3(-0.08), vec3(0.08)) * uSharpen;
       // contrast around mid grey, then saturation
       c = (c - 0.5) * uContrast + 0.5;
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -64,6 +65,7 @@ export class PostFX {
       samples,
     });
     this.composer = new EffectComposer(renderer, target);
+    this.composer.setPixelRatio(1);
     // Only the scene buffer carries geometry. The output pass writes into the other buffer,
     // and the final grade presents it. Those two swaps return the scene buffer to readBuffer.
     // The output pass shades a full-screen triangle, so resolving MSAA and depth here is wasted.
@@ -88,8 +90,8 @@ export class PostFX {
   }
 
   setSize(w: number, h: number, pixelRatio: number) {
-    this.composer.setPixelRatio(pixelRatio);
-    this.composer.setSize(w, h);
+    // Size the buffers once in physical pixels, including after a resolution change.
+    this.composer.setSize(Math.round(w * pixelRatio), Math.round(h * pixelRatio));
     (this.grade.uniforms.uRes.value as THREE.Vector2).set(w * pixelRatio, h * pixelRatio);
     // Bloom is a blur: drawing it at 60% of the picture's pixels is invisible in the result and
     // takes a large slice off the most expensive pass, which is what a corner or a pack of cars

@@ -840,11 +840,13 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     parent.add(mesh);
     return mesh;
   };
-  add(body, g.body.paint, paint);
-  add(body, g.body.carbon, m.carbon);
-  add(body, g.body.dark, m.dark, false);
-  add(body, g.body.metal, m.metal, false);
-  add(body, g.body.glass, m.glass, false);
+  const shell = new THREE.Group();
+  body.add(shell);
+  add(shell, g.body.paint, paint);
+  add(shell, g.body.carbon, m.carbon);
+  add(shell, g.body.dark, m.dark, false);
+  add(shell, g.body.metal, m.metal, false);
+  add(shell, g.body.glass, m.glass, false);
   const halo = add(body, g.body.halo, m.carbon, false);
   const driver = [add(body, g.helmet, helmet), add(body, g.visor, m.visor, false), add(body, g.helmetStripe, stripe, false)];
   const tcam = add(body, g.tcam, second ? new THREE.MeshStandardMaterial({ color: 0xf5e400, roughness: 0.4, emissive: 0x2a2600 }) : m.dark, false);
@@ -979,6 +981,29 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     wheels.push(spinW);
     if (w.front) steer.push(pivot);
   });
+  if (apx && player) {
+    // The supplied mesh uses the game's wheelbase and forward axis. Keep the interactive
+    // wing hinges, wheel display, halo and rain light on their existing physics pivots.
+    void import("three/examples/jsm/loaders/GLTFLoader.js").then(async ({ GLTFLoader }) => {
+      const url = import.meta.env.BASE_URL + "models/apx/apxgp_f1_car.gltf";
+      const { scene } = await new GLTFLoader().loadAsync(url);
+      if (!root.parent) return;
+      const shellNames = ["chassis", "engine_cover", "sidepods", "floor", "details", "suspension_front", "suspension_rear"];
+      const panels = shellNames.map(name => scene.getObjectByName(name));
+      const tires = ["wheel_FL", "wheel_FR", "wheel_RL", "wheel_RR"].map(name => scene.getObjectByName(name));
+      if (panels.some(node => !node) || tires.some(node => !node)) return;
+      shell.visible = false;
+      for (const panel of panels) body.add(panel!);
+      tires.forEach((tire, i) => {
+        wheels[i].children[0].visible = false;
+        tire!.position.set(0, 0, 0);
+        wheels[i].add(tire!);
+      });
+      for (const part of [...panels, ...tires]) part!.traverse(obj => {
+        if (obj instanceof THREE.Mesh) { obj.castShadow = true; casters.push(obj); }
+      });
+    }).catch(error => console.warn("APX model load failed", error));
+  }
   const casters: THREE.Mesh[] = [];
   root.traverse((o) => {
     const m = o as THREE.Mesh;

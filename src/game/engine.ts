@@ -275,6 +275,8 @@ export class Race {
   // counts display frames so a 240 Hz panel is drawn every other frame and nothing in between
   private paceN = 0;
   private stableSeconds = 0;
+  private readonly touchDisplay = matchMedia("(pointer: coarse)").matches;
+  private resolutionReduced = false;
   private hudT = 0;
   private fpsN = 0;
   private fpsT = 0;
@@ -693,8 +695,7 @@ export class Race {
       // start below the ceiling so the first seconds are already smooth, then climb if there is room
       this.lines = Math.min(this.lineCap, this.opts.perf ? 900 : 960);
     }
-    this.renderer.setPixelRatio(Math.max(0.75, Math.min(dpr, this.lines / h)));
-    this.renderer.setSize(w, h, false);
+    this.renderer.setDrawingBufferSize(w, h, Math.min(dpr, this.lines / h));
     this.post.setSize(w, h, this.renderer.getPixelRatio());
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
     if (this.mirrorRT) {
@@ -775,9 +776,9 @@ export class Race {
           // High quality keeps its floor low enough that 60 fps is reachable on a weaker GPU:
           // the resolution falls first, the frame rate is what the eye actually notices.
           const floor = this.opts.perf ? 640 : 540;
-          if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
+          if (this.lines > floor) { this.resolutionReduced = true; this.lines = Math.max(floor, this.lines - step); this.resize(); }
         } else if (this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
-          if (++this.stableSeconds >= 8 && this.lines < this.lineCap) {
+          if (!(this.touchDisplay && this.resolutionReduced) && ++this.stableSeconds >= 40 && this.lines < this.lineCap) {
             this.lines = Math.min(this.lineCap, this.lines + 48);
             this.resize();
             this.stableSeconds = 0;
