@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { PostFX } from "./postfx";
 import { SkyEnv } from "./env";
 import { DRIVERS, TEAMS, findCircuit, findDriver, seatOf, teamIndex, type CircuitMeta } from "./circuits";
 import { PHYS, RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, type RawTrack } from "./track";
@@ -222,13 +221,11 @@ export class Race {
   audio: EngineAudio | null = null;
 
   private renderer: THREE.WebGLRenderer;
-  private post: PostFX;
   // reflections that follow the sky: the paint, the kerbs and the wet road mirror the real time of day
   private env: SkyEnv | null;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   // seconds spent under the frame budget with the post chain on: past this it is switched off once
-  private postSlowT = 0;
   // the rear-view mirror: the same scene drawn again through a narrow lens at the top centre
   private mirrorCam = new THREE.PerspectiveCamera(20, 3.6, 0.4, 240);
   // The mirror is drawn into its own small picture at 60 a second and copied to the screen. Drawing
@@ -431,12 +428,6 @@ export class Race {
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
     const supportsHdr = r.extensions.has("EXT_color_buffer_float") || r.extensions.has("EXT_color_buffer_half_float");
     this.env = supportsHdr ? new SkyEnv(r, this.scene) : null;
-    // a phone screen already runs at two or three device pixels per point: it gets the bloom and
-    // the grade, but not four more multisamples on top
-    const coarsePointer = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-    this.post = new PostFX(r, this.scene, this.camera, coarsePointer || opts.perf ? 0 : 2);
-    this.post.setEnabled(supportsHdr);
-    if (coarsePointer) this.post.reduceBloomCost();
     this.shadowSize = opts.perf ? 1024 : 1536;
     this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
@@ -686,16 +677,15 @@ export class Race {
     // sharp, but a weaker GPU cannot be pushed to 2200 lines it will never hold
     this.lineCap = this.opts.perf
       ? Math.max(900, Math.min(1200, Math.round(h * dpr)))
-      : Math.max(1080, Math.min(1600, Math.round(h * dpr)));
+      : Math.max(1080, Math.min(1800, Math.round(h * dpr)));
     // Start at a resolution a laptop GPU can hold with shadows on; the frame-rate guard raises it
     // over the next seconds on a fast machine instead of starting heavy and dropping frames.
     if (!this.linesSet) {
       this.linesSet = true;
       // start below the ceiling so the first seconds are already smooth, then climb if there is room
-      this.lines = Math.min(this.lineCap, this.opts.perf ? 900 : 960);
+      this.lines = Math.min(this.lineCap, this.opts.perf ? 900 : 1080);
     }
     this.renderer.setDrawingBufferSize(w, h, Math.min(dpr, this.lines / h));
-    this.post.setSize(w, h, this.renderer.getPixelRatio());
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
     if (this.mirrorRT) {
       const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = this.renderer.getPixelRatio();
@@ -761,10 +751,6 @@ export class Race {
       // settle for 60 without ever dropping frames on purpose.
       const budget = Math.max(1000 / 120, Math.min(1000 / 60, this.refreshMs));
       const target = 1000 / budget;
-      // a machine that stays under its frame rate loses the bloom before it loses its lines
-      if (this.phase !== "grid" && this.post.isOn && this.fps < target * 0.85) {
-        if ((this.postSlowT += 0.25) > 0.75) this.post.reduceBloomCost();
-      } else if (this.postSlowT > 0) this.postSlowT = Math.max(0, this.postSlowT - 0.25);
       // A machine that stays under its frame rate gives up shadow resolution before it gives up
       // shadows: the map is reallocated once at 1024 and every material keeps its program.
       if (this.phase !== "grid" && this.fps < target * 0.82) {
@@ -1963,12 +1949,9 @@ export class Race {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowAt = shadowNow;
     }
-    this.post.render(this.scene, cam);
+    this.renderer.render(this.scene, cam);
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
     if (showMirror) this.renderMirror(root, fwd, refreshMirror, shadowNow);
-    // night: the floodlights, the boards and the wet road bloom harder, which is what makes a
-    // dark race read as floodlit instead of flat grey
-    this.post.setNight(this.sky.dark);
     // the mini map does not change fast enough to need every frame
     if ((this.miniT = (this.miniT + 1) % 3) === 0) this.drawMini();
     // engine
@@ -2148,7 +2131,6 @@ export class Race {
       }
     });
     this.env?.dispose();
-    this.post.dispose();
     this.mirrorRT?.dispose();
     (this.mirrorQuad?.material as THREE.Material | undefined)?.dispose();
     this.mirrorQuad?.geometry.dispose();
