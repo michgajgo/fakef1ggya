@@ -396,87 +396,187 @@ export class Smoke {
   }
 }
 
-// Rain streaks in a box that travels with the camera. Each drop is fixed in the world and falls,
-// wrapping round the box, so the drops stream past at the car's speed; the falling runs on the GPU.
+// Rain streaks in a box that travels with the camera. Every streak is a camera-facing quad, not a
+// line: it is soft across its width, has a bright head and a feathered tail, and is never thinner
+// than about a pixel, so it stays smooth at any distance instead of aliasing into needles.
+// Seven in ten streaks fill a near box; the rest a wider, deeper one, so rain still shows past the
+// near box's reach. The drops are lit where they fall: the sky's own light, forward scattering when
+// looking towards the sun, and the floods after dark.
+const RAIN_VERT = /* glsl */ `
+attribute vec4 aSeed; // per streak: position in its box (0..1), layer (0 near, 1 far)
+uniform float uTime;
+uniform vec3 uCamPos;
+uniform vec3 uBox;
+uniform vec3 uBoxFar;
+uniform vec3 uVel;
+uniform vec2 uWind;
+uniform float uLen;
+uniform float uPixelAngle;
+uniform vec3 uAmbient;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+varying float vA;
+varying vec2 vQ;
+varying vec3 vCol;
+
+void main() {
+  bool far = aSeed.w > 0.5;
+  vec3 box = far ? uBoxFar : uBox;
+  vec3 head = aSeed.xyz * box;
+  float fall = 9.0 * (0.85 + 0.3 * aSeed.x);
+  head.y = mod(head.y - uTime * fall, box.y);
+  head.xz += uWind * uTime * 0.35;
+  // wrap around the camera: the box follows it without the drops travelling with it
+  head.xz = mod(head.xz - uCamPos.xz + 0.5 * box.xz, box.xz) - 0.5 * box.xz + uCamPos.xz;
+  head.y += uCamPos.y - 0.5 * box.y;
+  // the streak runs along the drop's motion relative to the camera, so at speed it slants past
+  vec3 rel = vec3(uWind.x, -fall, uWind.y) - uVel;
+  float speed = max(length(rel), 0.001);
+  vec3 dir = rel / speed;
+  vec3 tail = head + dir * uLen * clamp(speed / 20.0, 0.6, 3.0);
+
+  float reach = far ? 0.5 * uBoxFar.x : 0.5 * uBox.x;
+  float midDist = length(0.5 * (head + tail) - uCamPos);
+  if (midDist > reach + 1.5) {
+    vA = 0.0;
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+
+  vec3 p = mix(head, tail, position.y);
+  vec3 toCam = uCamPos - p;
+  float dist = max(length(toCam), 0.05);
+  vec3 side = cross(dir, toCam / dist);
+  float sideLen = length(side);
+  side = sideLen > 1e-4 ? side / sideLen : vec3(1.0, 0.0, 0.0);
+  // a drop is about 1.5 mm across; drawn no thinner than about a pixel, and fainter to match
+  float halfTrue = 0.0008;
+  float halfMin = dist * uPixelAngle * (far ? 0.9 : 0.6);
+  float halfWidth = max(halfTrue, halfMin);
+  p += side * position.x * halfWidth;
+  vQ = vec2(position.x, position.y);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+
+  // fade right at the lens, and at the layer's reach; the far layer fades in where the near one ends
+  float fade = smoothstep(0.6, 2.0, dist) * (1.0 - smoothstep(0.7 * reach, reach, dist));
+  if (far) fade *= smoothstep(0.35 * uBox.x, 0.5 * uBox.x, dist);
+  vA = fade * clamp(halfTrue / halfWidth, far ? 0.25 : 0.45, 1.0);
+
+  vec3 view = -toCam / dist;
+  vCol = uAmbient + uSunColor * pow(max(dot(view, uSunDir), 0.0), 6.0);
+}
+`;
+
+const RAIN_FRAG = /* glsl */ `
+uniform float uOpacity;
+varying float vA;
+varying vec2 vQ;
+varying vec3 vCol;
+void main() {
+  // soft across the streak, a rounded head and a feathered tail
+  float across = exp(-vQ.x * vQ.x * 3.5);
+  float along = smoothstep(0.0, 0.12, vQ.y) * (1.0 - 0.65 * smoothstep(0.25, 1.0, vQ.y));
+  float a = uOpacity * vA * across * along;
+  if (a < 0.003) discard;
+  gl_FragColor = vec4(vCol, a);
+}
+`;
+
 export class Rain {
-  private geo = new THREE.BufferGeometry();
+  private geo = new THREE.InstancedBufferGeometry();
   private mat: THREE.ShaderMaterial;
-  private lines: THREE.LineSegments;
-  private fall = 0;
-  private box = new THREE.Vector3(38, 26, 38);
-  private speed = 24; // m/s straight down, a little slanted by the wind
+  private mesh: THREE.Mesh;
+  private max: number;
+  private time = 0;
   private wind = new THREE.Vector2(2.2, 1.1);
-  private drift = new THREE.Vector2();
+  private base = new THREE.Color(0xb8c2cc);
   level = 0;
 
   constructor(scene: THREE.Scene, count = 4600) {
-    const pos = new Float32Array(count * 6), end = new Float32Array(count * 2), rnd = new Float32Array(count * 2);
+    this.max = count;
+    const geo = this.geo;
+    geo.setAttribute("position", new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
+    geo.setIndex([0, 2, 1, 1, 2, 3]);
+    const seeds = new Float32Array(count * 4);
     for (let i = 0; i < count; i++) {
-      const x = Math.random(), y = Math.random(), z = Math.random(), r = Math.random();
-      pos.set([x, y, z, x, y, z], i * 6);
-      end[i * 2 + 1] = 1;
-      rnd[i * 2] = r; rnd[i * 2 + 1] = r;
+      seeds[i * 4] = Math.random();
+      seeds[i * 4 + 1] = Math.random();
+      seeds[i * 4 + 2] = Math.random();
+      // every first n streaks hold the same share of far ones
+      seeds[i * 4 + 3] = i % 10 >= 7 ? 1 : 0;
     }
-    this.geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    this.geo.setAttribute("aEnd", new THREE.BufferAttribute(end, 1));
-    // per-drop seed: different drops get different lengths and brightness, so the fall is not
-    // a grid of identical lines
-    this.geo.setAttribute("aRnd", new THREE.BufferAttribute(rnd, 1));
+    geo.setAttribute("aSeed", new THREE.InstancedBufferAttribute(seeds, 4));
+    geo.instanceCount = 0;
     this.mat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, fog: false,
+      transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide,
       uniforms: {
-        uOrigin: { value: new THREE.Vector3() }, uBox: { value: this.box }, uFall: { value: new THREE.Vector3() },
-        uStreak: { value: new THREE.Vector3() }, uCam: { value: new THREE.Vector3() }, uColor: { value: new THREE.Color(0xb8c0cc) }, uAlpha: { value: 0.4 },
+        uTime: { value: 0 },
+        uCamPos: { value: new THREE.Vector3() },
+        uBox: { value: new THREE.Vector3(30, 18, 30) },
+        uBoxFar: { value: new THREE.Vector3(90, 40, 90) },
+        uVel: { value: new THREE.Vector3() },
+        uWind: { value: new THREE.Vector2() },
+        uLen: { value: 0.55 },
+        uPixelAngle: { value: 0.0015 },
+        uAmbient: { value: new THREE.Color(0xb8c2cc) },
+        uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+        uSunColor: { value: new THREE.Color(0, 0, 0) },
+        uOpacity: { value: 0.4 },
       },
-      vertexShader: `attribute float aEnd; attribute float aRnd; uniform vec3 uOrigin; uniform vec3 uBox; uniform vec3 uFall; uniform vec3 uStreak; uniform vec3 uCam; varying float vA;
-        void main(){
-          vec3 rel = mod(position * uBox - uFall - uOrigin, uBox) - uBox * 0.5;
-          vec3 w = uOrigin + rel + vec3(0.0, uBox.y * 0.5 - 2.0, 0.0) + uStreak * (aEnd * (0.55 + aRnd * 0.95));
-          float dc = distance(w, uCam);
-          vA = (1.0 - aEnd * 0.72) * mix(0.55, 1.0, aRnd) * smoothstep(1.0, 3.5, dc) * (1.0 - smoothstep(uBox.x * 0.28, uBox.x * 0.5, length(rel.xz)));
-          gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
-        }`,
-      fragmentShader: "uniform vec3 uColor; uniform float uAlpha; varying float vA; void main(){ gl_FragColor = vec4(uColor, uAlpha * vA); }",
+      vertexShader: RAIN_VERT,
+      fragmentShader: RAIN_FRAG,
     });
-    this.lines = new THREE.LineSegments(this.geo, this.mat);
-    this.lines.frustumCulled = false;
-    this.lines.visible = false;
-    this.lines.renderOrder = 2;
-    scene.add(this.lines);
+    this.mesh = new THREE.Mesh(geo, this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+    this.mesh.renderOrder = 2;
+    scene.add(this.mesh);
   }
 
   // colour follows the light: pale grey by day, dim at night, a little brighter under the floodlights
   setLook(level: number, fog: THREE.Color, lamps: number, dark: number) {
     this.level = level;
-    this.lines.visible = level > 0;
-    const c = this.mat.uniforms.uColor.value as THREE.Color;
-    c.copy(fog).lerp(TMP_C.setRGB(0.86, 0.89, 0.95), 0.45).multiplyScalar(0.75 + 0.25 * (1 - dark));
-    c.lerp(TMP_C.setRGB(0.62, 0.65, 0.72), lamps * dark * 0.6);
-    this.mat.uniforms.uAlpha.value = 0.44 * level;
+    this.mesh.visible = level > 0;
+    const u = this.mat.uniforms;
+    const c = u.uAmbient.value as THREE.Color;
+    c.copy(fog).lerp(this.base, 0.35 + 0.45 * lamps * dark).multiplyScalar((0.62 + 0.85 * (1 - dark)) * (0.85 + 0.25 * lamps));
+    // drops scatter the light mostly forward: looking towards a low sun lights them up
+    (u.uSunColor.value as THREE.Color).setRGB(1, 0.95, 0.85).multiplyScalar(0.5 * (1 - dark));
+    (u.uSunDir.value as THREE.Vector3).copy(FLAT_UP);
   }
 
+  // sunDir: where the light actually is, so a drop between the camera and a low sun glows
+  setSun(dir: THREE.Vector3) { (this.mat.uniforms.uSunDir.value as THREE.Vector3).copy(dir).normalize(); }
+
   // vx, vz: the camera's own speed, which turns the streaks toward it at racing speed
-  update(dt: number, focus: THREE.Vector3, cam: THREE.Vector3, vx: number, vz: number) {
+  update(dt: number, focus: THREE.Vector3, cam: THREE.Camera, vx: number, vz: number) {
     if (!this.level) return;
     const u = this.mat.uniforms;
-    this.fall = (this.fall + this.speed * dt) % this.box.y;
-    this.drift.x = (this.drift.x + this.wind.x * dt) % this.box.x;
-    this.drift.y = (this.drift.y + this.wind.y * dt) % this.box.z;
-    (u.uFall.value as THREE.Vector3).set(-this.drift.x, this.fall, -this.drift.y);
-    (u.uOrigin.value as THREE.Vector3).copy(focus);
-    (u.uCam.value as THREE.Vector3).copy(cam);
-    // a streak is how far the drop moves against the camera in a short exposure
-    const ex = 0.022;
-    (u.uStreak.value as THREE.Vector3).set(-(this.wind.x - vx) * ex, this.speed * ex, -(this.wind.y - vz) * ex);
+    this.time += dt;
+    if (this.time > 4 * 3600) this.time = 0;
+    u.uTime.value = this.time;
+    const camPos = cam.getWorldPosition(TMP_CAMPOS);
+    (u.uCamPos.value as THREE.Vector3).copy(camPos);
+    (u.uVel.value as THREE.Vector3).lerp(TMP_V.set(vx, 0, vz), 1 - Math.exp(-dt * 8));
+    (u.uWind.value as THREE.Vector2).copy(this.wind);
+    this.geo.instanceCount = Math.max(1, Math.round(this.max * Math.pow(Math.min(1, this.level), 0.8)));
+    // a pixel's angle at the screen's middle, for the streaks' smallest width
+    const pc = cam as THREE.PerspectiveCamera;
+    const fov = pc.isPerspectiveCamera ? pc.fov : 60;
+    u.uPixelAngle.value = (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2)) / 1000;
+    u.uOpacity.value = 0.42 + 0.30 * Math.min(1, this.level);
+    void focus;
   }
 
   dispose() { this.geo.dispose(); this.mat.dispose(); }
 }
-const TMP_C = new THREE.Color();
+const TMP_V = new THREE.Vector3();
+const TMP_CAMPOS = new THREE.Vector3();
+const FLAT_UP = new THREE.Vector3(0, 1, 0);
 
 // Spray thrown up by the rear tyres on a wet road: soft grey puffs that grow and fade.
 export class Spray {
-  private n = 480;
+  private n = 960;
   private pos = new Float32Array(this.n * 3);
   private vel = new Float32Array(this.n * 3);
   private life = new Float32Array(this.n);
@@ -523,10 +623,11 @@ export class Spray {
     const i = this.next;
     this.next = (this.next + 1) % this.n;
     this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
-    this.vel[i * 3] = vx * (0.45 + Math.random() * 0.2) + (Math.random() - 0.5) * 3;
-    this.vel[i * 3 + 1] = 1.2 + Math.random() * 2.2;
-    this.vel[i * 3 + 2] = vz * (0.45 + Math.random() * 0.2) + (Math.random() - 0.5) * 3;
-    this.max[i] = this.life[i] = 0.55 + Math.random() * 0.5;
+    this.vel[i * 3] = vx * (0.45 + Math.random() * 0.2) + (Math.random() - 0.5) * 4;
+    this.vel[i * 3 + 1] = 1.6 + Math.random() * 3.0;
+    this.vel[i * 3 + 2] = vz * (0.45 + Math.random() * 0.2) + (Math.random() - 0.5) * 4;
+    // a rooster tail hangs in the air behind the car for a second or more before it thins out
+    this.max[i] = this.life[i] = 1.0 + Math.random() * 0.85;
     this.live = 1;
     this.points.visible = true;
   }
@@ -536,19 +637,19 @@ export class Spray {
     if (!this.live) return;
     this.mat.uniforms.uScale.value = scale;
     let any = 0;
-    const drag = Math.exp(-dt * 2.6);
+    const drag = Math.exp(-dt * 1.9);
     for (let i = 0; i < this.n; i++) {
       if (this.life[i] <= 0) { this.alpha[i] = 0; continue; }
       any = 1;
       this.life[i] -= dt;
       const age = 1 - Math.max(0, this.life[i]) / this.max[i];
       this.vel[i * 3] *= drag; this.vel[i * 3 + 2] *= drag;
-      this.vel[i * 3 + 1] = this.vel[i * 3 + 1] * drag - 1.5 * dt;
+      this.vel[i * 3 + 1] = this.vel[i * 3 + 1] * drag - 1.1 * dt;
       this.pos[i * 3] += this.vel[i * 3] * dt;
       this.pos[i * 3 + 1] = Math.max(0.1, this.pos[i * 3 + 1] + this.vel[i * 3 + 1] * dt);
       this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
-      this.size[i] = 0.7 + age * 3.2;
-      this.alpha[i] = 0.34 * Math.min(1, age * 6) * (1 - age);
+      this.size[i] = 0.8 + age * 4.4;
+      this.alpha[i] = 0.30 * Math.min(1, age * 6) * (1 - age);
     }
     this.live = any;
     this.points.visible = !!any;

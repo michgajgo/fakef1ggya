@@ -1,0 +1,165 @@
+import * as THREE from "three";
+
+// Wet-track shader, in the spirit of the reference sim's asphalt sheen. The road, the run-off and the
+// kerbs use one shared set of uniforms, so a single write per frame (from world.setSky) reaches every
+// patched surface. The work happens per pixel, in world space, so nothing can slide along with the
+// texture coordinates or repeat at a tile edge:
+//  - water in the pores darkens the tarmac and takes the white out of it;
+//  - a film of water smooths it towards a gloss, and standing water in the hollows turns it into a
+//    near mirror, so the environment map (the sky, the floods) reflects off it sharply;
+//  - raindrop rings perturb the normal, so a puddle is never a dead-flat pane;
+//  - the aggregate normal map is drowned wherever the water stands.
+// All of it fades out at the distance where a pixel is wider than a ripple, which keeps rain from
+// crawling into noise at the far end of a straight.
+
+const shared = {
+  uWet: { value: 0 },
+  uRain: { value: 0 },
+  uWetTime: { value: 0 },
+};
+
+export type WetState = { wet: number; rain: number };
+
+export function setWetSurface(wetness: number, rain: number): WetState {
+  const wet = Math.max(0, Math.min(1, wetness * 1.2));
+  const r = Math.max(0, Math.min(1, rain));
+  shared.uWet.value = wet;
+  shared.uRain.value = r;
+  return { wet, rain: r };
+}
+
+// The ripple clock runs only while it rains, and is brought back to zero the moment it stops: the
+// rings' phase is time x a per-drop rate, so a wrap would jump every ring at once.
+export function advanceWetSurface(dt: number): void {
+  if (!(Number.isFinite(dt) && dt > 0)) return;
+  if (shared.uRain.value > 0.001) {
+    shared.uWetTime.value += Math.min(0.1, dt);
+    if (shared.uWetTime.value > 4 * 3600) shared.uWetTime.value = 0;
+  } else shared.uWetTime.value = 0;
+}
+
+const NOISE_GLSL = /* glsl */ `
+float wsHash( vec2 p ) {
+  vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
+  p3 += dot( p3, p3.yzx + 33.33 );
+  return fract( ( p3.x + p3.y ) * p3.z );
+}
+// value noise in [-1, 1]
+float wsNoise( vec2 p ) {
+  vec2 i = floor( p );
+  vec2 f = fract( p );
+  vec2 u = f * f * ( 3.0 - 2.0 * f );
+  float a = wsHash( i );
+  float b = wsHash( i + vec2( 1.0, 0.0 ) );
+  float c = wsHash( i + vec2( 0.0, 1.0 ) );
+  float d = wsHash( i + vec2( 1.0, 1.0 ) );
+  return mix( mix( a, b, u.x ), mix( c, d, u.x ), u.y ) * 2.0 - 1.0;
+}
+// A raindrop ring's slope in world XZ: one drop per cell per cycle, a ring that runs out to 16 cm
+vec2 wsRippleLayer( vec2 p, float cellM, float rate, float t, float seed ) {
+  vec2 q = p / cellM + seed;
+  vec2 cell = floor( q );
+  float h = wsHash( cell + seed );
+  float cyc = t * rate + h;
+  float n = floor( cyc );
+  float ph = cyc - n;
+  vec2 c = 0.35 + 0.3 * vec2( wsHash( cell + vec2( n * 1.37, 3.1 ) ), wsHash( cell + vec2( 7.7, n * 2.11 ) ) );
+  vec2 d = ( fract( q ) - c ) * cellM;
+  float r = length( d );
+  float x = ( r - ph * 0.16 ) / 0.024;
+  if ( abs( x ) > 2.6 ) return vec2( 0.0 );
+  float e = exp( -x * x );
+  float env = ( 1.0 - ph ) * ( 1.0 - ph ) * smoothstep( 0.0, 0.06, ph );
+  float dhdr = 0.06 * ( 3.14159 * cos( 3.14159 * x ) - 2.0 * x * sin( 3.14159 * x ) ) * e * env;
+  return dhdr * d / max( r, 1e-4 );
+}
+vec2 wsRipples( vec2 p, float t ) {
+  return wsRippleLayer( p, 0.7, 1.25, t, 0.0 ) + wsRippleLayer( p, 0.53, 1.6, t, 17.3 );
+}
+`;
+
+// How much light a soaked surface gives back against a dry one, and how smooth it gets
+const WET_ALBEDO = 0.4;
+const DAMP_ROUGHNESS = 0.26;
+const PUDDLE_ROUGHNESS = 0.1;
+
+export function applyWetRoad(material: THREE.MeshStandardMaterial): void {
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, shared);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWetP;")
+      .replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvWetP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;",
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        /* glsl */ `#include <common>
+varying vec3 vWetP;
+uniform float uWet;
+uniform float uRain;
+uniform float uWetTime;
+${NOISE_GLSL}`,
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        /* glsl */ `#include <roughnessmap_fragment>
+{
+  vec2 wp = vWetP.xz;
+  float broad = wsNoise( wp / 9.0 );
+  float fine = wsNoise( wp / 2.3 );
+  // a damp road dries unevenly; a soaked one is evenly wet
+  float wet = clamp( uWet * ( 1.0 + ( 0.22 * broad + 0.08 * fine ) * ( 1.0 - uWet ) ), 0.0, 1.35 );
+  float level = clamp( ( uWet - 0.55 ) / 0.45, 0.0, 1.0 );
+  // where the water stands: broad hollows, broken into shorelines by the finer unevenness
+  float relief = 0.5 + 0.34 * broad + 0.16 * fine;
+  float puddle = smoothstep( 0.74, 0.84, relief ) * level;
+  float soak = smoothstep( 0.0, 0.55, wet );
+  float luma = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+  // water in the pores: darker and a little more saturated, less light scattered back out white
+  diffuseColor.rgb = max( mix( vec3( luma ), diffuseColor.rgb, 1.0 + 0.3 * soak ), 0.0 )
+    * mix( 1.0, ${WET_ALBEDO.toFixed(2)}, soak ) * mix( 1.0, 0.8, puddle );
+  // rough when damp, smoother under a film, a mirror where water stands; rain impacts roughen it
+  roughnessFactor = mix( roughnessFactor, ${DAMP_ROUGHNESS.toFixed(2)}, soak );
+  roughnessFactor = mix( roughnessFactor, ${PUDDLE_ROUGHNESS.toFixed(3)} + 0.04 * uRain, puddle );
+  // the roughness map's own variation only nudges the wet result
+  roughnessFactor = mix( roughnessFactor, roughnessFactor * ( 0.92 + 0.16 * fine ), soak * 0.5 );
+}`,
+      )
+      .replace(
+        "#include <normal_fragment_maps>",
+        /* glsl */ `#include <normal_fragment_maps>
+{
+  vec2 wp = vWetP.xz;
+  // derivatives taken outside the branches: inside one they are undefined
+  float foot = max( fwidth( wp.x ), fwidth( wp.y ) );
+  float broad = wsNoise( wp / 9.0 );
+  float level = clamp( ( uWet - 0.55 ) / 0.45, 0.0, 1.0 );
+  float relief = 0.5 + 0.34 * broad;
+  float puddle = smoothstep( 0.72, 0.82, relief ) * level;
+  float soak = smoothstep( 0.0, 0.55, uWet );
+  // water fills the tarmac's texture: the stone normal map drowns under a film and goes under standing water
+  normal = normalize( mix( normal, normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ),
+    clamp( 0.85 * puddle + 0.9 * soak, 0.0, 1.0 ) ) );
+  // the water's own unevenness at the metre scale, which a wet road really has, faded out before
+  // it can shimmer: the texture's high-frequency relief is exactly what the water hides
+  float undFade = 1.0 - smoothstep( 0.01, 0.05, foot );
+  if ( soak * undFade > 0.01 ) {
+    float h0 = wsNoise( wp / 0.9 );
+    vec2 g = vec2( wsNoise( wp / 0.9 + vec2( 0.6, 0.0 ) ) - h0, wsNoise( wp / 0.9 + vec2( 0.0, 0.6 ) ) - h0 );
+    normal = normalize( normal - mat3( viewMatrix ) * vec3( g.x, 0.0, g.y ) * ( 0.3 * soak * undFade ) );
+  }
+  // raindrop rings: mostly on standing water, faintly on the film, gone once a pixel is wider than a ripple
+  float fade = 1.0 - smoothstep( 0.012, 0.035, foot );
+  float amount = uRain * ( puddle + 0.4 * ( 1.0 - puddle ) * soak ) * fade;
+  if ( amount > 0.01 ) {
+    vec2 slope = wsRipples( wp, uWetTime ) * amount;
+    normal = normalize( normal - mat3( viewMatrix ) * vec3( slope.x, 0.0, slope.y ) );
+  }
+}`,
+      );
+  };
+  material.customProgramCacheKey = () => "wet-road-v1";
+  material.needsUpdate = true;
+}

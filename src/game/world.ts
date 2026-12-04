@@ -3,6 +3,7 @@ import type { Track } from "./track";
 import * as T from "./textures";
 import { TEAMS, type Scenery } from "./circuits";
 import type { SkyState } from "./sky";
+import { advanceWetSurface, applyWetRoad, setWetSurface } from "./wetshader";
 
 type SceneryCfg = {
   grass: [string, string]; ground: "grass" | "city" | "sand"; hills: string; leaf: number; gravel: number;
@@ -22,7 +23,7 @@ export type World = {
   startLights: THREE.MeshStandardMaterial[];
   // time trial only: the yellow line on the tarmac that shows the racing line
   guide: THREE.Mesh;
-  update(focus: THREE.Vector3): void;
+  update(focus: THREE.Vector3, dt?: number): void;
   setSky(sky: SkyState, wetness: number): void;
   // 0 none .. 1 a full lightning strike: lights the sky dome and the cloud deck
   setFlash(flash: number): void;
@@ -195,6 +196,9 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // a roughness map so the sheen of the sun moves across polished and coarse patches instead of
   // sitting flat on the whole road, and a little more relief from the stone normal map
   const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.24, 0.24), roughnessMap: asphaltR, vertexColors: true, roughness: 0.9, metalness: 0.02, color: 0xccd1d8 })), 2);
+  // the tarmac itself gets wet per pixel: water in the pores, a film, standing water in the hollows
+  // with raindrop rings on it, so the sheen of the sky and the floods reflects off real puddles
+  applyWetRoad(roadMat as THREE.MeshStandardMaterial);
   const road: Strip = { pos: [], uv: [], col: [] };
   const lanes = 6;
   for (let i = 0; i < n; i++) {
@@ -215,11 +219,10 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         [rub(i, d1), rub(i + 1, d1), rub(i, d0), rub(i + 1, d0)]);
     }
   }
-  const roadMesh = toMesh(road, roadMat);
-  // Wet-road reflection: one additive sheet that shares the road's own geometry carries the bright
-  // smears of the lamps and the sky across the tarmac, the way light spreads on rainwater. It is a
-  // single extra draw of geometry already in memory, faded in by the wetness in setSky, so the dry
-  // road stays matte and nothing else in the frame is copied.
+  const roadGeo = toMesh(road, roadMat).geometry;
+  // Wet-road glow: the lamps' smears lying on the tarmac after dark, and a faint sheen of the sky by
+  // day, drawn as one additive sheet that shares the road's own geometry. It is what makes a wet
+  // circuit read at night; the per-pixel water shader above does the water itself.
   const sheenTex = keep(T.wetSheenTexture());
   sheenTex.wrapS = sheenTex.wrapT = THREE.RepeatWrapping;
   sheenTex.repeat.set(1.15, 0.085);
@@ -227,7 +230,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     map: sheenTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8,
   }));
-  const sheenRoad = new THREE.Mesh(roadMesh.geometry, sheenMat);
+  const sheenRoad = new THREE.Mesh(roadGeo, sheenMat);
   sheenRoad.position.y = 0.03;
   sheenRoad.renderOrder = 1;
   scene.add(sheenRoad);
@@ -1035,23 +1038,22 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       hemi.intensity *= 1 + 0.18 * k.lamps;
       sun.intensity *= 1 + 0.12 * k.lamps;
       for (const m of cmats) { m.color.copy(k.cloud); m.opacity = k.cloudA; }
+      // the reflected light lying on the wet tarmac: faint by day, the lamps' own smears after dark
+      sheenMat.opacity = Math.min(0.78, wetness * (0.12 + 0.72 * k.lamps));
+      sheenMat.color.copy(k.fog).lerp(SHEEN_WHITE, 0.6).multiplyScalar(0.45 + 0.9 * k.lamps);
       cloudBase.copy(k.cloud);
       const shown = Math.round(puffs.length * (0.25 + 0.75 * k.cover)), grow = 1 + 0.6 * Math.max(0, (k.cover - 0.6) / 0.4);
       puffs.forEach(([sp, w], i) => { sp.visible = i < shown; sp.scale.set(w * grow, w * 0.42 * grow, 1); });
       // Wet tarmac: darker, but glossy enough to mirror the sky and the floodlights. The sheen
       // comes from the environment map already on the scene, so it costs one uniform per material
       // and no extra render pass. A dry road keeps its matte finish.
-      const wetK = Math.max(0, Math.min(1, wetness * 1.35));
+      const wetK = setWetSurface(wetness, k.rain).wet;
       for (const [m, r, c] of wets) {
-        m.roughness = r * (1 - 0.72 * wetK) + 0.05 * wetK;
-        m.metalness = Math.min(1, 0.05 + 0.5 * wetK);
-        m.envMapIntensity = 0.5 + 0.3 * k.dark + 1.5 * wetK;
+        m.roughness = r * (1 - 0.35 * wetK) + 0.08 * wetK;
+        m.metalness = Math.min(1, 0.05 + 0.02 * wetK);
+        m.envMapIntensity = 0.5 + 0.3 * k.dark + 0.22 * wetK;
         m.color.copy(c).multiplyScalar(1 - 0.5 * wetness);
       }
-      // the reflected light lying on the wet tarmac: it fades in with the standing water, picks up
-      // the floodlights after dark, and is switched off entirely on a dry track
-      sheenMat.opacity = Math.min(0.75, 0.6 * wetK);
-      sheenMat.color.copy(k.fog).lerp(SHEEN_WHITE, 0.5).multiplyScalar(0.5 + 0.6 * Math.max(k.lamps, 1 - k.dark));
       // far ridges fade into the horizon colour, darker at night
       farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark);
     },
@@ -1060,7 +1062,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // a strike lights the cloud deck from inside; the sprites are tone-mapped, the sky is not
       for (const m of cmats) m.color.copy(cloudBase).lerp(FLASH_C, Math.min(1, f * 1.2));
     },
-    update(focus) {
+    update(focus, dt = 0.016) {
+      advanceWetSurface(dt);
       sun.position.copy(focus).add(sunOffset);
       sun.target.position.copy(focus);
       sky.position.copy(focus);

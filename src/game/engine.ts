@@ -712,6 +712,8 @@ export class Race {
     this.audio?.setRain(this.rainRate);
     const k = this.sky;
     this.rain.setLook(k.rain, k.fog, k.lamps, k.dark);
+    // drops show a bright head when the camera looks towards a low sun
+    this.rain.setSun(k.sunDir);
     this.spray.setColor(SPRAY_C.copy(k.fog).lerp(SPRAY_W, 0.35).multiplyScalar(0.8 + 0.2 * (1 - k.dark)));
   }
 
@@ -1657,11 +1659,11 @@ export class Race {
       }
     }
     cam.updateProjectionMatrix();
-    this.rain.update(dt, root.position, cam.position, fwd.x * p.v, fwd.z * p.v);
+    this.rain.update(dt, root.position, cam, fwd.x * p.v, fwd.z * p.v);
     this.spray.update(dt, this.canvas.height / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2)));
     // rain landing on the tarmac around the car
     this.splash.update(dt, root.position.x, root.position.y, root.position.z, this.sky.rain);
-    this.world.update(root.position);
+    this.world.update(root.position, dt);
     // the yellow racing line on the tarmac belongs to the time trial: one visibility flag, no cost
     this.world.guide.visible = this.tt;
     // a strike lifts the exposure for a few frames, so the light reaches the car, the barriers
