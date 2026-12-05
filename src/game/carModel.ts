@@ -168,10 +168,10 @@ const merge = (list: G[]) => mergeGeometries(list.map((g) => strip(ni(g))), fals
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 export const WHEELS = [
-  { x: 0.8, z: 1.8, r: 0.36, w: 0.305, front: true },
-  { x: -0.8, z: 1.8, r: 0.36, w: 0.305, front: true },
-  { x: 0.79, z: -1.8, r: 0.36, w: 0.405, front: false },
-  { x: -0.79, z: -1.8, r: 0.36, w: 0.405, front: false },
+  { x: 0.75, z: 1.69, r: 0.353, w: 0.36, front: true },
+  { x: -0.75, z: 1.69, r: 0.353, w: 0.36, front: true },
+  { x: 0.75, z: -1.69, r: 0.353, w: 0.42, front: false },
+  { x: -0.75, z: -1.69, r: 0.353, w: 0.42, front: false },
 ];
 
 // Pivots the damageable parts hang from: wings droop around these before they break off.
@@ -765,7 +765,7 @@ export type CarRig = {
   light: THREE.Mesh;
   lightGlow: THREE.Mesh;
   band: THREE.MeshStandardMaterial;
-  halo: THREE.Mesh; // hidden in the cockpit view, where it would sit across the whole screen
+  halo: THREE.Object3D; // hidden in the cockpit view, where it would sit across the whole screen
   wingL: THREE.Group;
   wingR: THREE.Group;
   rearWing: THREE.Group;
@@ -802,6 +802,54 @@ function softHinge(group: THREE.Group) {
 
 // seat 1 is the second driver of the team: same colours, set out differently so the two cars
 // can be told apart on track
+// ---------- supplied 2025 car shell
+// One load (two LODs) shared by every car. The supplied model is 3.1M triangles, so it is
+// decimated offline to a body split by finish + four wheels and kept in public/models/f1.
+let f1Models: Promise<{ hi: THREE.Group; lo: THREE.Group }> | null = null;
+function loadF1Models() {
+  if (!f1Models) {
+    f1Models = (async () => {
+      const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
+      const loader = new GLTFLoader();
+      const base = import.meta.env.BASE_URL + "models/f1/";
+      const [hi, lo] = await Promise.all([
+        loader.loadAsync(base + "f1_2025_hi.glb"),
+        loader.loadAsync(base + "f1_2025_lo.glb"),
+      ]);
+      return { hi: hi.scene, lo: lo.scene };
+    })().catch((error) => {
+      console.warn("2025 car model load failed", error);
+      throw error;
+    });
+  }
+  return f1Models;
+}
+
+// Apex keeps the black/gold panel from the earlier design; every other team gets its own
+// primary on the bodywork, secondary on the small painted parts and accent on the details.
+function f1BodyMaterial(team: CarLook, second: boolean, apx: boolean, player: boolean) {
+  const primary = second ? team.accent : team.primary;
+  const m = player
+    ? new THREE.MeshPhysicalMaterial({ color: primary, roughness: 0.24, metalness: 0.34, clearcoat: 1, clearcoatRoughness: 0.05, ior: 1.5, envMapIntensity: 1.12 })
+    : new THREE.MeshStandardMaterial({ color: primary, roughness: 0.26, metalness: 0.34, envMapIntensity: 1.04 });
+  if (!apx) return m;
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uSecond = { value: new THREE.Color(team.secondary) };
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vF1P;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvF1P = position;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 uSecond; varying vec3 vF1P;")
+      .replace("#include <color_fragment>", `#include <color_fragment>
+{
+  float band = (1.0 - smoothstep(0.28, 0.36, abs(vF1P.x))) * smoothstep(0.02, 0.09, vF1P.y);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uSecond, band);
+}`);
+  };
+  m.customProgramCacheKey = () => "f1-apex-body";
+  return m;
+}
+
 export function buildCar(team: CarLook, num: number, player = false, seat = 0): CarRig {
   const g = carGeometry();
   const m = sharedMat();
@@ -823,6 +871,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
+  const casters: THREE.Mesh[] = [];
   // contact shadow on the road, under the sprung body so it stays flat when the car rolls
   const shadow = new THREE.Mesh(
     new THREE.PlaneGeometry(2.55, 5.7),
@@ -847,7 +896,12 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   add(shell, g.body.dark, m.dark, false);
   add(shell, g.body.metal, m.metal, false);
   add(shell, g.body.glass, m.glass, false);
-  const halo = add(body, g.body.halo, m.carbon, false);
+  // The supplied 2025 shell has its own halo. The procedural hoop is hidden and the supplied one
+  // is parented to this group, so the cockpit view still removes it with one visibility toggle.
+  const haloMesh = add(body, g.body.halo, m.carbon, false);
+  haloMesh.visible = false;
+  const halo = new THREE.Group();
+  body.add(halo);
   const driver = [add(body, g.helmet, helmet), add(body, g.visor, m.visor, false), add(body, g.helmetStripe, stripe, false)];
   const tcam = add(body, g.tcam, second ? new THREE.MeshStandardMaterial({ color: 0xf5e400, roughness: 0.4, emissive: 0x2a2600 }) : m.dark, false);
   const detail: THREE.Object3D[] = [...driver, tcam, halo];
@@ -960,51 +1014,77 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
 
   const wheels: THREE.Group[] = [];
   const steer: THREE.Group[] = [];
+  const tireMeshes: THREE.Object3D[] = [];
   const band = (m.band as THREE.MeshStandardMaterial).clone();
   WHEELS.forEach((w, k) => {
     const pivot = new THREE.Group();
     pivot.position.set(w.x, w.r, w.z);
     const spinW = new THREE.Group();
     const t = g.tire[k];
-    add(spinW, t.tread, m.tire);
+    tireMeshes.push(add(spinW, t.tread, m.tire));
     // The sidewall band and the rim/cover are two more draws on every wheel. They matter only
     // close up, so they join the distance LOD instead of being paid for by every rival all race.
     detail.push(add(spinW, t.band, band, false), add(spinW, t.dark, m.drum, false));
+    tireMeshes.push(detail[detail.length - 2], detail[detail.length - 1]);
     pivot.add(spinW);
     // one dark mesh per wheel instead of four: rim, cover, nut and drum together
     if (w.front) {
       const d = add(pivot, g.deflector, m.carbon, false);
       d.position.x = Math.sign(w.x) * (w.w / 2 + 0.01);
       detail.push(d);
+      tireMeshes.push(d);
     }
     root.add(pivot);
     wheels.push(spinW);
     if (w.front) steer.push(pivot);
   });
-  if (apx && player) {
-    // The supplied mesh uses the game's wheelbase and forward axis. Keep the interactive
-    // wing hinges, wheel display, halo and rain light on their existing physics pivots.
-    void import("three/examples/jsm/loaders/GLTFLoader.js").then(async ({ GLTFLoader }) => {
-      const url = import.meta.env.BASE_URL + "models/apx/apxgp_f1_car.gltf";
-      const { scene } = await new GLTFLoader().loadAsync(url);
-      if (!root.parent) return;
-      const shellNames = ["chassis", "engine_cover", "sidepods", "floor", "details", "suspension_front", "suspension_rear"];
-      const panels = shellNames.map(name => scene.getObjectByName(name));
-      const tires = ["wheel_FL", "wheel_FR", "wheel_RL", "wheel_RR"].map(name => scene.getObjectByName(name));
-      if (panels.some(node => !node) || tires.some(node => !node)) return;
-      shell.visible = false;
-      for (const panel of panels) body.add(panel!);
-      tires.forEach((tire, i) => {
-        wheels[i].children[0].visible = false;
-        tire!.position.set(0, 0, 0);
-        wheels[i].add(tire!);
-      });
-      for (const part of [...panels, ...tires]) part!.traverse(obj => {
-        if (obj instanceof THREE.Mesh) { obj.castShadow = true; casters.push(obj); }
-      });
-    }).catch(error => console.warn("APX model load failed", error));
-  }
-  const casters: THREE.Mesh[] = [];
+  // Swap every car onto the supplied 2025 shell once it has loaded. The procedural car is a
+  // complete stand-in until then (and if the model is unavailable).
+  const applyF1 = (source: THREE.Group) => {
+    if (!root.parent) return;
+    const get = (name: string) => source.getObjectByName(name) as THREE.Mesh | null;
+    const nose = get("body_nose"), paint = get("body_paint"), carbon = get("body_carbon");
+    const accent = get("body_accent"), glass = get("body_glass"), steel = get("body_steel"), led = get("body_led");
+    if (!nose || !paint || !carbon || !accent) return;
+    shell.visible = false;
+    haloMesh.visible = false;
+    for (const t of tireMeshes) t.visible = false;
+    // the supplied shell carries its own wings; the animated procedural ones are emptied so the
+    // engine's damage/DRS code still runs but has nothing to show
+    wingL.clear(); wingR.clear(); rearWing.clear(); drsFlap.visible = false;
+    for (let i = detail.length - 1; i >= 0; i--) if (tireMeshes.includes(detail[i])) detail.splice(i, 1);
+    const bodyMat = f1BodyMaterial(team, second, apx, player);
+    const paintMat = new THREE.MeshStandardMaterial({ color: second ? team.primary : team.secondary, roughness: 0.26, metalness: 0.34, envMapIntensity: 1.04 });
+    const accentMat = new THREE.MeshStandardMaterial({ color: second ? team.secondary : team.accent, roughness: 0.3, metalness: 0.28, envMapIntensity: 1.0 });
+    const addPart = (src: THREE.Mesh | null, mat: THREE.Material) => {
+      if (!src) return;
+      const mesh = src.clone();
+      mesh.material = mat;
+      mesh.position.copy(src.position);
+      body.add(mesh);
+      if (mesh.castShadow) casters.push(mesh);
+    };
+    addPart(nose, bodyMat);
+    addPart(paint, paintMat);
+    addPart(carbon, m.carbon);
+    addPart(accent, accentMat);
+    addPart(glass, m.glass);
+    addPart(steel, m.metal);
+    addPart(led, new THREE.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff1608, emissiveIntensity: 1.4, roughness: 0.4 }));
+    const haloPart = get("halo");
+    if (haloPart) halo.add(haloPart.clone());
+    for (const name of ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]) {
+      const src = get(name);
+      if (!src) continue;
+      const p = src.position;
+      const idx = WHEELS.findIndex((w) => Math.sign(w.x) === Math.sign(p.x) && Math.sign(w.z) === Math.sign(p.z));
+      if (idx < 0) continue;
+      const mesh = src.clone();
+      mesh.position.set(p.x - WHEELS[idx].x, 0, p.z - WHEELS[idx].z);
+      wheels[idx].add(mesh);
+    }
+  };
+  void loadF1Models().then(({ hi, lo }) => applyF1(player ? hi : lo)).catch(() => {});
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     if (m.isMesh && m.castShadow) casters.push(m);
