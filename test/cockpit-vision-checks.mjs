@@ -24,3 +24,12 @@ assert.ok(top>0.32 && top<0.75 && bottom<1.02, "wheel stays in lower view at neu
 assert.ok(vision.includes("m.t !== this.sentAt"), "stale worker results rejected");
 assert.ok(vision.includes("poseInterval"), "pose budget separated from hand tracking");
 console.log("cockpit framing static regression passed", {top,bottom});
+
+// Native 240 Hz scheduling regression. This verifies code policy, not GPU throughput.
+assert.ok(!engine.includes("paceN"), "no every-other-frame cap");
+assert.ok(engine.includes("Math.max(1000 / 240, Math.min(1000 / 60, this.refreshMs))"), "240 Hz frame budget");
+assert.ok(engine.includes("Math.min(240, Math.max(60, 1000 / this.refreshMs))"), "auxiliary rendering uses native refresh target");
+assert.ok(engine.includes("this.render(this.renderAcc);\n    this.fpsN++"), "FPS counts renders rather than skipped callbacks");
+assert.ok(engine.includes("shadowNow - this.miniT >= 50"), "mini map has fixed real-time update interval");
+assert.ok(engine.includes("this.stepSeconds = 1 / 500"), "preserve 500 Hz physics");
+console.log("native 240 Hz scheduling static checks passed");
