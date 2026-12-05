@@ -52,6 +52,9 @@ export default function RacePage() {
   const [tire, setTireState] = useState<Compound>((COMPOUNDS as string[]).includes(sp.get("tire") ?? "") ? (sp.get("tire") as Compound) : "medium");
   const [control, setControl] = useState<"camera" | "keyboard">(sp.get("control") === "keyboard" ? "keyboard" : "camera");
   const [sens, setSens] = useState<Sensitivity>("normal");
+  const [headTracking, setHeadTracking] = useState(true);
+  const headTrackingRef = useRef(headTracking);
+  headTrackingRef.current = headTracking;
   // guest room: ?room=ABC123 puts everyone with that code on this track
   const roomCode = normalizeCode(sp.get("room"));
   const guestName = (sp.get("name") ?? "").trim().slice(0, 12);
@@ -226,6 +229,7 @@ export default function RacePage() {
       keys.current[e.code] = true;
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
       if (e.code === "KeyC") raceRef.current?.toggleCamera();
+      if (e.code === "KeyH" && !e.repeat) visionRef.current?.recenterHead();
       if (e.code === "KeyR") raceRef.current?.resetCar();
       if (e.code === "KeyM") setMuted((m) => !m);
       if (e.code === "KeyP") { const reply = raceRef.current?.requestPit(); if (reply && radioOnRef.current) radioRef.current?.say(reply, mutedRef.current); }
@@ -275,6 +279,10 @@ export default function RacePage() {
       const keyStep = dt * (kt ? 4 : 6);
       kSteer += Math.max(-keyStep, Math.min(keyStep, kt - kSteer));
       const vision = visionRef.current, v = vision?.state;
+      if (vision) vision.headEnabled = headTrackingRef.current && control === "camera" && r.cameraMode === "dash";
+      const gaze = vision?.getHeadLook(now);
+      r.headLookYaw = gaze?.yaw ?? 0;
+      r.headLookPitch = gaze?.pitch ?? 0;
       if (vision) vision.centering = inRoom && (r.phase === "grid" || r.phase === "lights") ? "fast" : "slow";
       checkTick.current(dt);
       // holding the brake at a standstill selects reverse, like a road car's automatic
@@ -649,7 +657,7 @@ export default function RacePage() {
   }, []);
   const uiScale = vp.w ? Math.max(0.72, Math.min(1, vp.w / 1700, vp.h / 1000)) : 1;
 
-  const view = { COMPOUNDS, LEVELS, WEATHER, allReady, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, mist, setMistLevel, setRainLevel, vis, visionRef, voiceCheck, voiceTest, vp, weather };
+  const view = { headTracking, setHeadTracking, COMPOUNDS, LEVELS, WEATHER, allReady, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, mist, setMistLevel, setRainLevel, vis, visionRef, voiceCheck, voiceTest, vp, weather };
   return (
     <RaceCtx.Provider value={view}>
       <RaceView />

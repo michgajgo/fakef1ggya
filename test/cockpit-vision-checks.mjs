@@ -24,3 +24,22 @@ assert.ok(top>0.32 && top<0.75 && bottom<1.02, "wheel stays in lower view at neu
 assert.ok(vision.includes("m.t !== this.sentAt"), "stale worker results rejected");
 assert.ok(vision.includes("poseInterval"), "pose budget separated from hand tracking");
 console.log("cockpit framing static regression passed", {top,bottom});
+
+// Native 240 Hz scheduling regression. This verifies code policy, not GPU throughput.
+assert.ok(!engine.includes("paceN"), "no every-other-frame cap");
+assert.ok(engine.includes("Math.max(1000 / 240, Math.min(1000 / 60, this.refreshMs))"), "240 Hz frame budget");
+assert.ok(engine.includes("Math.min(240, Math.max(60, 1000 / this.refreshMs))"), "auxiliary rendering uses native refresh target");
+assert.ok(engine.includes("this.render(this.renderAcc);\n    this.fpsN++"), "FPS counts renders rather than skipped callbacks");
+assert.ok(engine.includes("shadowNow - this.miniT >= 50"), "mini map has fixed real-time update interval");
+assert.ok(engine.includes("this.stepSeconds = 1 / 500"), "preserve 500 Hz physics");
+console.log("native 240 Hz scheduling static checks passed");
+
+const worker = readFileSync(new URL("../public/mediapipe/vision-worker.js", import.meta.url), "utf8");
+const racePage = readFileSync(new URL("../src/pages/Race.tsx", import.meta.url), "utf8");
+assert.ok(worker.includes("out.head = L ? [0, 2, 5, 7, 8]"), "head samples reuse pose landmarks in worker");
+assert.ok(vision.includes("head = L ? [0, 2, 5, 7, 8]"), "main-thread fallback has head samples");
+assert.ok(vision.includes("now - this.headAt < 450"), "stale head samples recenter");
+assert.ok(vision.includes("this.recenterHead();"), "existing grip calibration also centers gaze");
+assert.ok(engine.includes('mode === "dash" ? this.headLookYaw : 0'), "head tracking limited to dashboard");
+assert.ok(racePage.includes('control === "camera" && r.cameraMode === "dash"'), "head tracking independent of keyboard");
+console.log("head tracking static regression passed");
