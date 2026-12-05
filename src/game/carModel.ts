@@ -765,7 +765,8 @@ export type CarRig = {
   light: THREE.Mesh;
   lightGlow: THREE.Mesh;
   band: THREE.MeshStandardMaterial;
-  halo: THREE.Object3D; // hidden in the cockpit view, where it would sit across the whole screen
+  halo: THREE.Object3D;
+  cockpitHalo: THREE.Group; // eye-relative halo, only visible in dashboard view
   wingL: THREE.Group;
   wingR: THREE.Group;
   rearWing: THREE.Group;
@@ -900,9 +901,20 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   // The supplied 2025 shell has its own halo. The procedural hoop is hidden and the supplied one
   // is parented to this group, so the cockpit view still removes it with one visibility toggle.
   const haloMesh = add(body, g.body.halo, m.carbon, false);
-  haloMesh.visible = false;
   const halo = new THREE.Group();
   body.add(halo);
+  halo.add(haloMesh);
+  const cockpitHalo = new THREE.Group();
+  cockpitHalo.visible = false;
+  if (player) {
+    // The supplied shell halo reaches only y=0.89, below the corrected driver eye.
+    // This dashboard-only rig uses the same chassis footprint with an upper hoop and central pillar.
+    const finish = new THREE.MeshStandardMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.32, metalness: 0.38 });
+    const upper = tube([V(-0.29,0.81,-0.19), V(-0.31,1.06,0.03), V(-0.23,1.16,0.31), V(0,1.20,0.48), V(0.23,1.16,0.31), V(0.31,1.06,0.03), V(0.29,0.81,-0.19)], 0.031, 42, 12);
+    const pillar = tube([V(0,0.68,0.88),V(0,0.83,0.72),V(0,1.19,0.48)],0.034,20,12);
+    add(cockpitHalo, merge([upper,pillar]), finish, false);
+  }
+  body.add(cockpitHalo);
   const driver = [add(body, g.helmet, helmet), add(body, g.visor, m.visor, false), add(body, g.helmetStripe, stripe, false)];
   const tcam = add(body, g.tcam, second ? new THREE.MeshStandardMaterial({ color: 0xf5e400, roughness: 0.4, emissive: 0x2a2600 }) : m.dark, false);
   const detail: THREE.Object3D[] = [...driver, tcam, halo];
@@ -967,8 +979,10 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   wheel.rotation.x = 0.26;
   const spin = new THREE.Group();
   wheel.add(spin);
-  const originalFace = add(spin, g.steering.body, m.carbon, false);
-  const originalGrips = add(spin, g.steering.grips, m.grip, false);
+  const fallbackWheel = new THREE.Group();
+  spin.add(fallbackWheel);
+  const originalFace = add(fallbackWheel, g.steering.body, m.carbon, false);
+  const originalGrips = add(fallbackWheel, g.steering.grips, m.grip, false);
   let display: CarRig["display"] = null;
   if (player) {
     const canvas = document.createElement("canvas");
@@ -991,7 +1005,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
         controls.setColorAt(index++, new THREE.Color(side > 0 ? left : right));
       }
     }
-    spin.add(controls);
+    fallbackWheel.add(controls);
     // Knurled rotary encoders and the two metal shift paddles share one mesh per finish.
     const encoders: G[] = [], hardware: G[] = [];
     for (const side of [-1, 1]) {
@@ -1003,22 +1017,62 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
         hardware.push(new THREE.CylinderGeometry(0.0035, 0.0035, 0.002, 6).rotateX(Math.PI / 2).translate(side * 0.071, height, -0.023));
       }
     }
-    add(spin, merge(encoders), m.grip, false);
-    add(spin, merge(hardware), m.metal, false);
+    add(fallbackWheel, merge(encoders), m.grip, false);
+    add(fallbackWheel, merge(hardware), m.metal, false);
     void import("three/examples/jsm/loaders/GLTFLoader.js").then(async ({ GLTFLoader }) => {
-      const { scene } = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + "models/f1/steering.glb");
+      const loader = new GLTFLoader();
+      // DeX / LibreCorsa AM26, CC BY 4.0; only the licensed steering asset is used.
+      // Its STEER_BASE already uses metre units and faces the driver along -Z.
+      try {
+        const { scene } = await loader.loadAsync(import.meta.env.BASE_URL + "models/f1/am26-steering-wheel.glb");
+        const base = scene.getObjectByName("STEER_BASE");
+        const lcd = base?.getObjectByName("steering_wheel_generic_lcd_0");
+        if (!(base instanceof THREE.Object3D) || !(lcd instanceof THREE.Mesh)) throw new Error("AM26 steering hierarchy missing");
+        if (!root.parent) return;
+        // Compute the LCD bounds in the imported hub coordinate system before detaching.
+        base.updateWorldMatrix(true, true);
+        const inverse = base.matrixWorld.clone().invert();
+        lcd.geometry.computeBoundingBox();
+        if (!lcd.geometry.boundingBox) throw new Error("AM26 LCD bounds missing");
+        const box = lcd.geometry.boundingBox.clone().applyMatrix4(inverse.multiply(lcd.matrixWorld));
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        if (!(size.x > 0.05 && size.y > 0.025 && size.x < 0.2 && size.y < 0.15)) throw new Error("AM26 LCD dimensions unexpected");
+        base.removeFromParent();
+        base.position.set(0, 0.006, 0);
+        base.scale.setScalar(1.14);
+        lcd.visible = false;
+        const lcdMaterial = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
+        const live = new THREE.Mesh(new THREE.PlaneGeometry(size.x, size.y), lcdMaterial);
+        live.rotation.y = Math.PI;
+        live.position.set(center.x, center.y, box.min.z - 0.0006);
+        base.add(live);
+        base.traverse(o => { if (o instanceof THREE.Mesh) { o.castShadow = false; o.receiveShadow = true; } });
+        spin.add(base);
+        fallbackWheel.visible = false;
+        return;
+      } catch (error) { console.warn("AM26 steering unavailable; using original wheel", error); }
+      const { scene } = await loader.loadAsync(import.meta.env.BASE_URL + "models/f1/steering.glb");
       const source = scene.getObjectByName("Object_2");
       if (!root.parent || !(source instanceof THREE.Mesh)) return;
       scene.updateMatrixWorld(true);
       const geometry = source.geometry.clone().applyMatrix4(source.matrixWorld);
-      geometry.center().scale(0.0085, 0.0085, 0.0085).translate(0, 0.006, 0.004);
-      add(spin, geometry, m.carbon, false);
+      // Normalize imported wheel to the existing control/display rig in metres, not an
+      // arbitrary source-unit multiplier. A corrupt asset keeps the complete procedural fallback.
+      geometry.computeBoundingBox();
+      const bounds = geometry.boundingBox;
+      if (!bounds) { geometry.dispose(); return; }
+      const size = bounds.getSize(new THREE.Vector3());
+      if (![size.x, size.y, size.z].every(Number.isFinite) || size.x <= 0 || size.y <= 0) { geometry.dispose(); return; }
+      const scale = Math.min(0.36 / size.x, 0.205 / size.y);
+      geometry.center().scale(scale, scale, scale).translate(0, 0.006, 0.004);
+      add(fallbackWheel, geometry, m.carbon, false);
       originalFace.visible = false;
       originalGrips.visible = false;
     }).catch(error => console.warn("Steering model load failed", error));
     display = { canvas, tex };
-    add(spin, g.steering.screen, new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), false);
-  } else add(spin, g.steering.screen, m.screenOff, false);
+    add(fallbackWheel, g.steering.screen, new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), false);
+  } else add(fallbackWheel, g.steering.screen, m.screenOff, false);
   body.add(wheel);
   // only the car the camera can sit inside needs its steering wheel: nineteen rivals' wheels are
   // three draws each that no camera in the game ever sees
@@ -1059,7 +1113,6 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     const accent = get("body_accent"), glass = get("body_glass"), steel = get("body_steel"), led = get("body_led");
     if (!nose || !paint || !carbon) return;
     shell.visible = false;
-    haloMesh.visible = false;
     for (const t of tireMeshes) t.visible = false;
     // the supplied shell carries its own wings; the animated procedural ones are emptied so the
     // engine's damage/DRS code still runs but has nothing to show
@@ -1084,7 +1137,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     addPart(steel, m.metal);
     addPart(led, new THREE.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff1608, emissiveIntensity: 1.4, roughness: 0.4, side: THREE.DoubleSide }));
     const haloPart = get("halo");
-    if (haloPart) halo.add(haloPart.clone());
+    if (haloPart) { haloMesh.visible = false; halo.add(haloPart.clone()); }
     for (const name of ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]) {
       const tyre = get(name + "_tyre"), rim = get(name + "_rim");
       const anchor = tyre ?? rim;
@@ -1113,7 +1166,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     const m = o as THREE.Mesh;
     if (m.isMesh && m.castShadow) casters.push(m);
   });
-  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters };
+  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters, cockpitHalo };
 }
 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.

@@ -6,7 +6,7 @@ import { WEATHER, fmtClock, parseHour, parseWeather, partOfDay, randomStartHour,
 import { Race, type Hud } from "../game/engine";
 import { Vision, type Sensitivity, type VisionState } from "../game/vision";
 import { TeamRadio, type RadioMode, type VoiceStatus } from "../game/voice";
-import { playBoxBox, stopMusic } from "../game/audio";
+import { playBoxBox, prepareRadioAudio, stopMusic } from "../game/audio";
 import { COMPOUNDS, type Compound } from "../game/tires";
 import { LEVELS, parseLevel, parseRaceLaps, type Level } from "../game/settings";
 import { Room, normalizeCode, validCode, type RoomPlayer, type RoomStatus } from "../lib/multiplayer";
@@ -15,7 +15,7 @@ import { RaceCtx } from "./raceCtx";
 import { RaceView } from "./raceView";
 
 type CamStatus = "off" | "loading" | "on" | "error";
-// the short check before the lights: grip once, then a radio check
+// the short check before the lights: radio first, then grip calibration
 type Check = null | "pose" | "voice";
 
 
@@ -92,7 +92,7 @@ export default function RacePage() {
   const radioOnRef = useRef(radioOn);
   radioOnRef.current = radioOn;
   // push: the microphone opens only after the radio button (sound stays clean); always: it keeps listening
-  const [radioMode, setRadioModeState] = useState<RadioMode>(() => (localStorage.getItem("airgrid.radioMode") === "push" ? "push" : "always"));
+  const [radioMode, setRadioModeState] = useState<RadioMode>(() => (localStorage.getItem("airgrid.radioMode") === "always" ? "always" : "push"));
   const radioModeRef = useRef(radioMode);
   radioModeRef.current = radioMode;
   radioRef.current.mode = radioMode;
@@ -415,35 +415,38 @@ export default function RacePage() {
 
   const voiceCheck = radioOn && radioStatus !== "unsupported";
 
-  // one press: camera on -> hold the wheel once -> radio check -> lights
+  // Microphone -> camera -> calibrated grip -> start. Keyboard bypasses camera only.
   async function go() {
     if (check || raceRef.current?.phase !== "grid") return;
-    raceRef.current?.enableAudio(); // unlock sound while this still counts as a click
-    // the intro theme keeps playing through the camera and radio checks; begin() fades it out
-    // once the race screen is actually up
+    raceRef.current?.enableAudio();
+    prepareRadioAudio();
+    if (voiceCheck) { setCheck("voice"); return; }
+    await afterVoice();
+  }
+
+  async function afterVoice() {
+    const radio = radioRef.current!;
+    radio.onHeard = undefined;
+    radio.keepOpen = false;
+    radio.stop();
     if (control === "camera") {
-      if (cam === "loading") return;
-      if (cam !== "on" && !(await startCamera())) return;
+      if (cam === "loading") { setCheck(null); return; }
+      if (!(await startCamera())) { setCheck(null); return; }
       poseHold.current = 0;
       poseDone.current = false;
       setPoseProgress(0);
       setCheck("pose");
       return;
     }
-    if (!practice && voiceCheck) { setCheck("voice"); return; }
-    begin();
-  }
-
-  function afterPose() {
-    if (!practice && radioOnRef.current && radioRef.current!.status !== "unsupported") setCheck("voice");
-    else { setCheck(null); beginRef.current(); }
-  }
-
-  function startNow() {
     setCheck(null);
-    radioRef.current!.onHeard = undefined;
     beginRef.current();
   }
+
+  function afterPose() { setCheck(null); beginRef.current(); }
+
+  function startNow() { void afterVoice(); }
+  const afterVoiceRef = useRef(afterVoice);
+  afterVoiceRef.current = afterVoice;
 
   // grip check: both fists seen for a moment = that is straight ahead
   const poseHold = useRef(0);
@@ -471,7 +474,7 @@ export default function RacePage() {
 
   useEffect(() => {
     if (check !== "pose" || poseProgress < 1) return;
-    const timer = window.setTimeout(() => afterPoseRef.current(), 400);
+    const timer = window.setTimeout(() => afterPoseRef.current(), 150);
     return () => window.clearTimeout(timer);
   }, [check, poseProgress]);
 
@@ -496,19 +499,18 @@ export default function RacePage() {
       if (done) return;
       if (cmd === "box") {
         done = true;
-        playBoxBox(mutedRef.current);
         setVoiceTest((v) => ({ ...v, heard: text, state: "ok", quiet: false }));
         // heard: close the microphone now so the reply already plays with clean sound
         radio.keepOpen = false;
-        if (radioModeRef.current === "push") radio.stop();
-        const reply = practice
-          ? "박스 박스, 확인! 잘 들려요. 달리다가 이렇게 말하면 피트로 불러요. 나가도 좋아요."
-          : "박스 박스, 확인! 잘 들려요. 레이스 중에 이렇게 말하면 피트로 불러요. 곧 신호 들어갑니다.";
+        radio.stop();
+        playBoxBox(mutedRef.current);
+        const reply = "박스 박스, 확인! 마이크 테스트 완료. 다음 단계로 진행합니다.";
         let gone = false;
-        const go = () => { if (gone) return; gone = true; setCheck(null); beginRef.current(); };
+        const go = () => { if (gone) return; gone = true; void afterVoiceRef.current(); };
         setEngineer(reply);
-        radio.say(reply, mutedRef.current, () => { t = window.setTimeout(go, mutedRef.current ? 2600 : 350); });
-        t2 = window.setTimeout(go, 9000); // in case the browser never reports the end of the speech
+        radio.say(reply, mutedRef.current);
+        t = window.setTimeout(go, 650);
+        t2 = window.setTimeout(go, 2000); // in case the browser never reports the end of the speech
         return;
       }
       if (cmd === "cancel") {

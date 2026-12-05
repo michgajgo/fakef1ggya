@@ -1,0 +1,28 @@
+name: Validate racing game
+on:
+  push:
+    branches: ["fix/cockpit-vision-frame-stability-20261205"]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: node test/cockpit-vision-checks.mjs
+      - run: npm ci
+      - run: npx tsc -b
+      - run: npx vite build
+        env:
+          BASE_PATH: /fakef1ggya/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validated-preview
+          path: dist/

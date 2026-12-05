@@ -41,7 +41,8 @@ const chaseMounts = {
 const onboardMounts = {
   // local left, height, forward, aim height, aim distance, vertical FOV
   tcam: [0, 1.42, -0.50, 0.40, 6.8, 66],
-  dash: [0, 0.85, 0.24, -0.40, 6.5, 58],
+  // Driver eye behind and above the wheel, not a close-up of the LCD. Keep the road and halo visible.
+  dash: [0, 0.955, 0.055, 0.17, 6.5, 53],
 } as const;
 export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts;
 export const CAM_NAMES: Record<CamMode, string> = {
@@ -438,7 +439,7 @@ export class Race {
     this.env = supportsHdr ? new SkyEnv(r, this.scene) : null;
     // Bloom plus the colour grade. A touch screen already runs at two device pixels per point,
     // so it gets the grade and a cheaper bloom buffer instead of extra multisamples.
-    this.shadowSize = opts.perf ? 1024 : 1536;
+    this.shadowSize = opts.perf ? 1024 : 2048;
     this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.mirrorRT.texture.minFilter = THREE.LinearFilter;
@@ -664,9 +665,15 @@ export class Race {
     this.phase = "finished";
   }
 
-  toggleCamera() {
+  setCamera(mode: CamMode) {
+    if (!CAM_ORDER.includes(mode)) return;
     this.camInit = false;
-    this.cameraMode = CAM_ORDER[(CAM_ORDER.indexOf(this.cameraMode) + 1) % CAM_ORDER.length];
+    this.cameraMode = mode;
+    this.emitHud();
+  }
+
+  toggleCamera() {
+    this.setCamera(CAM_ORDER[(CAM_ORDER.indexOf(this.cameraMode) + 1) % CAM_ORDER.length]);
   }
 
   resetCar() {
@@ -697,10 +704,11 @@ export class Race {
       // one step if the machine really cannot hold it
       this.lines = this.opts.perf ? Math.min(this.lineCap, 900) : this.lineCap;
     }
+    this.lines = Math.min(this.lines, this.lineCap);
     this.renderer.setDrawingBufferSize(w, h, Math.min(dpr, this.lines / h));
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
     if (this.mirrorRT) {
-      const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = this.renderer.getPixelRatio();
+      const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = Math.min(1.5, this.renderer.getPixelRatio());
       this.mirrorRT.setSize(Math.max(64, Math.round(mw * pr)), Math.max(16, Math.round(mh * pr)));
     }
 
@@ -779,7 +787,8 @@ export class Race {
         // A drop reallocates the whole drawing buffer, which is a visible flash. It is worth it
         // only for a machine that is clearly failing, so the dip must last five seconds and the
         // picture cannot climb back for a while after it.
-        if (this.slowT >= 5) {
+        // Give the cached shadow/mirror budgets time to settle before reducing main resolution.
+        if (this.slowT >= 2.5) {
           this.slowT = 0;
           this.stableSeconds = 0;
           this.lastQualityDrop = now;
@@ -1717,8 +1726,8 @@ export class Race {
     const hx = Math.sin(yaw), hz = Math.cos(yaw);
     const lx = Math.cos(yaw), lz = -Math.sin(yaw);
     const sx = part === "fl" ? 1 : part === "fr" ? -1 : (Math.random() - 0.5) * 2;
-    const fv = Math.max(0, c.v) * (part === "rw" ? 0.45 : 0.7), sv = sx * (2 + Math.random() * 3);
-    const v = new THREE.Vector3(hx * fv + lx * sv, 2 + Math.random() * 3, hz * fv + lz * sv);
+    const fv = Math.max(0, c.v) * (part === "rw" ? 0.62 : 0.78), sv = sx * (1.5 + Math.min(5, Math.abs(c.v) * 0.065));
+    const v = new THREE.Vector3(hx * fv + lx * sv, 0.8 + Math.min(3.5, Math.abs(c.v) * 0.045), hz * fv + lz * sv);
     this.debris.add(piece, v, c.rig.root.position.y);
     this.sparks.emit(piece.position.x, piece.position.y, piece.position.z, 28, hx, hz, Math.max(4, c.v * 0.5));
   }
@@ -1808,9 +1817,14 @@ export class Race {
       // bent wings droop toward the road; a broken one is gone
       const R = c.rig;
       R.wingL.visible = !c.broken.fl; R.wingR.visible = !c.broken.fr; R.rearWing.visible = !c.broken.rw;
-      R.wingL.rotation.set(c.dmg.fl * 0.09, 0, -c.dmg.fl * 0.075);
-      R.wingR.rotation.set(c.dmg.fr * 0.09, 0, c.dmg.fr * 0.075);
-      R.rearWing.rotation.set(-c.dmg.rw * 0.22, 0, c.dmg.rw * 0.06);
+      const flutter = Math.sin(this.tSec * 26 + c.idx) * Math.min(1, Math.abs(c.v) / 55) * 0.045;
+      const bend = 1 - Math.exp(-dt * 18);
+      R.wingL.rotation.x = THREE.MathUtils.lerp(R.wingL.rotation.x, c.dmg.fl * 0.18 + flutter * c.dmg.fl ** 2, bend);
+      R.wingL.rotation.z = THREE.MathUtils.lerp(R.wingL.rotation.z, -c.dmg.fl * 0.16, bend);
+      R.wingR.rotation.x = THREE.MathUtils.lerp(R.wingR.rotation.x, c.dmg.fr * 0.18 - flutter * c.dmg.fr ** 2, bend);
+      R.wingR.rotation.z = THREE.MathUtils.lerp(R.wingR.rotation.z, c.dmg.fr * 0.16, bend);
+      R.rearWing.rotation.x = THREE.MathUtils.lerp(R.rearWing.rotation.x, -c.dmg.rw * 0.30 + flutter * c.dmg.rw ** 2, bend);
+      R.rearWing.rotation.z = THREE.MathUtils.lerp(R.rearWing.rotation.z, c.dmg.rw * 0.10, bend);
       R.wheel.rotation.z = c.steer * 1.5;
       if (c.v > 18 && Math.random() < dt * 14) {
         // a drooping wing scrapes the tarmac
@@ -1927,7 +1941,8 @@ export class Race {
     const speedRatio = Math.min(1, Math.abs(p.v) / 90);
     const insideHead = mode === "dash";
     for (const part of p.rig.driver) part.visible = !insideHead || this.orbit;
-    p.rig.halo.visible = true;
+    p.rig.halo.visible = !insideHead || this.orbit;
+    p.rig.cockpitHalo.visible = insideHead && !this.orbit;
     p.rig.wheel.visible = true;
     if (this.orbit) {
       const qa = this.orbitAng;
@@ -1953,7 +1968,9 @@ export class Race {
       cam.position.copy(root.localToWorld(this.tmpEye.set(x, y, z)));
       cam.lookAt(root.localToWorld(this.tmpLook.set(0, aimHeight, ahead)));
       cam.near = 0.025;
-      cam.fov = fov + speedRatio * (insideHead ? 0 : 4);
+      // Preserve horizontal cockpit framing on narrow screens without affecting T-cam.
+      const dashFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.max(1, 1.35 / Math.max(0.1, cam.aspect))));
+      cam.fov = insideHead ? Math.min(85, dashFov) : fov + speedRatio * 4;
       this.camInit = false;
       if (p.rig.display && performance.now() - this.displayT > 66) {
         this.displayT = performance.now();
@@ -1986,11 +2003,16 @@ export class Race {
     this.renderer.toneMappingExposure = this.sky.exposure;
     // The mirror uses the main view's shadow map. Only the primary render refreshes it.
     // Count scheduled renders rather than raw RAF callbacks (which may be skipped at 144 Hz).
-    const shadowHz = this.opts.perf || this.workMs > 10.5 ? 40 : 60;
+    // Spend the frame budget on the primary view first; cached auxiliary passes do not lower
+    // main-view resolution, remove lighting, or change simulation/input timing.
+    const displayHz = Math.min(120, Math.max(60, 1000 / this.refreshMs));
+    const pressured = this.slowT >= 0.75 || this.workMs > 1000 / displayHz * 0.92;
+    const severe = this.fps > 0 && this.fps < 52;
+    const shadowHz = severe ? 20 : this.opts.perf || pressured ? 30 : 45;
     const shadowNow = performance.now();
     this.renderer.shadowMap.autoUpdate = false;
     const showMirror = hasMirror(mode);
-    const mirrorHz = this.fps > 0 && this.fps < 70 ? 20 : 30;
+    const mirrorHz = severe ? 10 : pressured || this.opts.perf ? 15 : 24;
     const refreshMirror = showMirror && shadowNow - this.mirrorTime >= 1000 / mirrorHz - 0.5;
     const shadowAge = shadowNow - this.shadowAt;
     const shadowInterval = 1000 / shadowHz;
@@ -2007,7 +2029,7 @@ export class Race {
     // night: the floodlights, the boards and the wet road bloom harder, which is what makes a
     // dark race read as floodlit instead of flat grey
     // the mini map does not change fast enough to need every frame
-    if ((this.miniT = (this.miniT + 1) % 3) === 0) this.drawMini();
+    if ((this.miniT = (this.miniT + 1) % (this.refreshMs < 12 ? 6 : 3)) === 0) this.drawMini();
     // engine
     const v = Math.abs(p.v);
     let g = 1;

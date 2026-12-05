@@ -70,6 +70,10 @@ export default function Home() {
   useEffect(() => () => { lobbyRoom.current?.close(); }, []);
   const c = CIRCUITS.find((x) => x.id === sel) ?? CIRCUITS[0];
   const o = useMemo(() => outlinePath(c.id), [c.id]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void import("../game/track").then(m => m.loadTrack(c.id)).catch(() => {}); }, 180);
+    return () => window.clearTimeout(timer);
+  }, [c.id]);
   const me = findDriver(driver);
   const myTeam = TEAMS.find((t) => t.id === me.team) ?? TEAMS[0];
   // the 2026 grid, and the film's car, which only the player can drive

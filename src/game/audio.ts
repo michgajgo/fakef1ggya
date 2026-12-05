@@ -43,7 +43,7 @@ export class EngineAudio {
   constructor() {
     // the browser's default buffer: asking for the smallest one made a busy tablet underrun
     // (the crackle between notes), and the difference in latency is not audible in the car
-    const ctx = (this.ctx = new AudioContext());
+    const ctx = (this.ctx = new AudioContext({ latencyHint: "playback" }));
     this.master = ctx.createGain();
     // the mix sits close to full scale: the old 0.6 (and the 0.55 set by level()) left the car
     // so quiet on a phone speaker that it sounded like the race had no sound at all
@@ -70,26 +70,26 @@ export class EngineAudio {
 
     const shaper = ctx.createWaveShaper();
     const curve = new Float32Array(1024);
-    for (let i = 0; i < 1024; i++) { const x = (i / 1023) * 2 - 1; curve[i] = Math.tanh(x * 2.6); }
+    for (let i = 0; i < 1024; i++) { const x = (i / 1023) * 2 - 1; curve[i] = Math.tanh(x * 1.8); }
     shaper.curve = curve;
-    shaper.oversample = "4x";
+    shaper.oversample = "2x";
     const drive = ctx.createGain(); drive.gain.value = 0.4; // two saws and a square sum to 2.25: keep them inside the curve
     drive.connect(shaper);
     // a narrow peak riding on top of the low-pass: the metallic rasp of the exhaust note
     this.rasp = ctx.createBiquadFilter();
     this.rasp.type = "peaking";
-    this.rasp.Q.value = 4.5;
-    this.rasp.gain.value = 5;
+    this.rasp.Q.value = 2.2;
+    this.rasp.gain.value = 2.0;
     this.lp = ctx.createBiquadFilter();
     this.lp.type = "lowpass";
     // a high Q here rang at the cutoff and made the note buzz like a kazoo
-    this.lp.Q.value = 2.2;
+    this.lp.Q.value = 0.95;
     this.eng = ctx.createGain();
     this.eng.gain.value = 0;
     this.o1 = ctx.createOscillator(); this.o1.type = "sawtooth";
     this.o2 = ctx.createOscillator(); this.o2.type = "sawtooth"; this.o2.detune.value = 14;
     this.o3 = ctx.createOscillator(); this.o3.type = "square";
-    const g3 = ctx.createGain(); g3.gain.value = 0.17;
+    const g3 = ctx.createGain(); g3.gain.value = 0.12;
     // An octave above the body note: the hard, bright edge of a V6 that a pair of saws alone
     // cannot make. Quiet enough that it adds bite without turning into a buzz.
     this.o4 = ctx.createOscillator(); this.o4.type = "sawtooth"; this.o4.detune.value = -6;
@@ -127,7 +127,7 @@ export class EngineAudio {
     // everywhere, and a patter layer that swells and settles instead of sitting as one flat
     // shhh. The old single band sounded like a broken radio next to the engine.
     const rh = ctx.createBiquadFilter(); rh.type = "highpass"; rh.frequency.value = 900;
-    const rl = ctx.createBiquadFilter(); rl.type = "lowpass"; rl.frequency.value = 7200;
+    const rl = ctx.createBiquadFilter(); rl.type = "lowpass"; rl.frequency.value = 4200;
     this.rainG = ctx.createGain(); this.rainG.gain.value = 0;
     noise.connect(rh).connect(rl).connect(this.rainG).connect(this.master);
     const rlb = ctx.createBiquadFilter(); rlb.type = "lowpass"; rlb.frequency.value = 420; rlb.Q.value = 0.7;
@@ -168,16 +168,16 @@ export class EngineAudio {
     // overwritten by the next frame's target and smeared into a wobble
     // the exhaust is the sound of the game: idle is clearly audible and full throttle is loud
     if (t >= this.cutUntil) this.eng.gain.setTargetAtTime(0.2 + throttle * 0.34, t, 0.05);
-    this.windF.frequency.setTargetAtTime(300 + speed * 12, t, 0.1);
-    this.wind.gain.setTargetAtTime(Math.min(0.26, (speed / 95) ** 2 * 0.26), t, 0.18);
-    this.hiss.gain.setTargetAtTime(Math.min(0.014, Math.max(0, speed - 70) / 1400), t, 0.3);
+    this.windF.frequency.setTargetAtTime(180 + Math.min(90, speed) * 4.5, t, 0.1);
+    this.wind.gain.setTargetAtTime(Math.min(0.045, (speed / 95) ** 2 * 0.045), t, 0.18);
+    this.hiss.gain.setTargetAtTime(0, t, 0.3);
     // tyre scrub: a band that rises with the slide, so a lock-up is a squeal and a small slip is a hiss
     // a wide, soft band: a narrow high-Q peak here squealed like an electrical hiss when the
     // tyres slid a little on every corner
     // a lower, wider band and a gentler level: the old narrow 1.2–2.7 kHz peak was the sharp
     // "쉬익" that appeared on every small slide, not just a real lock-up
-    this.scrubF.frequency.setTargetAtTime(850 + Math.min(1, slip) * 1150, t, 0.1);
-    this.scrub.gain.setTargetAtTime(Math.min(0.11, slip * 0.15), t, 0.08);
+    this.scrubF.frequency.setTargetAtTime(600 + Math.min(1, slip) * 750, t, 0.1);
+    this.scrub.gain.setTargetAtTime(Math.min(0.065, Math.max(0, slip - 0.16) ** 2 * 0.10), t, 0.08);
     // only a genuinely hard stop squeals, and it is quieter than it was
     const hardBrake = Math.max(0, brake - 0.75) * Math.min(1, Math.max(0, speed - 18) / 40);
     this.squealFilter.frequency.setTargetAtTime(1400 + 900 * hardBrake, t, 0.06);
@@ -185,9 +185,9 @@ export class EngineAudio {
     this.crowd.gain.setTargetAtTime(crowd * 0.14, t, 0.3);
     // turbo: spools in above ~7000 rpm and only sings while the throttle is down
     const spool = Math.max(0, Math.min(1, (rpm - 7000) / 5500));
-    this.turbo.frequency.setTargetAtTime(1500 + spool * 4200, t, 0.12);
-    this.turboF.frequency.setTargetAtTime(1500 + spool * 4200, t, 0.12);
-    this.turboG.gain.setTargetAtTime(spool * throttle * 0.07, t, 0.1);
+    this.turbo.frequency.setTargetAtTime(1100 + spool * 2100, t, 0.12);
+    this.turboF.frequency.setTargetAtTime(1100 + spool * 2100, t, 0.12);
+    this.turboG.gain.setTargetAtTime(spool * throttle * 0.018, t, 0.1);
   }
 
   // Ignition: the starter turns the engine over, then it catches with a short rev before the
@@ -438,16 +438,48 @@ export function stopMusic(fadeMs = 2600) {
 
 let boxClip: HTMLAudioElement | null = null;
 let weatherClip: HTMLAudioElement | null = null;
+let radioContext: AudioContext | null = null;
+const radioConnected = new WeakSet<HTMLAudioElement>();
 
-// the driver said "박스 박스": play the real radio call once
-export function playBoxBox(muted: boolean) {
-  if (muted) return;
-      if (!boxClip) { boxClip = new Audio(`${BASE}box-box.mp3`); boxClip.preload = "auto"; boxClip.volume = 1; }
-  try { boxClip.currentTime = 0; void boxClip.play().catch(() => { /* not ready yet */ }); } catch { /* ignore */ }
+function radioElement(name: string) {
+  const a = new Audio(BASE + name);
+  a.preload = "auto";
+  a.volume = 1;
+  return a;
 }
 
-// the engineer's radio call that goes out with a weather alert
+// Called directly on the start button to unlock the independent, compressed radio mix.
+export function prepareRadioAudio() {
+  boxClip ??= radioElement("box-box.mp3");
+  weatherClip ??= radioElement("weather-radio.mp3");
+  try {
+    radioContext ??= new AudioContext({ latencyHint: "playback" });
+    const ctx = radioContext;
+    for (const clip of [boxClip, weatherClip]) {
+      if (radioConnected.has(clip)) continue;
+      const gain = ctx.createGain();
+      gain.gain.value = 2.0;
+      const eq = ctx.createBiquadFilter();
+      eq.type = "peaking"; eq.frequency.value = 1800; eq.Q.value = 0.85; eq.gain.value = 2.5;
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -8; limiter.knee.value = 6; limiter.ratio.value = 12;
+      limiter.attack.value = 0.003; limiter.release.value = 0.14;
+      ctx.createMediaElementSource(clip).connect(eq).connect(gain).connect(limiter).connect(ctx.destination);
+      radioConnected.add(clip);
+    }
+    void ctx.resume().catch(() => {});
+  } catch { /* plain elements remain available if WebAudio is unsupported */ }
+}
+function playRadioClip(clip: HTMLAudioElement) {
+  if (radioContext?.state === "suspended") void radioContext.resume().catch(() => {});
+  try { clip.currentTime = 0; void clip.play().catch(() => {}); } catch { /* unavailable */ }
+}
+export function playBoxBox(muted: boolean) {
+  if (muted) return;
+  boxClip ??= radioElement("box-box.mp3");
+  playRadioClip(boxClip);
+}
 export function playWeatherRadio() {
-      if (!weatherClip) { weatherClip = new Audio(`${BASE}weather-radio.mp3`); weatherClip.preload = "auto"; weatherClip.volume = 1; }
-  try { weatherClip.currentTime = 0; void weatherClip.play().catch(() => { /* not ready yet */ }); } catch { /* ignore */ }
+  weatherClip ??= radioElement("weather-radio.mp3");
+  playRadioClip(weatherClip);
 }

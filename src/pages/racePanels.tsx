@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState, type TouchEvent } from "react";
 import { RaceCtx } from "./raceCtx";
 import CameraView from "../components/CameraView";
-import { PART_NAMES, fmtTime } from "../game/engine";
+import { CAM_NAMES, PART_NAMES, fmtTime, type CamMode } from "../game/engine";
 import { TEAMS } from "../game/circuits";
 import { COMPOUNDS, TIRES } from "../game/tires";
 import type { Level } from "../game/settings";
@@ -164,7 +164,7 @@ export function RacePanels() {
       {/* pre-race setup */}
       {phase === "grid" && !loading && check && (
         <CheckPanel
-          step={check} voiceOn={!practice && voiceCheck} vision={visionRef.current} vis={vis} progress={poseProgress}
+          step={check} voiceOn={voiceCheck} vision={visionRef.current} vis={vis} progress={poseProgress}
           engineer={engineer} test={voiceTest} radioStatus={radioStatus} radioMode={radioMode}
           onStart={startNow} onMic={micToggle}
           onBack={() => { setCheck(null); radioRef.current?.stop(); }}
@@ -195,6 +195,12 @@ export function RacePanels() {
                 <span className="text-[#aab2c3]">{WEATHER[weather].note}</span>
                 <button type="button" onClick={rerollWeather} className="lg-btn px-2 py-1 text-xs">다른 날씨</button>
               </span>
+              <label className="flex items-center gap-2">
+                <span className="text-[#8a93a6]">시점 미리 변경</span>
+                <select aria-label="출발 시점" className="lg-btn px-2 py-1 text-xs bg-[#171b24] text-white" value={hud?.camera ?? "tcam"} onChange={(e) => raceRef.current?.setCamera(e.target.value as CamMode)}>
+                  {(Object.keys(CAM_NAMES) as CamMode[]).map(mode => <option key={mode} value={mode}>{CAM_NAMES[mode]}</option>)}
+                </select>
+              </label>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
               <span className="flex items-center gap-1.5">
@@ -280,7 +286,7 @@ export function RacePanels() {
                   <div className="grid aspect-[16/9] place-items-center rounded bg-black/50 p-6 text-center">
                     <div>
                       <div className="text-sm leading-relaxed text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
-                        {cam === "loading" ? camMsg || "준비하고 있어요" : cam === "error" ? camMsg : `버튼을 누르면 카메라가 켜지고 핸들 잡은 자세를 한 번 확인해요.${voiceCheck ? " 이어서 “박스 박스”라고 말해 팀 라디오를 시험하고" : " 바로"} 출발 신호가 들어와요.`}
+                        {cam === "loading" ? camMsg || "준비하고 있어요" : cam === "error" ? camMsg : `버튼을 누르면 ${voiceCheck ? "먼저 “박스 박스”로 팀 라디오를 시험하고, " : ""}카메라가 켜져 핸들 자세를 확인한 뒤 자동으로 출발해요.`}
                       </div>
                       {cam === "error" && (
                         <div className="mt-4 flex justify-center gap-2">
@@ -377,7 +383,7 @@ export function RacePanels() {
                     </>
                   ) : (
                     <button onClick={go} disabled={control === "camera" && cam === "loading"} className="lg-btn lg-cta px-6 py-3 font-display text-lg font-bold disabled:cursor-wait">
-                      {control === "camera" ? (cam === "loading" ? "카메라 준비 중…" : cam === "on" ? "자세 확인하고 출발" : "카메라 켜고 자세 확인") : !practice && voiceCheck ? "무전 시험하고 출발" : tt ? "타임 트라이얼 시작" : practice ? "연습 시작" : "출발 신호 받기"}
+                      {control === "camera" ? (cam === "loading" ? "카메라 준비 중…" : voiceCheck ? "마이크 시험하고 출발" : "자세 확인하고 출발") : voiceCheck ? "무전 시험하고 출발" : tt ? "타임 트라이얼 시작" : practice ? "연습 시작" : "출발 신호 받기"}
                     </button>
                   )}
                 </div>
