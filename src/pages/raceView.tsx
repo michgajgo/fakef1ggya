@@ -153,10 +153,23 @@ export function RaceView() {
           <div className="text-[11px] text-[#aab2c3]">km/h</div>
         </div>
         <div className="flex flex-col items-center">
+          <div className="flex flex-col items-center">
+            <div className={`font-display text-4xl font-bold leading-none md:text-5xl ${hud?.gear === -1 ? "text-[#4ea1ff]" : ""}`}>{gearLabel(hud?.gear ?? 0)}</div>
+            <div className="text-[11px] text-[#aab2c3]">기어</div>
+          </div>
         </div>
         <div className="flex flex-col items-center">
-          <div className={`font-display text-4xl font-bold leading-none md:text-5xl ${hud?.gear === -1 ? "text-[#4ea1ff]" : ""}`}>{gearLabel(hud?.gear ?? 0)}</div>
-          <div className="text-[11px] text-[#aab2c3]">기어</div>
+          <div className="flex flex-col items-center">
+            <div className="relative inline-flex">
+              <div className="absolute inset-0 w-[100px] h-[50px] rounded-xl border border-white/30 bg-[#0b0c10]/70 overflow-hidden shadow-inner" />
+                            <div className="absolute h-12 w-12 rounded-full border-2 border-[#3a3f4e] bg-[#1f2230] shadow-xl"
+                style={{ left: `calc(50% + (100% - 100px) * ${(hud?.steer ?? 0) / 2})`, top: "50%", transform: "translate(-50%, -50%)" }}
+              >
+                <div className="absolute -top-2 -left-2 w-4 h-4 rounded-full bg-[#dc2626] shadow" />
+              </div>
+            </div>
+          </div>
+          <div className="text-[11px] text-[#aab2c3] mt-0.5">{Math.round((hud?.steer ?? 0) * 900)}°</div>
         </div>
       </div>
 
