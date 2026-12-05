@@ -922,10 +922,12 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   if (player) {
     // The supplied shell halo reaches only y=0.89, below the corrected driver eye.
     // This dashboard-only rig uses the same chassis footprint with an upper hoop and central pillar.
-    const finish = new THREE.MeshStandardMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.32, metalness: 0.38 });
-    const upper = tube([V(-0.29,0.81,-0.19), V(-0.31,1.06,0.03), V(-0.23,1.16,0.31), V(0,1.20,0.48), V(0.23,1.16,0.31), V(0.31,1.06,0.03), V(0.29,0.81,-0.19)], 0.031, 42, 12);
+    // Real halos are black composite with rubber padding, not body colour, and a driver-view pillar
+    // is about as thick as a wrist. The painted, too-thick hoop was a tan pipe across the screen.
+    const finish = new THREE.MeshStandardMaterial({ color: 0x171a1f, roughness: 0.52, metalness: 0.22 });
+    const upper = tube([V(-0.29,0.81,-0.19), V(-0.31,1.06,0.03), V(-0.23,1.16,0.31), V(0,1.20,0.48), V(0.23,1.16,0.31), V(0.31,1.06,0.03), V(0.29,0.81,-0.19)], 0.021, 42, 12);
     // Slim driver-view center strut; external halo and upper hoop remain unchanged.
-    const pillar = tube([V(0,0.68,0.88),V(0,0.83,0.72),V(0,1.19,0.48)],0.017,20,12);
+    const pillar = tube([V(0,0.68,0.88),V(0,0.83,0.72),V(0,1.19,0.48)],0.0105,20,12);
     add(cockpitHalo, merge([upper,pillar]), finish, false);
   }
   body.add(cockpitHalo);

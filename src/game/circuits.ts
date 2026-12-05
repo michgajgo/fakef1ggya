@@ -18,6 +18,12 @@ export type CircuitMeta = {
   round: number;
   // a circuit drawn from its own 3D model instead of the generated scenery (world.ts)
   model?: boolean;
+  // a special entry that shares another circuit's centre line (the film opening, for example)
+  trackId?: string;
+  // fixed conditions for a special event, instead of the random time/weather
+  preset?: { tod: number; weather: "clear" | "drizzle" | "rain" };
+  // label in place of the calendar-round line on the home screen
+  special?: string;
 };
 
 const CW = "시계 방향", ACW = "반시계 방향";
@@ -43,6 +49,9 @@ export const CIRCUITS: CircuitMeta[] = [
     blurb: "산비탈을 오르내리는 짧은 서킷. 코너가 10개뿐이라 랩이 아주 빨라요.", since: "1970년부터 오스트리아 GP" },
   { id: "silverstone", name: "실버스톤", fullName: "Silverstone Circuit", country: "영국", km: 5.891, turns: 18, direction: CW, scenery: "grass", width: 15, street: false, round: 9,
     blurb: "매곳·베켓츠의 초고속 S자. 첫 월드 챔피언십 레이스가 열린 곳.", since: "1950년부터 영국 GP" },
+  { id: "silverstone-movie", name: "실버스톤 · 무비", fullName: "Silverstone Circuit · F1 The Movie Opening", country: "영국", km: 5.891, turns: 18, direction: CW, scenery: "grass", width: 15, street: false, round: 0,
+    trackId: "silverstone", preset: { tod: 18.35, weather: "clear" }, special: "F1 더 무비 · 스페셜",
+    blurb: "F1 더 무비 오프닝의 실버스톤. 늦은 오후 햇빛과 가득 찬 관중 속에서 2025 그랑프리 레이아웃을 달려요.", since: "F1 더 무비 오프닝" },
   { id: "spa", name: "스파-프랑코샹", fullName: "Circuit de Spa-Francorchamps", country: "벨기에", km: 7.004, turns: 20, direction: CW, scenery: "forest", width: 14, street: false, round: 10,
     blurb: "가장 긴 서킷. 오 루즈와 라디옹을 지나 숲속 고속 구간으로.", since: "1950년부터 벨기에 GP" },
   { id: "hungary", name: "헝가로링", fullName: "Hungaroring · 부다페스트 근교", country: "헝가리", km: 4.381, turns: 14, direction: CW, scenery: "grass", width: 13, street: false, round: 11,

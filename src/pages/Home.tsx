@@ -116,8 +116,8 @@ export default function Home() {
     const qs = new URLSearchParams({
       diff: String(diff), tire, control, driver: me.code,
       room: code, name, host: "1",
-      tod: String(Math.round(randomStartHour() * 100) / 100),
-      weather: randomWeather(c.scenery === "desert"),
+      tod: String(Math.round((c.preset?.tod ?? randomStartHour()) * 100) / 100),
+      weather: c.preset?.weather ?? randomWeather(c.scenery === "desert"),
     });
     if (mode === "practice") qs.set("mode", "practice");
     else { qs.set("laps", String(laps)); qs.set("grid", String(grid)); }
@@ -167,8 +167,9 @@ export default function Home() {
     localStorage.setItem("airgrid.mode", mode);
     localStorage.setItem("airgrid.perf", perf ? "1" : "0");
     const q = `&diff=${diff}&tire=${tire}&control=${control}&driver=${me.code}${perf ? "&q=perf" : ""}`;
-    if (mode === "race") nav(`/race/${c.id}?laps=${laps}&grid=${grid}${q}`);
-    else nav(`/race/${c.id}?mode=${mode}${q}`);
+    const preset = c.preset ? `&tod=${c.preset.tod}&weather=${c.preset.weather}` : "";
+    if (mode === "race") nav(`/race/${c.id}?laps=${laps}&grid=${grid}${q}${preset}`);
+    else nav(`/race/${c.id}?mode=${mode}${q}${preset}`);
   }
 
   const circuitButton = (x: (typeof CIRCUITS)[number]) => (
@@ -230,7 +231,7 @@ export default function Home() {
               </circle>
             </svg>
             <div className="absolute left-0 top-0 max-w-[60%]">
-              <div className="text-xs text-[#8a93a6]">{c.round ? `2026 시즌 ${c.round}라운드` : "2026 시즌 일정 밖"} · {c.country}</div>
+              <div className="text-xs text-[#8a93a6]">{c.special ?? (c.round ? `2026 시즌 ${c.round}라운드` : "2026 시즌 일정 밖")} · {c.country}</div>
               <div className="font-display text-2xl font-bold leading-tight">{c.name}</div>
               <div className="text-xs text-[#6f7789]">{c.fullName}</div>
             </div>

@@ -1,4 +1,4 @@
-import { TEAMS, type CircuitMeta } from "./circuits";
+import { findCircuit, TEAMS, type CircuitMeta } from "./circuits";
 
 export const BOXES = TEAMS.length; // one garage per team
 
@@ -22,7 +22,8 @@ export type RawTrack = {
 const files = import.meta.glob<RawTrack>("./tracks/*.json", { import: "default" });
 const trackLoads = new Map<string, Promise<RawTrack>>();
 export function loadTrack(id: string) {
-  const key = files[`./tracks/${id}.json`] ? id : "singapore";
+  const alias = findCircuit(id).trackId;
+  const key = files[`./tracks/${id}.json`] ? id : alias && files[`./tracks/${alias}.json`] ? alias : "singapore";
   let pending = trackLoads.get(key);
   if (!pending) {
     pending = files[`./tracks/${key}.json`]().catch(error => { trackLoads.delete(key); throw error; });

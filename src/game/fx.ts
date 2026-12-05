@@ -576,8 +576,8 @@ export class Smoke {
 // Rain streaks in a box that travels with the camera. Every streak is a camera-facing quad, not a
 // line: it is soft across its width, has a bright head and a feathered tail, and is never thinner
 // than about a pixel, so it stays smooth at any distance instead of aliasing into needles.
-// Seven in ten streaks fill a near box; the rest a wider, deeper one, so rain still shows past the
-// near box's reach. The drops are lit where they fall: the sky's own light, forward scattering when
+// Four in five streaks fill a dense near box; the rest a wider, deeper one, so rain still shows
+// past the near box's reach. The drops are lit where they fall: the sky's own light, forward scattering when
 // looking towards the sun, and the floods after dark.
 const RAIN_VERT = /* glsl */ `
 attribute vec4 aSeed; // per streak: position in its box (0..1), layer (0 near, 1 far)
@@ -627,8 +627,8 @@ void main() {
   float sideLen = length(side);
   side = sideLen > 1e-4 ? side / sideLen : vec3(1.0, 0.0, 0.0);
   // a drop is about 1.5 mm across; drawn no thinner than about a pixel, and fainter to match
-  float halfTrue = 0.0008;
-  float halfMin = dist * uPixelAngle * (far ? 0.9 : 0.6);
+  float halfTrue = 0.0014;
+  float halfMin = dist * uPixelAngle * (far ? 1.05 : 1.18);
   float halfWidth = max(halfTrue, halfMin);
   p += side * position.x * halfWidth;
   vQ = vec2(position.x, position.y);
@@ -637,7 +637,7 @@ void main() {
   // fade right at the lens, and at the layer's reach; the far layer fades in where the near one ends
   float fade = smoothstep(0.6, 2.0, dist) * (1.0 - smoothstep(0.7 * reach, reach, dist));
   if (far) fade *= smoothstep(0.35 * uBox.x, 0.5 * uBox.x, dist);
-  vA = fade * clamp(halfTrue / halfWidth, far ? 0.25 : 0.45, 1.0);
+  vA = fade * clamp(halfTrue / halfWidth, far ? 0.30 : 0.58, 1.0);
 
   vec3 view = -toCam / dist;
   vCol = uAmbient + uSunColor * pow(max(dot(view, uSunDir), 0.0), 6.0);
@@ -669,7 +669,7 @@ export class Rain {
   private base = new THREE.Color(0xb8c2cc);
   level = 0;
 
-  constructor(scene: THREE.Scene, count = 6200) {
+  constructor(scene: THREE.Scene, count = 10200) {
     this.max = count;
     const geo = this.geo;
     geo.setAttribute("position", new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
@@ -679,8 +679,8 @@ export class Rain {
       seeds[i * 4] = Math.random();
       seeds[i * 4 + 1] = Math.random();
       seeds[i * 4 + 2] = Math.random();
-      // every first n streaks hold the same share of far ones
-      seeds[i * 4 + 3] = i % 10 >= 7 ? 1 : 0;
+      // four in five streaks fill the near box; the rest reach further past it
+      seeds[i * 4 + 3] = i % 10 >= 8 ? 1 : 0;
     }
     geo.setAttribute("aSeed", new THREE.InstancedBufferAttribute(seeds, 4));
     geo.instanceCount = 0;
@@ -689,11 +689,11 @@ export class Rain {
       uniforms: {
         uTime: { value: 0 },
         uCamPos: { value: new THREE.Vector3() },
-        uBox: { value: new THREE.Vector3(30, 18, 30) },
-        uBoxFar: { value: new THREE.Vector3(90, 40, 90) },
+        uBox: { value: new THREE.Vector3(24, 16, 24) },
+        uBoxFar: { value: new THREE.Vector3(96, 40, 96) },
         uVel: { value: new THREE.Vector3() },
         uWind: { value: new THREE.Vector2() },
-        uLen: { value: 0.68 },
+        uLen: { value: 1.02 },
         uPixelAngle: { value: 0.0015 },
         uAmbient: { value: new THREE.Color(0xb8c2cc) },
         uSunDir: { value: new THREE.Vector3(0, 1, 0) },
@@ -747,7 +747,7 @@ export class Rain {
     const pc = cam as THREE.PerspectiveCamera;
     const fov = pc.isPerspectiveCamera ? pc.fov : 60;
     u.uPixelAngle.value = (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2)) / 1000;
-    u.uOpacity.value = 0.46 + 0.32 * Math.min(1, this.level);
+    u.uOpacity.value = 0.64 + 0.34 * Math.min(1, this.level);
     void focus;
   }
 
@@ -847,7 +847,7 @@ export class Spray {
 // Rain landing on the road: rings that spread out and fade on the tarmac around the car, so the
 // surface reads as wet even when no light is reflected in it.
 export class Splash {
-  private n = 160;
+  private n = 240;
   private mesh: THREE.InstancedMesh;
   private life = new Float32Array(this.n);
   private max = new Float32Array(this.n);
@@ -878,11 +878,11 @@ export class Splash {
   update(dt: number, x: number, y: number, z: number, level: number) {
     this.mesh.visible = level > 0.02;
     if (!this.mesh.visible) return;
-    let add = level * dt * 170 + (Math.random() < 0.3 ? 1 : 0);
+    let add = level * dt * 255 + (Math.random() < 0.3 ? 1 : 0);
     while (add > 0) {
       add -= 1;
       if (Math.random() > 0.5) continue;
-      const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 26;
+      const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 30;
       const i = this.next;
       this.next = (this.next + 1) % this.n;
       this.at[i * 3] = x + Math.cos(a) * r;
@@ -901,7 +901,7 @@ export class Splash {
       d.scale.set(s, s, s);
       d.updateMatrix();
       this.mesh.setMatrixAt(i, d.matrix);
-      const f = Math.pow(1 - age, 1.4) * (0.16 + 0.32 * level);
+      const f = Math.pow(1 - age, 1.4) * (0.20 + 0.42 * level);
       this.mesh.setColorAt(i, this.col.setRGB(0.55 * f, 0.6 * f, 0.68 * f));
     }
     this.mesh.instanceMatrix.needsUpdate = true;

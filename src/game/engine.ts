@@ -1074,7 +1074,17 @@ export class Race {
     // the merge starts a little before the pit opening, so the car can ease over instead of
     // cutting across the wall when the driver asks at the last moment
     const inZone = rel >= P.sIn - 45 && rel < P.sIn + 12;
-    const droveIn = c.player && rel >= P.sIn && rel < P.wallA && c.d * P.side > P.dWall + 0.5;
+    const droveIn = c.player && rel >= P.sIn && rel < P.wallA && c.d * P.side > P.dWall + 1.9;
+    // A call this late cannot put the car fully inside the lane before the wall starts. Refusing
+    // it is better than letting the lane clamp snap the car through the wall end.
+    const tooLate = c.pit === "none" && rel > P.wallA - 28;
+    if (want && inZone && tooLate) {
+      if (c.player) {
+        this.pitRequest = false;
+        this.say("피트 입구를 지나쳤어요 · 다음 랩에 들어갈게요");
+      }
+      return;
+    }
     if (!((want && inZone) || droveIn)) return;
     c.pit = "in"; c.pitT = 0;
     c.pitS0 = rel; c.pitD0 = c.d;
@@ -1111,8 +1121,10 @@ export class Race {
   private stepPit(c: Car, dt: number) {
     const tr = this.track, P = tr.pit, rel = tr.rel(c.s), hw = tr.hw;
     const LIM = 80 / 3.6;
-    // 박스를 나설 때는 220km/h까지: 예전에는 나오자마자 최고 속도까지 가속해서 합류가 위험했다.
-    const OUT_LIM = 220 / 3.6;
+    // A stop is a place where people are still standing beside the car. The car creeps out of
+    // the box, holds the pit-lane limit for the whole wall, and only then accelerates to a
+    // measured merge speed; it never leaves the box at racing speed.
+    const OUT_LIM = 180 / 3.6;
     const sm = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
     let dGoal = P.dFast;
     // 피트 진입: 박스 콜이 들어온 지점의 차 위치에서 피트 레인까지 한 번에 부드럽게 넘어간다.
@@ -1159,9 +1171,16 @@ export class Race {
         c.pit = "out"; c.pitT = 0;
       }
     } else {
-      // brake down to the limiter by the start of the pit wall, then hold it — but once the stop
-      // is done and the car leaves the box there is no 80 limit: full throttle onto the straight
-      let vT = c.pit === "out" ? OUT_LIM : rel < P.wallA ? Math.sqrt(LIM * LIM + 2 * 16 * Math.max(0, P.wallA - rel)) : LIM;
+      let vT: number;
+      if (c.pit === "out") {
+        const outOfBox = Math.max(0, -toBox);
+        // First metres: 43 km/h at the box, easing to 80 over 12 m. Then the 80 limit holds until
+        // the pit wall ends; only the clear part of the exit road opens up to 180.
+        vT = outOfBox < 12 ? 12 + outOfBox * 2.2 : rel < P.wallB ? LIM : Math.min(OUT_LIM, LIM + (rel - P.wallB) * 1.35);
+        vT = Math.min(vT, rel < P.wallB ? LIM : OUT_LIM);
+      } else {
+        vT = rel < P.wallA ? Math.sqrt(LIM * LIM + 2 * 16 * Math.max(0, P.wallA - rel)) : LIM;
+      }
       if (c.pit === "in") vT = Math.min(vT, Math.sqrt(2 * 8 * Math.max(0, toBox)) + 0.3);
       // 같은 레인 앞차를 뒤에서 받지 않게: 앞차가 느리면 그 속도에 맞춘다. 16m 앞만 보던
       // 때는 220km/h로 나가는 차가 박스로 들어가며 서는 차를 피하지 못했다. 지금은 남은
@@ -1223,10 +1242,12 @@ export class Race {
     const need = Math.abs(P.side * dGoal - c.d) / Math.max(0.3, mergeLeft / Math.max(c.v, 6));
     const rate = Math.max(1.5 + c.v * 0.12, Math.min(c.pit === "out" ? 6 : 14, need));
     if (!blockedOut) c.d += Math.max(-rate * dt, Math.min(rate * dt, P.side * dGoal - c.d));
-    // A car in the pit lane is on rails: whatever the call was and however hard the merge had to
-    // be, it can never reach the pit wall on one side or the garage shutters on the other. This is
-    // what makes a stop collision-free even when the driver swerves at the last metre.
-    const laneIn = P.dWall + 1.0, laneOut = P.dOuter - 1.8;
+    // The car is 2 m wide and the pit wall is 0.5 m thick, so the centre must stay well clear
+    // of the wall's inner face. Add the diagonal half-width at the small yaw the lane allows
+    // (~0.4 m): a 1.0 m clamp used to put half a metre of bodywork inside the wall.
+    const CAR_HALF = 1.08;
+    const laneIn = P.dWall + 2.2;
+    const laneOut = P.dOuter - CAR_HALF - 0.72;
     if (P.side > 0) c.d = Math.min(laneOut, Math.max(laneIn, c.d));
     else c.d = Math.max(-laneOut, Math.min(-laneIn, c.d));
     const travel = c.pit === "in" ? Math.min(c.v * dt, Math.max(0, toBox)) : c.v * dt;

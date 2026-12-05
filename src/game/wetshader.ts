@@ -27,9 +27,9 @@ const shared = {
 export type WetState = { wet: number; rain: number };
 
 export function setWetSurface(wetness: number, rain: number, lamps: number): WetState {
-  const wet = Math.max(0, Math.min(1, wetness * 1.2));
+  const wet = Math.max(0, Math.min(1.15, wetness * 1.34));
   const r = Math.max(0, Math.min(1, rain));
-  shared.uCircuitLights.value = lamps;
+  shared.uCircuitLights.value = lamps * 1.22;
   shared.uWet.value = wet;
   shared.uRain.value = r;
   return { wet, rain: r };
@@ -97,9 +97,9 @@ vec2 wsRipples( vec2 p, float t ) {
 `;
 
 // How much light a soaked surface gives back against a dry one, and how smooth it gets
-const WET_ALBEDO = 0.4;
-const DAMP_ROUGHNESS = 0.26;
-const PUDDLE_ROUGHNESS = 0.15;
+const WET_ALBEDO = 0.34;
+const DAMP_ROUGHNESS = 0.20;
+const PUDDLE_ROUGHNESS = 0.075;
 
 export function applyWetRoad(material: THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {
@@ -128,10 +128,13 @@ vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, float wet, float rou
   vec3 ray = fixture - vWetP;
   float d2 = max(dot(ray, ray), 1.0);
   vec3 L = ray * inversesqrt(d2);
-  float downwardBeam = smoothstep(0.12, 0.68, L.y);
-  float attenuation = 170.0 * downwardBeam / (86.0 + d2);
+  // a floodlight's lens throws a cone: full brightness straight down, fading toward its skirt
+  float downwardBeam = smoothstep(0.10, 0.62, L.y);
+  // inverse-square with a floor, plus a wide low-order spill so the pool of light on the road has
+  // a soft skirt instead of ending on a circle
+  float attenuation = (240.0 * downwardBeam + 26.0 * smoothstep(-0.02, 0.5, L.y)) / (72.0 + d2);
   float glossy = max(0.0, dot(reflect(-L, surface), viewDir));
-  float specular = pow(glossy, mix(52.0, 9.0, rough));
+  float specular = pow(glossy, mix(64.0, 11.0, rough));
   return vec2(max(0.0, dot(L, surface)), specular * wet) * attenuation;
 }`,
       )
@@ -151,7 +154,7 @@ float broadWet = 0.0;
   float level = clamp( ( uWet - 0.55 ) / 0.45, 0.0, 1.0 );
   // where the water stands: broad hollows, broken into shorelines by the finer unevenness
   float relief = 0.5 + 0.34 * broadWet + 0.16 * fine;
-  float puddle = smoothstep( 0.74, 0.84, relief ) * level * (1.0 - 0.55 * line);
+  float puddle = smoothstep( 0.66, 0.79, relief ) * level * (1.0 - 0.55 * line);
   float soak = smoothstep( 0.0, 0.55, wet );
   float luma = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
   // water in the pores: darker and a little more saturated, less light scattered back out white
@@ -173,7 +176,7 @@ float broadWet = 0.0;
 if (uCircuitLights > 0.001) {
   vec3 sight = normalize(cameraPosition - vWetP);
   vec3 surface = normalize(transpose(mat3(viewMatrix)) * normal);
-  float fresnel = 0.05 + 0.72 * pow(1.0 - clamp(dot(surface, sight), 0.0, 1.0), 5.0);
+  float fresnel = 0.05 + 0.90 * pow(1.0 - clamp(dot(surface, sight), 0.0, 1.0), 5.0);
   vec2 lit = fixtureLight(vLampA, sight, surface, uWet, roughnessFactor)
            + fixtureLight(vLampB, sight, surface, uWet, roughnessFactor);
   vec3 lampColor = uCircuitLights * vec3(1.0, 0.94, 0.83);
@@ -190,8 +193,8 @@ if (uTailOn > 0.001) {
     vec3 H = normalize(L + sight);
     float glossy = pow(max(dot(surface, H), 0.0), 90.0);
     float pool = 1.0 / (1.0 + d2 * 0.45);
-    reflectedLight.directSpecular += vec3(1.0, 0.05, 0.02) * glossy * pool * uTailOn * 5.0;
-    reflectedLight.directDiffuse += vec3(0.55, 0.02, 0.01) * pool * 0.10 * uTailOn;
+    reflectedLight.directSpecular += vec3(1.0, 0.05, 0.02) * glossy * pool * uTailOn * 7.5;
+    reflectedLight.directDiffuse += vec3(0.55, 0.02, 0.01) * pool * 0.16 * uTailOn;
   }
 }`)
       .replace(
@@ -203,8 +206,8 @@ if (uTailOn > 0.001) {
   float foot = max( fwidth( wp.x ), fwidth( wp.y ) );
   if (uWet > 0.001) {
   float level = clamp( ( uWet - 0.55 ) / 0.45, 0.0, 1.0 );
-  float relief = 0.5 + 0.34 * broadWet;
-  float puddle = smoothstep( 0.72, 0.82, relief ) * level;
+    float relief = 0.5 + 0.34 * broadWet;
+  float puddle = smoothstep(0.64, 0.77, relief) * level;
   float soak = smoothstep( 0.0, 0.55, uWet );
   // water fills the tarmac's texture: the stone normal map drowns under a film and goes under standing water
   normal = normalize( mix( normal, nonPerturbedNormal,

@@ -66,7 +66,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const keep = <X extends { dispose(): void }>(x: X) => (disposables.push(x), x);
   // Each venue starts from its scenery type, then takes the planting and the ground of the real
   // place from its own backdrop entry.
-  const bk = BACKDROPS[track.meta.id] ?? {};
+  const bk = BACKDROPS[track.meta.id] ?? BACKDROPS[track.meta.trackId ?? ""] ?? {};
   const cfg: SceneryCfg = { ...SCENERY[track.meta.scenery] };
   if (bk.trees !== undefined) cfg.trees = bk.trees;
   if (bk.leaf !== undefined) cfg.leaf = bk.leaf;
@@ -78,9 +78,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // where the time-trial guide's fade is centred (the player's car), and its pulse clock
   const guideFocus: GuideUniform = { value: new THREE.Vector3() };
   const guideClock: GuideClock = { value: 0 };
-  // volumetric cones under the floodlights, built with the procedural circuit
+  // volumetric cones under the floodlights and the halo around each fixture, built with the
+  // procedural circuit
   let lampShafts: THREE.Mesh | null = null;
-  let lampShaftMat: THREE.MeshBasicMaterial | null = null;
+  let lampShaftMat: THREE.ShaderMaterial | null = null;
+  let lampHalo: THREE.Mesh | null = null;
+  let lampHaloMat: THREE.ShaderMaterial | null = null;
   const glow = <M extends THREE.MeshStandardMaterial>(m: M, night: number, day = 0) => (glows.push([m, night, day]), m);
   // surfaces that turn darker when it rains: [material, dry roughness, dry colour]
   const wets: [THREE.MeshStandardMaterial, number, THREE.Color][] = [];
@@ -1068,6 +1071,9 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
           garageCrew.push({ x: px.x, y: px.y + h + 0.17, z: px.z, w: 0.27, h: 0.27, d: 0.25, yaw, color: 0xe6c8a6 });
         }
       }
+      // A low strip under the rolled-up shutter makes the garage mouth read as a workshop at
+      // night, not a black rectangle. It is above the car and cannot be touched on the way out.
+      garageLights.push(boxAt(s, side * (pit.dOuter - 0.02), 4.58, 0.26, 0.07, gap * 0.62, 0xfff1d2));
       const start = s - gap * 0.5;
       // 차고 문 자리는 파사드를 비워 둔다: 그래야 열린 셔터 너머로 안이 실제로 보인다.
       const openA = s - gap * 0.42, openB = s + gap * 0.42;
@@ -1100,6 +1106,17 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         boxAt(s + gap * 0.21, side * (pit.dOuter - 0.85), 0.56, 0.8, 0.9, 1.4, team.primary),
         boxAt(s - gap * 0.22, side * (pit.dWall + 1.07), 1.9, 0.14, 3.8, 0.14, 0x323b42),
         boxAt(s - gap * 0.22, side * (pit.dWall + 1.1), 3.8, 0.25, 0.87, 2.4, team.primary),
+        // Facade depth: real pit buildings have fins, sills, a parapet and a roof rail standing
+        // proud of the painted tile. They give the upper floor a shadow line from the cockpit and
+        // finish the roofline instead of leaving it as a flat extrusion.
+        boxAt(s - gap * 0.26, side * (edge - 0.90), 8.1, 0.16, 2.2, 0.18, 0x46535b),
+        boxAt(s + gap * 0.26, side * (edge - 0.90), 8.1, 0.16, 2.2, 0.18, 0x46535b),
+        boxAt(s, side * (edge - 0.94), 7.0, 0.22, 0.12, gap * 0.74, 0xb7b4a9),
+        boxAt(s, side * (edge + 12.15), 12.12, 0.28, 0.50, gap + 0.2, 0x8f8d84),
+        boxAt(s, side * (edge + 12.05), 12.55, 0.10, 0.08, gap * 0.86, 0x5f6a70),
+        boxAt(s - gap * 0.40, side * (edge + 12.05), 12.52, 0.10, 1.0, 0.10, 0x5f6a70),
+        boxAt(s, side * (edge + 12.05), 12.52, 0.10, 1.0, 0.10, 0x5f6a70),
+        boxAt(s + gap * 0.40, side * (edge + 12.05), 12.52, 0.10, 1.0, 0.10, 0x5f6a70),
       ];
       // Garage-side service booms, drop hoses and pit-wall timing consoles.
       const service = s + Math.min(6.4, gap * 0.3);
@@ -1213,10 +1230,15 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     fanFlag = new THREE.InstancedMesh(flagGeo, flagMat, take);
     fanCap = new THREE.InstancedMesh(capGeo, capMat, take);
     for (const mesh of [fanBody, fanHead, fanArm, fanFlag, fanCap]) mesh.frustumCulled = false;
-    // 관중은 소리 없이, 멀리서도 팀 색 분위기가 보이도록 팀 색 범위를 넓혀 배치한다.
-    const SHIRTS = [0xe10600, 0xf2f2f2, 0xffd400, 0x2a5bff, 0xff7a00, 0x0e6b3a, 0x16181d, 0xc8102e, 0x00b2a9, 0x7b2ff7, 0xd92b2b, 0xf5a623, 0x2e8b57, 0x9b6bff, 0x39b5e0];
+    // A real grandstand is mostly dark coats, jeans and grey jackets with a handful of team
+    // colours. The old palette was nearly all saturated primaries, which at close range made the
+    // crowd look like a row of plastic figures instead of people.
+    const SHIRTS = [
+      0x1a2531, 0x222f3d, 0x2b3947, 0x35434f, 0x40505c, 0x56636d, 0x6c747c, 0x8b9198,
+      0xb9bec2, 0xd8d9d6, 0x3f4a3a, 0x5a4a3a, 0x6b4a3c, 0x7c3a3a, 0x2c4a6b, 0xc9a227,
+    ];
     const SKINS = [0xf1d3b3, 0xe3b48c, 0xc98f68, 0xa8714f, 0x8d5a3b, 0x6b4430];
-    const CAPS = [0x15161a, 0xf2f2f2, 0xe10600, 0x1f3b73, 0xffd400, 0x2e8b57];
+    const CAPS = [0x15161a, 0x2b3947, 0x6c747c, 0xd8d9d6, 0x1f3b73, 0x7c3a3a];
     const shirt = new THREE.Color();
     const skin = new THREE.Color();
     const capCol = new THREE.Color();
@@ -1234,7 +1256,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // 1.55-1.95 m tall including the head: at the old 1.0-1.4 m the barrier hid the torso and
       // only a row of heads floated above it. Real proportions also make the crowd read at distance.
       const scale = 1.22 + rf() * 0.28;
-      const flag = rf() < 0.2;
+      const flag = rf() < 0.09;
       fans.push({ ...sp, ph: rf() * 6.3, sc: scale, flag });
       shirt.setHex(SHIRTS[(rf() * SHIRTS.length) | 0]);
       skin.setHex(SKINS[(rf() * SKINS.length) | 0]);
@@ -1328,35 +1350,184 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     roadGeo.setAttribute("lampB", new THREE.BufferAttribute(next, 3));
     scene.add(poleM, headM);
 
-    // The air under a floodlight is not clear: dust and drizzle scatter the beam into a visible
-    // cone, and that cone is what makes a night race read as floodlit rather than merely bright.
-    // One merged, additive mesh for every lamp on the circuit (one draw call), with the alpha
-    // fading from the lamp head down to the ground. Only shown after dark.
+    // The air under a floodlight is never clear: dust and drizzle scatter each beam into a cone,
+    // and on camera that cone is a soft volume, not a glass triangle. Two cones per lamp — a
+    // narrow core and a wide haze — are drawn by one shader that measures how close the view ray
+    // passes to the beam axis, so the brightness follows the depth of air the ray actually looks
+    // through: soft edges, a hot centre, drifting turbulence and a pool where it meets the road.
+    // One merged mesh, one additive draw call, night only.
     {
-      const pos: number[] = [], col: number[] = [];
-      const seg = 9, radius = 6.4;
-      for (const L of lamps) {
-        const yTop = L.y - 0.25, yBase = L.y - 13.9;
-        for (let k = 0; k < seg; k++) {
-          const a0 = (k / seg) * Math.PI * 2, a1 = ((k + 1) / seg) * Math.PI * 2;
-          const x0 = L.x + Math.cos(a0) * radius, z0 = L.z + Math.sin(a0) * radius;
-          const x1 = L.x + Math.cos(a1) * radius, z1 = L.z + Math.sin(a1) * radius;
-          pos.push(L.x, yTop, L.z, x0, yBase, z0, x1, yBase, z1);
-          col.push(1, 0.95, 0.83, 0.22, 1, 0.95, 0.83, 0, 1, 0.95, 0.83, 0);
+      const pos: number[] = [], head: number[] = [], along: number[] = [], seeds: number[] = [];
+      const layers: number[] = [], radii: number[] = [];
+      const seg = 12, len = 13.9;
+      // wide haze first, then the tight core that carries the lamp's own intensity
+      const SHELLS = [{ r: 13.2, l: 0 }, { r: 3.2, l: 1 }];
+      lamps.forEach((L, k) => {
+        const seed = (k * 0.61803398875) % 1;
+        const yTop = L.y - 0.2, yBase = L.y - len;
+        for (const sh of SHELLS) {
+          for (let j = 0; j < seg; j++) {
+            const a0 = (j / seg) * Math.PI * 2, a1 = ((j + 1) / seg) * Math.PI * 2;
+            pos.push(
+              L.x, yTop, L.z,
+              L.x + Math.cos(a0) * sh.r, yBase, L.z + Math.sin(a0) * sh.r,
+              L.x + Math.cos(a1) * sh.r, yBase, L.z + Math.sin(a1) * sh.r,
+            );
+            // apex, base, base: t runs 0 at the fixture to 1 at the ground
+            along.push(0, 1, 1);
+            for (let v = 0; v < 3; v++) {
+              head.push(L.x, L.y, L.z);
+              seeds.push(seed);
+              layers.push(sh.l);
+              radii.push(sh.r);
+            }
+          }
         }
-      }
+      });
       const geo = keep(new THREE.BufferGeometry());
       geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-      geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(col), 4));
-      lampShaftMat = keep(new THREE.MeshBasicMaterial({
-        vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
-        depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false,
+      geo.setAttribute("aHead", new THREE.Float32BufferAttribute(head, 3));
+      geo.setAttribute("aT", new THREE.Float32BufferAttribute(along, 1));
+      geo.setAttribute("aSeed", new THREE.Float32BufferAttribute(seeds, 1));
+      geo.setAttribute("aLayer", new THREE.Float32BufferAttribute(layers, 1));
+      geo.setAttribute("aR", new THREE.Float32BufferAttribute(radii, 1));
+      lampShaftMat = keep(new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uLamps: { value: 0 },
+          uRain: { value: 0 },
+          uColor: { value: new THREE.Color(1.0, 0.93, 0.79) },
+        },
+        vertexShader: /* glsl */ `
+          attribute vec3 aHead;
+          attribute float aT, aSeed, aLayer, aR;
+          varying vec3 vHead, vWorld;
+          varying float vT, vSeed, vLayer, vR;
+          void main() {
+            vHead = aHead; vT = aT; vSeed = aSeed; vLayer = aLayer; vR = aR;
+            vec4 wp = modelMatrix * vec4( position, 1.0 );
+            vWorld = wp.xyz;
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }`,
+        fragmentShader: /* glsl */ `
+          uniform float uTime, uLamps, uRain;
+          uniform vec3 uColor;
+          varying vec3 vHead, vWorld;
+          varying float vT, vSeed, vLayer, vR;
+          float h21( vec2 p ) {
+            p = fract( p * vec2( 123.34, 456.21 ) );
+            p += dot( p, p + 45.32 );
+            return fract( p.x * p.y );
+          }
+          float n2( vec2 p ) {
+            vec2 i = floor( p ), f = fract( p );
+            vec2 u = f * f * ( 3.0 - 2.0 * f );
+            return mix( mix( h21( i ), h21( i + vec2( 1.0, 0.0 ) ), u.x ),
+                        mix( h21( i + vec2( 0.0, 1.0 ) ), h21( i + vec2( 1.0, 1.0 ) ), u.x ), u.y );
+          }
+          void main() {
+            vec3 ro = cameraPosition;
+            vec3 rd = normalize( vWorld - ro );
+            float t = clamp( vT, 0.0, 1.0 );
+            // the beam widens as it falls: 10% of the base width at the fixture (the lens itself)
+            float R = vR * ( 0.1 + 0.9 * t );
+            // distance from the eye ray to the beam axis: this is the depth of lit air the pixel
+            // looks through, so a grazing ray at the cone's edge fades instead of showing a seam
+            vec3 nrm = cross( vec3( 0.0, -1.0, 0.0 ), rd );
+            float nl = length( nrm );
+            float d = nl > 1e-4 ? abs( dot( ro - vHead, nrm ) ) / nl
+                                : length( cross( ro - vHead, vec3( 0.0, -1.0, 0.0 ) ) );
+            float k = clamp( d / R, 0.0, 1.0 );
+            float prof = pow( max( 0.0, 1.0 - k * k ), 2.0 );
+            // brightest just under the fixture, thinning with height, plus the pool at the road
+            float a0 = exp( -t * 2.1 ) * smoothstep( 0.0, 0.09, t );
+            a0 += 0.34 * exp( -pow( ( t - 0.9 ) / 0.14, 2.0 ) );
+            a0 *= 1.0 - smoothstep( 0.93, 1.0, t );
+            float dist = distance( vWorld, ro );
+            // cheap turbulence: drizzle and dust drifting down through the cone
+            float turb = 1.0;
+            if ( dist < 420.0 ) {
+              float drift = uTime * ( 0.05 + 0.06 * uRain );
+              vec2 q = vWorld.xz * 0.5 + vec2( vSeed * 19.0 );
+              float n1 = n2( q + vec2( drift * 0.7, -drift ) );
+              turb = 0.58 + 0.42 * n1;
+              turb *= 0.86 + 0.14 * sin( vWorld.y * 1.9 - uTime * 0.7 + vSeed * 27.0 );
+            }
+            float nearFade = smoothstep( 0.45, 2.6, dist );
+            float farFade = 1.0 / ( 1.0 + 0.0007 * dist );
+            float layerW = mix( 0.16, 0.58, vLayer );
+            float a = prof * a0 * turb * nearFade * farFade * layerW * uLamps * ( 0.95 + 1.0 * uRain );
+            vec3 col = mix( uColor * vec3( 0.92, 0.95, 1.0 ), uColor, vLayer );
+            // premultiplied: the source is added as it is, so the thin edges stay faint haze instead
+            // of being squared away by a second alpha multiply
+            gl_FragColor = vec4( col * a, clamp( a, 0.0, 0.9 ) );
+          }`,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, premultipliedAlpha: true, side: THREE.BackSide,
       }));
       lampShafts = new THREE.Mesh(geo, lampShaftMat);
       lampShafts.name = "Floodlight beams";
       lampShafts.renderOrder = 2;
       lampShafts.visible = false;
+      lampShafts.frustumCulled = false;
       scene.add(lampShafts);
+
+      // The fixture itself: a camera-facing halo with a hot core, a wide soft falloff and the
+      // faint cross flare a real arc lamp throws on a lens. This is what makes a pole read as a
+      // light source instead of a bright painted box.
+      {
+        const gp: number[] = [], gc: number[] = [], gs: number[] = [], gsd: number[] = [];
+        const QUAD = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
+        lamps.forEach((L, k) => {
+          const seed = (k * 0.7548776662) % 1;
+          for (const [qx, qy] of QUAD) {
+            gp.push(L.x, L.y - 0.1, L.z);
+            gc.push(qx, qy);
+            gs.push(6.2);
+            gsd.push(seed);
+          }
+        });
+        const gGeo = keep(new THREE.BufferGeometry());
+        gGeo.setAttribute("position", new THREE.Float32BufferAttribute(gp, 3));
+        gGeo.setAttribute("aCorner", new THREE.Float32BufferAttribute(gc, 2));
+        gGeo.setAttribute("aSize", new THREE.Float32BufferAttribute(gs, 1));
+        gGeo.setAttribute("aSeed", new THREE.Float32BufferAttribute(gsd, 1));
+        lampHaloMat = keep(new THREE.ShaderMaterial({
+          uniforms: { uLamps: { value: 0 } },
+          vertexShader: /* glsl */ `
+            attribute vec2 aCorner;
+            attribute float aSize, aSeed;
+            varying vec2 vC;
+            varying float vSeed;
+            void main() {
+              vC = aCorner; vSeed = aSeed;
+              vec4 mv = modelViewMatrix * vec4( position, 1.0 );
+              mv.xy += aCorner * aSize * 0.5;
+              gl_Position = projectionMatrix * mv;
+            }`,
+          fragmentShader: /* glsl */ `
+            uniform float uLamps;
+            varying vec2 vC;
+            varying float vSeed;
+            void main() {
+              float r = length( vC );
+              if ( r > 1.0 ) discard;
+              float hot = exp( -r * r * 420.0 );
+              float core = exp( -r * r * 85.0 );
+              float halo = pow( max( 0.0, 1.0 - r ), 3.2 ) * 0.34;
+              float ang = atan( vC.y, vC.x );
+              float spikes = pow( abs( cos( ang * 2.0 + vSeed * 6.0 ) ), 44.0 ) * exp( -r * 5.0 ) * 0.16;
+              float a = ( hot * 0.9 + core * 0.5 + halo + spikes ) * uLamps;
+              gl_FragColor = vec4( vec3( 1.0, 0.95, 0.84 ) * a, clamp( a, 0.0, 1.0 ) );
+            }`,
+          transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, premultipliedAlpha: true,
+        }));
+        lampHalo = new THREE.Mesh(gGeo, lampHaloMat);
+        lampHalo.name = "Floodlight halos";
+        lampHalo.renderOrder = 3;
+        lampHalo.visible = false;
+        lampHalo.frustumCulled = false;
+        scene.add(lampHalo);
+      }
     }
   }
 
@@ -1770,15 +1941,31 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         add(new THREE.Mesh(keep(new THREE.IcosahedronGeometry(52, 2)), keep(new THREE.MeshStandardMaterial({ color: 0xc2cad1, metalness: 0.75, roughness: 0.35 }))), 0, 56, 0);
         add(new THREE.Mesh(keep(new THREE.SphereGeometry(46, 16, 12)), keep(new THREE.MeshStandardMaterial({ color: 0x39454d, roughness: 0.9 }))), 0, 56, 0);
       } else if (kind === "hangars") {
-        // Silverstone: the old airfield sheds and its control tower
+        // Silverstone: the old airfield sheds and its control tower. The sheds get a concrete
+        // apron, dark hangar doors with a visible frame and roof vents, so the landmark reads as
+        // a works airfield rather than three bare half-cylinders on the grass.
         const metal = keep(new THREE.MeshStandardMaterial({ color: 0x9aa1a4, metalness: 0.4, roughness: 0.55 }));
+        const doorMat = keep(new THREE.MeshStandardMaterial({ color: 0x4d565c, metalness: 0.3, roughness: 0.7 }));
+        const frameMat = keep(new THREE.MeshStandardMaterial({ color: 0xb4b7b3, metalness: 0.55, roughness: 0.45 }));
+        const apron = new THREE.Mesh(keep(new THREE.BoxGeometry(208, 0.18, 78)), keep(new THREE.MeshStandardMaterial({ color: 0x8f938f, roughness: 0.95 })));
+        add(apron, 0, 0.09, 8);
         for (let k = 0; k < 3; k++) {
+          const x0 = k * 54 - 54;
           const shed = new THREE.Mesh(keep(new THREE.CylinderGeometry(21, 21, 76, 16)), metal);
           shed.rotation.z = Math.PI / 2;
-          add(shed, k * 54 - 54, 0, 0);
+          add(shed, x0, 0, 0);
+          // The door face sits just proud of the curved end: a flat panel is exactly how the
+          // sliding doors on these sheds meet the barrel roof.
+          add(new THREE.Mesh(keep(new THREE.BoxGeometry(23, 18, 0.9)), doorMat), x0, 9, 20.15);
+          for (const yy of [0.2, 18.0]) add(new THREE.Mesh(keep(new THREE.BoxGeometry(24.2, 0.7, 1.0)), frameMat), x0, yy, 20.2);
+          for (const xx of [-11.6, 11.6]) add(new THREE.Mesh(keep(new THREE.BoxGeometry(0.7, 18.4, 1.0)), frameMat), x0 + xx, 9, 20.2);
+          // roof vents along the crown
+          for (let v = -2; v <= 2; v++) add(new THREE.Mesh(keep(new THREE.BoxGeometry(2.2, 0.5, 2.8)), frameMat), x0 + v * 12, 21.0, 0);
         }
         add(new THREE.Mesh(keep(new THREE.BoxGeometry(6, 16, 6)), darkMat), 74, 8, 12);
+        add(new THREE.Mesh(keep(new THREE.BoxGeometry(6.8, 1.5, 6.8)), glow(keep(new THREE.MeshStandardMaterial({ color: 0x34434c, emissive: 0xffd9a0, emissiveIntensity: 0 })), 1.5, 0.2)), 74, 13.4, 12);
         add(new THREE.Mesh(keep(new THREE.BoxGeometry(11, 4, 11)), glow(keep(new THREE.MeshStandardMaterial({ color: 0x3c4448, emissive: 0xffd9a0, emissiveIntensity: 0 })), 0.8)), 74, 18, 12);
+        add(new THREE.Mesh(keep(new THREE.CylinderGeometry(0.10, 0.18, 12, 5)), frameMat), 74, 26, 12);
       } else if (kind === "lighthouse") {
         // Zandvoort: the lighthouse over the dunes
         const white = keep(new THREE.MeshStandardMaterial({ color: 0xf2f4f5, roughness: 0.75 }));
@@ -1915,9 +2102,16 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       sun.color.copy(k.sun); sun.intensity = k.sunI;
       sunOffset.copy(k.lightDir).multiplyScalar(220);
       for (const [m, night, day] of glows) m.emissiveIntensity = day + (night - day) * k.lamps;
-      if (lampShafts && lampShaftMat) {
-        lampShaftMat.opacity = 0.18 + 0.24 * k.lamps;
+      if (lampShafts && lampShaftMat && lampHalo && lampHaloMat) {
+        // one clock for the drifting haze and the fixture halo, wrapped so the float never grows
+        const clock = (performance.now() * 0.001) % 900;
+        const lampsOn = Math.min(1.2, k.lamps);
+        lampShaftMat.uniforms.uTime.value = clock;
+        lampShaftMat.uniforms.uLamps.value = lampsOn;
+        lampShaftMat.uniforms.uRain.value = k.rain;
+        lampHaloMat.uniforms.uLamps.value = lampsOn * (0.75 + 0.5 * k.dark);
         lampShafts.visible = k.lamps > 0.03;
+        lampHalo.visible = k.lamps > 0.03;
       }
       // The far mountains and the cloud deck are drawn without fog, so a thick rain mist has to
       // swallow them as well: both are tinted into the fog colour as visibility closes down,
@@ -1939,10 +2133,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // and no extra render pass. A dry road keeps its matte finish.
       const wetK = setWetSurface(wetness, k.rain, k.lamps).wet;
       for (const [m, r, c] of wets) {
-        m.roughness = r * (1 - 0.35 * wetK) + 0.08 * wetK;
-        m.metalness = Math.min(1, 0.05 + 0.02 * wetK);
-        m.envMapIntensity = 0.5 + 0.3 * k.dark + 0.22 * wetK;
-        m.color.copy(c).multiplyScalar(1 - 0.5 * wetness);
+        m.roughness = r * (1 - 0.46 * wetK) + 0.05 * wetK;
+        m.metalness = Math.min(1, 0.05 + 0.025 * wetK);
+        // the sky and the floodlights now carry further down a soaked surface: the reflection is
+        // the point of a wet road, but the darkened albedo keeps it from turning into white flare
+        m.envMapIntensity = 0.55 + 0.35 * k.dark + 0.44 * wetK;
+        m.color.copy(c).multiplyScalar(1 - 0.56 * wetness);
       }
       // far ridges fade into the horizon colour, darker at night
       farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark);
