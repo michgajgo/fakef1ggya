@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Track } from "./track";
 import * as T from "./textures";
 import { TEAMS, type Scenery } from "./circuits";
@@ -84,9 +85,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // surfaces that turn darker when it rains: [material, dry roughness, dry colour]
   const wets: [THREE.MeshStandardMaterial, number, THREE.Color][] = [];
   // the crowd along the barriers (assigned below, animated in update)
-  let fans: { x: number; y: number; z: number; yaw: number; ph: number; sc: number }[] = [];
+  let fans: { x: number; y: number; z: number; yaw: number; ph: number; sc: number; flag: boolean }[] = [];
   let fanBody: THREE.InstancedMesh | null = null;
   let fanHead: THREE.InstancedMesh | null = null;
+  let fanArm: THREE.InstancedMesh | null = null;
+  let fanFlag: THREE.InstancedMesh | null = null;
+  let fanCap: THREE.InstancedMesh | null = null;
   let fanFrame = 0;
   const fanDummy = new THREE.Object3D();
   // garage shutters that roll up while a car is stopped in that box
@@ -796,6 +800,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const stadiumStart = track.pit.sIn + 12, stadiumEnd = track.pit.sOut - 12;
   const standSide = -pitSide;
   const standRanges: [number, number][] = [];
+  // where the main-straight grandstands actually were built, so the crowd can sit in them
+  const grandstands: { s: number; front: number }[] = [];
   const seatMat = keep(new THREE.MeshStandardMaterial({ map: keep(T.seatTexture()), roughness: 0.78 }));
   const seating: Strip = { pos: [], uv: [] };
   const venues: number[] = [];
@@ -831,6 +837,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     }
     if (!fits) continue;
     standRanges.push([s - 18, s + 18]);
+    grandstands.push({ s, front });
     const frame: Box[] = [];
     const add = (x: number, z: number, y: number, w: number, h: number, d: number, color: THREE.ColorRepresentation) => {
       const [px, py, pz] = point(standSide * x, z, y);
@@ -1166,25 +1173,78 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         spots.push({ x: q.x, y: q.y, z: q.z, yaw: Math.atan2(q.hx, q.hz) });
       }
     }
-    // a cap keeps the draw calls to two whatever the circuit length
-    const take = Math.min(spots.length, 620);
+    // Seats on the main-straight grandstand: every second row, facing the track. Without these the
+    // biggest stand in the game was a beautifully built, completely empty piece of scenery.
+    for (const g of grandstands) {
+      for (let row = 0; row < 10; row += 2) {
+        const rise = 0.62 + row * 0.62 + 0.10;
+        for (let z = -15.5; z <= 15.5; z += 2.6) {
+          if (rf() < 0.12) continue;
+          const q = track.pos(g.s + z, standSide * (g.front + row * 1.34 + 0.98));
+          spots.push({ x: q.x, y: q.y + rise, z: q.z, yaw: Math.atan2(-standSide * q.hz, standSide * q.hx) });
+        }
+      }
+    }
+    // Four instanced draws keep the whole crowd cheap: bodies, heads, both arms and a flag per
+    // supporter. Arms and flags are new here; they turn the old bobbing posts into a crowd that
+    // visibly cheers as the field goes past.
+    const take = Math.min(spots.length, 1900);
     const stride = spots.length / Math.max(1, take);
-    const bodyGeo = keep(new THREE.CylinderGeometry(0.20, 0.25, 0.86, 6));
+    // shoulders as well as a trunk: spectators behind a 1 m barrier then read as people, not as
+    // a row of floating heads once only the tops clear the wall
+    const bodyGeo = keep(mergeGeometries([
+      new THREE.CylinderGeometry(0.20, 0.25, 0.86, 7),
+      new THREE.CylinderGeometry(0.235, 0.265, 0.17, 7).translate(0, 0.965, 0),
+    ])!);
     const headGeo = keep(new THREE.IcosahedronGeometry(0.17));
+    const armGeo = keep(new THREE.CapsuleGeometry(0.052, 0.36, 3, 5).translate(0, -0.22, 0));
+    const flagGeo = keep(new THREE.PlaneGeometry(0.38, 0.24).translate(0.19, 0, 0));
+    // a cap, not a second head: a squashed hemisphere over the crown breaks up the row of bald
+    // spheres and gives each supporter a silhouette at distance
+    const capGeo = keep(new THREE.SphereGeometry(0.181, 8, 4, 0, Math.PI * 2, 0, Math.PI * 0.55).scale(1, 0.62, 1));
     const bodyMat = keep(new THREE.MeshStandardMaterial({ roughness: 0.85 }));
-    const headMat = keep(new THREE.MeshStandardMaterial({ color: 0xe8c5a2, roughness: 0.8 }));
+    const headMat = keep(new THREE.MeshStandardMaterial({ roughness: 0.8 }));
+    const armMat = keep(new THREE.MeshStandardMaterial({ roughness: 0.8 }));
+    const flagMat = keep(new THREE.MeshStandardMaterial({ roughness: 0.7, side: THREE.DoubleSide }));
+    const capMat = keep(new THREE.MeshStandardMaterial({ roughness: 0.68 }));
     fanBody = new THREE.InstancedMesh(bodyGeo, bodyMat, take);
     fanHead = new THREE.InstancedMesh(headGeo, headMat, take);
-    fanBody.frustumCulled = false; fanHead.frustumCulled = false;
+    fanArm = new THREE.InstancedMesh(armGeo, armMat, take * 2);
+    fanFlag = new THREE.InstancedMesh(flagGeo, flagMat, take);
+    fanCap = new THREE.InstancedMesh(capGeo, capMat, take);
+    for (const mesh of [fanBody, fanHead, fanArm, fanFlag, fanCap]) mesh.frustumCulled = false;
     // 관중은 소리 없이, 멀리서도 팀 색 분위기가 보이도록 팀 색 범위를 넓혀 배치한다.
     const SHIRTS = [0xe10600, 0xf2f2f2, 0xffd400, 0x2a5bff, 0xff7a00, 0x0e6b3a, 0x16181d, 0xc8102e, 0x00b2a9, 0x7b2ff7, 0xd92b2b, 0xf5a623, 0x2e8b57, 0x9b6bff, 0x39b5e0];
+    const SKINS = [0xf1d3b3, 0xe3b48c, 0xc98f68, 0xa8714f, 0x8d5a3b, 0x6b4430];
+    const CAPS = [0x15161a, 0xf2f2f2, 0xe10600, 0x1f3b73, 0xffd400, 0x2e8b57];
     const shirt = new THREE.Color();
+    const skin = new THREE.Color();
+    const capCol = new THREE.Color();
+    const flagCol = new THREE.Color();
+    const white = new THREE.Color(0xffffff);
     fans = [];
+    fanDummy.position.set(0, -50, 0);
+    fanDummy.rotation.set(0, 0, 0);
+    fanDummy.scale.setScalar(0.001);
+    fanDummy.updateMatrix();
+    for (let k = 0; k < take * 2; k++) fanArm.setMatrixAt(k, fanDummy.matrix);
+    for (let k = 0; k < take; k++) fanFlag.setMatrixAt(k, fanDummy.matrix);
     for (let k = 0; k < take; k++) {
       const sp = spots[Math.floor(k * stride)];
-      const scale = 0.86 + rf() * 0.32;
-      fans.push({ ...sp, ph: rf() * 6.3, sc: scale });
-      fanBody.setColorAt(k, shirt.setHex(SHIRTS[(rf() * SHIRTS.length) | 0]));
+      // 1.55-1.95 m tall including the head: at the old 1.0-1.4 m the barrier hid the torso and
+      // only a row of heads floated above it. Real proportions also make the crowd read at distance.
+      const scale = 1.22 + rf() * 0.28;
+      const flag = rf() < 0.2;
+      fans.push({ ...sp, ph: rf() * 6.3, sc: scale, flag });
+      shirt.setHex(SHIRTS[(rf() * SHIRTS.length) | 0]);
+      skin.setHex(SKINS[(rf() * SKINS.length) | 0]);
+      fanBody.setColorAt(k, shirt);
+      fanHead.setColorAt(k, skin);
+      fanArm.setColorAt(k * 2, shirt);
+      fanArm.setColorAt(k * 2 + 1, shirt);
+      fanCap.setColorAt(k, capCol.setHex(CAPS[(rf() * CAPS.length) | 0]));
+      flagCol.copy(shirt).lerp(white, 0.25 + rf() * 0.35);
+      fanFlag.setColorAt(k, flagCol);
       fanDummy.rotation.set(0, sp.yaw, 0);
       fanDummy.scale.setScalar(scale);
       fanDummy.position.set(sp.x, sp.y + 0.52 * scale, sp.z);
@@ -1193,8 +1253,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       fanDummy.position.y = sp.y + 1.15 * scale;
       fanDummy.updateMatrix();
       fanHead.setMatrixAt(k, fanDummy.matrix);
+      fanDummy.position.y += 0.035 * scale;
+      fanDummy.updateMatrix();
+      fanCap.setMatrixAt(k, fanDummy.matrix);
     }
-    scene.add(fanBody, fanHead);
+    for (const mesh of [fanBody, fanHead, fanArm, fanFlag, fanCap]) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    scene.add(fanBody, fanHead, fanArm, fanFlag, fanCap);
   }
 
   // braking boards before the slow corners
@@ -1884,7 +1948,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark);
     },
     setShadowSize(size) {
-      const s = Math.max(512, Math.min(2048, Math.round(size)));
+      const s = Math.max(512, Math.min(3072, Math.round(size)));
       if (sun.shadow.mapSize.x === s) return;
       sun.shadow.mapSize.set(s, s);
       // the current target is allocated at the old size: drop it so three makes a new one. No
@@ -1919,7 +1983,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       clouds.rotation.y += dt * 0.0026;
       // the crowd bobs as the cars go by; only the people within sight are redrawn, every
       // fourth frame, so a full barrier of them costs almost nothing
-      if (fanBody && fanHead) {
+      if (fanBody && fanHead && fanArm && fanFlag && fanCap) {
         fanFrame++;
         if (fanFrame % 4 === 0) {
           const t = performance.now() / 1000;
@@ -1936,9 +2000,42 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
             fanDummy.position.y = f.y + 1.15 * f.sc + bob;
             fanDummy.updateMatrix();
             fanHead.setMatrixAt(k, fanDummy.matrix);
+            fanDummy.position.y += 0.035 * f.sc;
+            fanDummy.updateMatrix();
+            fanCap.setMatrixAt(k, fanDummy.matrix);
+            // Both arms swing from the shoulder; the raised hand also carries the flag. The
+            // phase comes from the same random seed as the bob, so nobody cheers in lockstep.
+            const cheer = 0.5 + 0.5 * Math.sin(t * 3.4 + f.ph * 1.7);
+            const arm = 0.25 + 0.95 * cheer;
+            for (let side = 0; side < 2; side++) {
+              const dir = side ? 1 : -1;
+              fanDummy.position.set(
+                f.x + Math.cos(f.yaw) * dir * 0.22 * f.sc,
+                f.y + 1.03 * f.sc + bob,
+                f.z - Math.sin(f.yaw) * dir * 0.22 * f.sc,
+              );
+              fanDummy.rotation.set(0, f.yaw, dir * (arm + 0.10 * Math.sin(t * 6.4 + f.ph + side)));
+              fanDummy.scale.setScalar(f.sc);
+              fanDummy.updateMatrix();
+              fanArm.setMatrixAt(k * 2 + side, fanDummy.matrix);
+            }
+            if (f.flag) {
+              fanDummy.position.set(
+                f.x + Math.cos(f.yaw) * 0.62 * f.sc + Math.sin(f.yaw) * 0.06,
+                f.y + 1.30 * f.sc + bob,
+                f.z - Math.sin(f.yaw) * 0.62 * f.sc + Math.cos(f.yaw) * 0.06,
+              );
+              fanDummy.rotation.set(0, f.yaw + Math.sin(t * 5.2 + f.ph) * 0.28, 0.22 + Math.sin(t * 4.1 + f.ph) * 0.12);
+              fanDummy.scale.setScalar(f.sc);
+              fanDummy.updateMatrix();
+              fanFlag.setMatrixAt(k, fanDummy.matrix);
+            }
           }
           fanBody.instanceMatrix.needsUpdate = true;
           fanHead.instanceMatrix.needsUpdate = true;
+          fanArm.instanceMatrix.needsUpdate = true;
+          fanFlag.instanceMatrix.needsUpdate = true;
+          fanCap.instanceMatrix.needsUpdate = true;
         }
       }
     },

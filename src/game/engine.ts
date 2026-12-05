@@ -51,7 +51,10 @@ export const CAM_NAMES: Record<CamMode, string> = {
   tcam: "T캠 시점", dash: "대시보드", chase: "추격 시점", far: "원거리 추격",
 };
 const CAM_ORDER = Object.keys(CAM_NAMES) as CamMode[];
-export const hasMirror = (mode: CamMode) => mode in onboardMounts;
+// Explicit whitelist: only the two cockpit cameras draw the rear-view mirror. Keep this as a
+// comparison, not a membership test on a shared mount table, so a future chase/near camera can
+// never inherit the mirror (and the HUD uses the same predicate for its housing).
+export const hasMirror = (mode: CamMode) => mode === "tcam" || mode === "dash";
 export type Part = "fl" | "fr" | "rw";
 export const PART_NAMES: Record<Part, string> = { fl: "프론트 윙 왼쪽", fr: "프론트 윙 오른쪽", rw: "리어 윙" };
 export type Damage = Record<Part, number>;
@@ -348,7 +351,7 @@ export class Race {
   private workMs = 8;
   // soft shadow maps: 1536 lines over the stretch of road around the car. One downgrade to 1024
   // is allowed if the machine cannot hold its frame rate; the program is never rebuilt for it.
-  private shadowSize = 1536;
+  private shadowSize = 2048;
   private shadowAt = -Infinity;
   private shadowSlowT = 0;
   // the orbit test camera's options are read once, not rebuilt from the query every frame
@@ -448,13 +451,13 @@ export class Race {
     // Soft PCF shadows: the light covers only the section of road around the player (see world.ts),
     // so the pass is a fraction of what a whole-circuit shadow camera would cost.
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFShadowMap;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
     const supportsHdr = r.extensions.has("EXT_color_buffer_float") || r.extensions.has("EXT_color_buffer_half_float");
     this.env = supportsHdr ? new SkyEnv(r, this.scene) : null;
     // Bloom plus the colour grade. A touch screen already runs at two device pixels per point,
     // so it gets the grade and a cheaper bloom buffer instead of extra multisamples.
-    this.shadowSize = opts.perf ? 1024 : 2048;
+    this.shadowSize = opts.perf ? 1024 : 3072;
     this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.mirrorRT.texture.minFilter = THREE.LinearFilter;
@@ -485,7 +488,7 @@ export class Race {
     }
     this.mistSet = opts.mist ?? null;
     if (this.mistSet !== null) this.mist = this.mistSet;
-    this.rain = new Rain(this.scene, opts.perf ? 2600 : 4600);
+    this.rain = new Rain(this.scene, opts.perf ? 3600 : 6200);
     this.spray = new Spray(this.scene);
     this.splash = new Splash(this.scene);
     let hsh = 0; for (const ch of meta.id) hsh = (hsh * 31 + ch.charCodeAt(0)) | 0;
@@ -713,13 +716,13 @@ export class Race {
     // picture is drawn one device pixel per pixel. Starting at 960-1080 lines and stretching that
     // over a retina screen is what made the road look grainy, like sand.
     this.lineCap = this.opts.perf
-      ? Math.max(900, Math.min(1600, Math.round(h * dpr)))
-      : Math.max(1400, Math.min(2600, Math.round(h * dpr)));
+      ? Math.max(1000, Math.min(1800, Math.round(h * dpr)))
+      : Math.max(1600, Math.min(3200, Math.round(h * dpr)));
     if (!this.linesSet) {
       this.linesSet = true;
       // open sharp at the screen's own resolution; the frame-rate guard below gives lines back in
       // one step if the machine really cannot hold it
-      this.lines = this.opts.perf ? Math.min(this.lineCap, 900) : this.lineCap;
+      this.lines = this.opts.perf ? Math.min(this.lineCap, 1000) : this.lineCap;
     }
     this.lines = Math.min(this.lines, this.lineCap);
     this.renderer.setDrawingBufferSize(w, h, Math.min(dpr, this.lines / h));

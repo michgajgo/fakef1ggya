@@ -95,8 +95,10 @@ export class Crew {
   private wave = 0;
   private had = false;
   private clock = 0;
+  private hose: THREE.Group | null = null;
   private geos: THREE.BufferGeometry[] = [];
   private mats: THREE.Material[] = [];
+  private textures: THREE.Texture[] = [];
 
   constructor(scene: THREE.Scene, track: Track, color: string, box = track.pit.boxes[0]) {
     const P = track.pit, side = P.side;
@@ -232,6 +234,107 @@ export class Crew {
       this.wingCrew.push({ m: g, arms, elbows, rest, work });
     }
     this.spare.visible = false;
+
+    // ---------- box furniture
+    // A pit box that is only people reads like a diorama. These are the objects a real box is
+    // full of, kept to a few draws: two tyre stacks, a tool cart, the gun's air line, a lit
+    // garage strip and a board. None of them touch the car's path.
+    const stackGeo = tyreGeo;
+    const stacks = new THREE.InstancedMesh(stackGeo, rubber, 8);
+    const sd = new THREE.Object3D();
+    for (let i = 0; i < 8; i++) {
+      const z = i < 4 ? -6.4 : 6.7;
+      sd.position.set(out * 3.1, 0.13 + (i % 4) * 0.245, z);
+      sd.rotation.set(-Math.PI / 2, 0, 0);
+      sd.scale.setScalar(1.12);
+      sd.updateMatrix();
+      stacks.setMatrixAt(i, sd.matrix);
+    }
+    stacks.instanceMatrix.needsUpdate = true;
+    stacks.castShadow = true;
+    this.group.add(stacks);
+
+    const cartMat = new THREE.MeshStandardMaterial({ color: 0x24282f, roughness: 0.42, metalness: 0.45 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa0aa, roughness: 0.3, metalness: 0.9 });
+    const cartGeo = new THREE.BoxGeometry(0.98, 0.62, 0.58);
+    const drawerGeo = new THREE.BoxGeometry(0.80, 0.018, 0.02);
+    const wheelGeo = new THREE.CylinderGeometry(0.075, 0.075, 0.05, 8).rotateX(Math.PI / 2);
+    this.geos.push(cartGeo, drawerGeo, wheelGeo);
+    this.mats.push(cartMat, steelMat);
+    const cart = new THREE.Group();
+    cart.position.set(out * 3.25, 0, -4.6);
+    const chest = new THREE.Mesh(cartGeo, cartMat);
+    chest.position.y = 0.44;
+    chest.castShadow = true;
+    cart.add(chest);
+    for (let i = 0; i < 3; i++) {
+      const h = new THREE.Mesh(drawerGeo, steelMat);
+      h.position.set(0, 0.26 + i * 0.16, -0.30);
+      cart.add(h);
+    }
+    for (const x of [-0.38, 0.38]) for (const z of [-0.19, 0.19]) {
+      const w = new THREE.Mesh(wheelGeo, steelMat);
+      w.position.set(x, 0.075, z);
+      cart.add(w);
+    }
+    this.group.add(cart);
+
+    // gun air line: a slack curve from the cart along the floor, swinging a little with the crew
+    const hosePivot = new THREE.Group();
+    hosePivot.position.set(out * 3.25, 0, -4.3);
+    const hoseCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.10, 0),
+      new THREE.Vector3(-out * 0.55, 0.06, 0.7),
+      new THREE.Vector3(-out * 1.3, 0.05, 1.1),
+      new THREE.Vector3(-out * 2.0, 0.05, 0.55),
+      new THREE.Vector3(-out * 2.25, 0.06, -0.35),
+    ]);
+    const hoseGeo = new THREE.TubeGeometry(hoseCurve, 22, 0.045, 5, false);
+    this.geos.push(hoseGeo);
+    const hoseMesh = new THREE.Mesh(hoseGeo, dark);
+    hosePivot.add(hoseMesh);
+    this.group.add(hosePivot);
+    this.hose = hosePivot;
+
+    // a cool-white strip over the garage opening, and a thin lit edge on the floor
+    const barMat = new THREE.MeshBasicMaterial({ color: 0xdcefff, toneMapped: false });
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    this.mats.push(barMat, glowMat);
+    const barGeo = new THREE.BoxGeometry(0.16, 0.07, 3.4);
+    const glowGeo = new THREE.BoxGeometry(0.34, 0.30, 4.0);
+    this.geos.push(barGeo, glowGeo);
+    const bar = new THREE.Mesh(barGeo, barMat);
+    bar.position.set(out * 3.35, 2.72, 0);
+    const barGlow = new THREE.Mesh(glowGeo, glowMat);
+    barGlow.position.copy(bar.position);
+    this.group.add(bar, barGlow);
+
+    // pit board: readable from the cockpit, on the garage side of the box
+    const boardCv = document.createElement("canvas");
+    boardCv.width = 256; boardCv.height = 160;
+    const bg = boardCv.getContext("2d")!;
+    bg.fillStyle = color; bg.fillRect(0, 0, 256, 160);
+    bg.fillStyle = "rgba(0,0,0,0.22)"; bg.fillRect(0, 0, 256, 34);
+    bg.fillStyle = "#ffffff"; bg.font = "900 74px 'Titillium Web', Arial, sans-serif"; bg.textAlign = "center"; bg.textBaseline = "middle";
+    bg.fillText("BOX", 128, 98);
+    bg.fillStyle = "rgba(255,255,255,0.75)"; bg.font = "700 20px 'Titillium Web', Arial, sans-serif";
+    bg.fillText("PIT", 128, 26);
+    const boardTex = new THREE.CanvasTexture(boardCv);
+    boardTex.colorSpace = THREE.SRGBColorSpace;
+    boardTex.anisotropy = 8;
+    const boardMat = new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.5, emissive: 0xffffff, emissiveMap: boardTex, emissiveIntensity: 0.22, side: THREE.DoubleSide });
+    const boardGeo = new THREE.PlaneGeometry(0.9, 0.56);
+    const poleGeo = new THREE.CylinderGeometry(0.028, 0.028, 1.35, 6);
+    this.geos.push(boardGeo, poleGeo);
+    this.mats.push(boardMat);
+    this.textures.push(boardTex);
+    const board = new THREE.Mesh(boardGeo, boardMat);
+    board.position.set(out * 3.45, 1.55, -2.9);
+    board.rotation.y = -Math.PI / 2;
+    const boardPole = new THREE.Mesh(poleGeo, steelMat);
+    boardPole.position.set(out * 3.45, 0.68, -2.9);
+    this.group.add(board, boardPole);
+
     scene.add(this.group);
   }
 
@@ -241,6 +344,8 @@ export class Crew {
   // at the front, so the old nose wing is pulled off and dragged aside.
   update(dt: number, working: boolean, repair = false, progress = 0, frontRepair = repair, fault = 0) {
     this.clock += dt;
+    // the air line breathes with the stop: slack while waiting, pulled taut as the guns go on
+    if (this.hose) this.hose.rotation.y = Math.sin(this.clock * 0.85) * 0.018 - (working ? 0.06 : 0);
     const prev = this.t;
     // in a little slower than out, so the guns are on the wheels before the car has settled
     this.t += ((working ? 1 : 0) - this.t) * Math.min(1, dt * (working ? 3.2 : 4.4));
@@ -346,7 +451,7 @@ export class Crew {
     }
   }
 
-  dispose() { this.geos.forEach((g) => g.dispose()); this.mats.forEach((m) => m.dispose()); }
+  dispose() { this.geos.forEach((g) => g.dispose()); this.mats.forEach((m) => m.dispose()); this.textures.forEach((t) => t.dispose()); }
 }
 
 // Wings and bits knocked off a car: fly, bounce, slide to rest, then vanish.
@@ -564,7 +669,7 @@ export class Rain {
   private base = new THREE.Color(0xb8c2cc);
   level = 0;
 
-  constructor(scene: THREE.Scene, count = 4600) {
+  constructor(scene: THREE.Scene, count = 6200) {
     this.max = count;
     const geo = this.geo;
     geo.setAttribute("position", new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
@@ -588,7 +693,7 @@ export class Rain {
         uBoxFar: { value: new THREE.Vector3(90, 40, 90) },
         uVel: { value: new THREE.Vector3() },
         uWind: { value: new THREE.Vector2() },
-        uLen: { value: 0.55 },
+        uLen: { value: 0.68 },
         uPixelAngle: { value: 0.0015 },
         uAmbient: { value: new THREE.Color(0xb8c2cc) },
         uSunDir: { value: new THREE.Vector3(0, 1, 0) },
@@ -630,13 +735,19 @@ export class Rain {
     const camPos = cam.getWorldPosition(TMP_CAMPOS);
     (u.uCamPos.value as THREE.Vector3).copy(camPos);
     (u.uVel.value as THREE.Vector3).lerp(TMP_V.set(vx, 0, vz), 1 - Math.exp(-dt * 8));
+    // gusty, not a fixed sheet: the wind veers and strengthens over a few seconds, so the
+    // streaks lean into a corner and straighten again instead of falling in one rigid direction.
+    this.wind.set(
+      2.3 + Math.sin(this.time * 0.21) * 1.5 + Math.sin(this.time * 0.67 + 1.7) * 0.5,
+      1.0 + Math.cos(this.time * 0.17 + 0.6) * 0.9,
+    );
     (u.uWind.value as THREE.Vector2).copy(this.wind);
     this.geo.instanceCount = Math.max(1, Math.round(this.max * Math.pow(Math.min(1, this.level), 0.8)));
     // a pixel's angle at the screen's middle, for the streaks' smallest width
     const pc = cam as THREE.PerspectiveCamera;
     const fov = pc.isPerspectiveCamera ? pc.fov : 60;
     u.uPixelAngle.value = (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2)) / 1000;
-    u.uOpacity.value = 0.42 + 0.30 * Math.min(1, this.level);
+    u.uOpacity.value = 0.46 + 0.32 * Math.min(1, this.level);
     void focus;
   }
 
@@ -648,7 +759,7 @@ const FLAT_UP = new THREE.Vector3(0, 1, 0);
 
 // Spray thrown up by the rear tyres on a wet road: soft grey puffs that grow and fade.
 export class Spray {
-  private n = 960;
+  private n = 1400;
   private pos = new Float32Array(this.n * 3);
   private vel = new Float32Array(this.n * 3);
   private life = new Float32Array(this.n);
@@ -736,7 +847,7 @@ export class Spray {
 // Rain landing on the road: rings that spread out and fade on the tarmac around the car, so the
 // surface reads as wet even when no light is reflected in it.
 export class Splash {
-  private n = 112;
+  private n = 160;
   private mesh: THREE.InstancedMesh;
   private life = new Float32Array(this.n);
   private max = new Float32Array(this.n);
@@ -767,7 +878,7 @@ export class Splash {
   update(dt: number, x: number, y: number, z: number, level: number) {
     this.mesh.visible = level > 0.02;
     if (!this.mesh.visible) return;
-    let add = level * dt * 130 + (Math.random() < 0.3 ? 1 : 0);
+    let add = level * dt * 170 + (Math.random() < 0.3 ? 1 : 0);
     while (add > 0) {
       add -= 1;
       if (Math.random() > 0.5) continue;

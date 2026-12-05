@@ -26,8 +26,8 @@ const GradeShader = {
     uRes: { value: new THREE.Vector2(1, 1) },
     uVignette: { value: 0.075 },
     uSharpen: { value: 0.34 },
-    uContrast: { value: 1.0 },
-    uSaturation: { value: 1.015 },
+    uContrast: { value: 1.025 },
+    uSaturation: { value: 1.06 },
     uNightBloom: { value: 0.0 },
   },
   vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -147,8 +147,8 @@ export class PostFX {
     this.bloom.strength = 0.10 + 0.10 * k;
     this.bloom.radius = 0.22 + 0.06 * k;
     this.bloom.threshold = 1.75 - 0.08 * k;
-    (this.grade.uniforms.uContrast as { value: number }).value = 1.0 - 0.025 * k;
-    (this.grade.uniforms.uSaturation as { value: number }).value = 1.015 + 0.02 * k;
+    (this.grade.uniforms.uContrast as { value: number }).value = 1.025 - 0.03 * k;
+    (this.grade.uniforms.uSaturation as { value: number }).value = 1.06 + 0.015 * k;
     (this.grade.uniforms.uVignette as { value: number }).value = 0.075 - 0.025 * k;
     (this.grade.uniforms.uNightBloom as { value: number }).value = k * 1.2;
   }

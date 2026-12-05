@@ -511,6 +511,19 @@ function sidewallTexture() {
   return tyreTex;
 }
 
+// A thin Fresnel sheen on the clearcoat: the silhouette catches the sky/floodlights even when the
+// panel faces away from them. It is the painted-car cue the old flat supplied body was missing,
+// and costs a few instructions in the existing paint shader rather than a new material pass.
+function paintRim(m: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial, strength: number): void {
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace(
+      "#include <emissivemap_fragment>",
+      `#include <emissivemap_fragment>\n{ float rim = pow(1.0 - clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0), 2.7);\n  totalEmissiveRadiance += vec3(0.40, 0.46, 0.58) * rim * ${strength.toFixed(3)}; }`,
+    );
+  };
+  m.customProgramCacheKey = () => `paint-rim-${strength.toFixed(3)}`;
+}
+
 function sharedMat() {
   if (!shared.carbon) {
     shared.carbon = new THREE.MeshPhysicalMaterial({ color: 0x121419, roughness: 0.38, metalness: 0.3, clearcoat: 0.65, clearcoatRoughness: 0.16, envMapIntensity: 0.72, side: THREE.DoubleSide });
@@ -1120,8 +1133,16 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     wingL.clear(); wingR.clear(); rearWing.clear(); drsFlap.visible = false;
     for (let i = detail.length - 1; i >= 0; i--) if (tireMeshes.includes(detail[i])) detail.splice(i, 1);
     const bodyMat = f1BodyMaterial(team, second, apx, player);
-    const paintMat = new THREE.MeshStandardMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.26, metalness: 0.34, envMapIntensity: 1.04, side: THREE.DoubleSide });
-    const accentMat = new THREE.MeshStandardMaterial({ color: second ? team.secondary : team.accent, roughness: 0.3, metalness: 0.28, envMapIntensity: 1.0, side: THREE.DoubleSide });
+    // The supplied shell's paint was a flat standard material: fine from 200 m, plastic under a
+    // floodlight. The player's car gets the full clearcoat (and a rim sheen); rivals keep the
+    // cheaper shader because clearcoat across twenty cars was the most expensive surface on screen.
+    const paintMat = player
+      ? new THREE.MeshPhysicalMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.24, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06, ior: 1.55, specularIntensity: 1.0, envMapIntensity: 1.12, side: THREE.DoubleSide })
+      : new THREE.MeshStandardMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.24, metalness: 0.36, envMapIntensity: 1.06, side: THREE.DoubleSide });
+    const accentMat = player
+      ? new THREE.MeshPhysicalMaterial({ color: second ? team.secondary : team.accent, roughness: 0.26, metalness: 0.28, clearcoat: 1, clearcoatRoughness: 0.07, ior: 1.5, envMapIntensity: 1.05, side: THREE.DoubleSide })
+      : new THREE.MeshStandardMaterial({ color: second ? team.secondary : team.accent, roughness: 0.28, metalness: 0.30, envMapIntensity: 1.0, side: THREE.DoubleSide });
+    if (player) { paintRim(paintMat, 0.10); paintRim(accentMat, 0.08); }
     const addPart = (src: THREE.Mesh | null, mat: THREE.Material) => {
       if (!src) return;
       const mesh = src.clone();
@@ -1136,7 +1157,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     addPart(accent, accentMat);
     addPart(glass, m.glass);
     addPart(steel, m.metal);
-    addPart(led, new THREE.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff1608, emissiveIntensity: 1.4, roughness: 0.4, side: THREE.DoubleSide }));
+    addPart(led, new THREE.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff1608, emissiveIntensity: 2.1, roughness: 0.32, side: THREE.DoubleSide }));
     const haloPart = get("halo");
     if (haloPart) { haloMesh.visible = false; halo.add(haloPart.clone()); }
     for (const name of ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]) {
