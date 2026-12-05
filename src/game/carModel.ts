@@ -1054,7 +1054,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     wingL.clear(); wingR.clear(); rearWing.clear(); drsFlap.visible = false;
     for (let i = detail.length - 1; i >= 0; i--) if (tireMeshes.includes(detail[i])) detail.splice(i, 1);
     const bodyMat = f1BodyMaterial(team, second, apx, player);
-    const paintMat = new THREE.MeshStandardMaterial({ color: second ? team.primary : team.secondary, roughness: 0.26, metalness: 0.34, envMapIntensity: 1.04, side: THREE.DoubleSide });
+    const paintMat = new THREE.MeshStandardMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.26, metalness: 0.34, envMapIntensity: 1.04, side: THREE.DoubleSide });
     const accentMat = new THREE.MeshStandardMaterial({ color: second ? team.secondary : team.accent, roughness: 0.3, metalness: 0.28, envMapIntensity: 1.0, side: THREE.DoubleSide });
     const addPart = (src: THREE.Mesh | null, mat: THREE.Material) => {
       if (!src) return;
