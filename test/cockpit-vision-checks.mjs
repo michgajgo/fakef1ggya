@@ -33,3 +33,13 @@ assert.ok(engine.includes("this.render(this.renderAcc);\n    this.fpsN++"), "FPS
 assert.ok(engine.includes("shadowNow - this.miniT >= 50"), "mini map has fixed real-time update interval");
 assert.ok(engine.includes("this.stepSeconds = 1 / 500"), "preserve 500 Hz physics");
 console.log("native 240 Hz scheduling static checks passed");
+
+const worker = readFileSync(new URL("../public/mediapipe/vision-worker.js", import.meta.url), "utf8");
+const racePage = readFileSync(new URL("../src/pages/Race.tsx", import.meta.url), "utf8");
+assert.ok(worker.includes("out.head = L ? [0, 2, 5, 7, 8]"), "head samples reuse pose landmarks in worker");
+assert.ok(vision.includes("head = L ? [0, 2, 5, 7, 8]"), "main-thread fallback has head samples");
+assert.ok(vision.includes("now - this.headAt < 450"), "stale head samples recenter");
+assert.ok(vision.includes("this.recenterHead();"), "existing grip calibration also centers gaze");
+assert.ok(engine.includes('mode === "dash" ? this.headLookYaw : 0'), "head tracking limited to dashboard");
+assert.ok(racePage.includes('control === "camera" && r.cameraMode === "dash"'), "head tracking independent of keyboard");
+console.log("head tracking static regression passed");
