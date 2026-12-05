@@ -32,26 +32,32 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let aspect = u.res.x / max(u.res.y, 1.0);
   var colour = vec3f(0.0);
   var alpha = 0.0;
-  // three layers of beads, the big slow ones and the fine fast ones
-  for (var k: i32 = 0; k < 3; k = k + 1) {
+  // Four layers of beads, big slow ones to fine fast ones. The last layer only appears once the
+  // rain is heavy, so a drizzle beads a little and a downpour covers the visor.
+  for (var k: i32 = 0; k < 4; k = k + 1) {
     let f = f32(k);
-    let scale = 9.0 + f * 14.0;
+    var wet = 1.0;
+    if (k == 3) { wet = smoothstep(0.45, 0.95, u.amount); }
+    let scale = 9.0 + f * 13.0;
     var q = vec2f(uv.x * aspect, uv.y) * scale;
-    q.y = q.y + u.time * (0.30 + f * 0.42) * (0.6 + 0.5 * fract(f * 7.3));
+    q.y = q.y + u.time * (0.30 + f * 0.30) * (0.6 + 0.5 * fract(f * 7.3));
     let cell = floor(q);
     let h1 = hash(cell + vec2f(f * 37.0, f * 11.0));
     let h2 = hash(cell.yx + vec2f(f * 17.0, f * 29.0));
+    // more of the possible beads survive as the rain gets heavier: density, not just opacity
+    let keep = select(0.0, 1.0, fract(h1 * 3.7) < 0.30 + 0.70 * u.amount);
     let centre = vec2f(fract(h1 * 7.31), fract(h2 * 5.17));
-    let r = 0.12 + 0.30 * fract(h1 * 13.7);
+    // and the beads themselves grow a little in a downpour
+    let r = (0.10 + 0.32 * fract(h1 * 13.7)) * (0.6 + 0.75 * u.amount);
     let d = length(fract(q) - centre);
-    let body = smoothstep(r, r * 0.45, d);
+    let body = smoothstep(r, r * 0.45, d) * keep * wet;
     // water bends the light: a dark rim at the bottom and a bright bead at the top
-    let hi = smoothstep(r * 0.5, 0.0, length(fract(q) - centre - vec2f(0.0, r * 0.45)));
+    let hi = smoothstep(r * 0.5, 0.0, length(fract(q) - centre - vec2f(0.0, r * 0.45))) * keep * wet;
     colour = colour + vec3f(0.55, 0.66, 0.78) * (body * 0.04 + hi * 0.09);
-    alpha = max(alpha, body * 0.14 + hi * 0.20);
+    alpha = max(alpha, body * (0.08 + 0.14 * u.amount) + hi * (0.12 + 0.16 * u.amount));
   }
   // the film of water that is always on a visor in the rain
-  alpha = alpha + 0.02;
+  alpha = alpha + 0.01 + 0.03 * u.amount;
   return vec4f(colour * u.amount, alpha * u.amount);
 }
 `;
@@ -198,13 +204,15 @@ export class Visor {
     if (!ctx) return;
     const W = this.canvas.width, H = this.canvas.height;
     ctx.clearRect(0, 0, W, H);
-    const want = Math.round(30 + 90 * this.on);
+    // A drizzle beads a little; a downpour beads a lot. Quadratic so the top of the rain range
+    // is where the visor really fills up.
+    const want = Math.round(6 + 40 * this.on + 120 * this.on * this.on);
     while (this.drops.length < want) {
       this.made++;
       this.drops.push({
         x: Math.random(), y: Math.random(),
-        r: 1.2 + Math.random() * 4.4 + (this.made % 7 === 0 ? 3 : 0),
-        v: 0.004 + Math.random() * 0.02,
+        r: (1.0 + Math.random() * 4.2 + (this.made % 7 === 0 ? 3 : 0)) * (0.72 + 0.5 * this.on),
+        v: 0.003 + Math.random() * (0.008 + 0.02 * this.on),
         ph: Math.random() * 6.28,
       });
     }
