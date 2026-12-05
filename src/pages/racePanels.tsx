@@ -202,10 +202,10 @@ export function RacePanels() {
                   {(Object.keys(CAM_NAMES) as CamMode[]).map(mode => <option key={mode} value={mode}>{CAM_NAMES[mode]}</option>)}
                 </select>
               </label>
-              <label className="flex items-center gap-2 text-xs">
+              {hud?.camera === "dash" && control === "camera" && <label className="flex items-center gap-2 text-xs">
                 <input type="checkbox" checked={headTracking} onChange={e => setHeadTracking(e.target.checked)} />
-                고개 추적 시점 (대시보드 · 카메라 조작)
-              </label>
+                고개 추적 시점 (대시보드 전용)
+              </label>}
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
               <span className="flex items-center gap-1.5">
