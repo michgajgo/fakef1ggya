@@ -394,6 +394,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         draco.dispose();
         if (dead) return;
         const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+        gltf.scene.updateMatrixWorld(true);
         gltf.scene.traverse((o) => {
           const m = o as THREE.Mesh;
           if (!m.isMesh) return;
@@ -405,6 +406,25 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
             const sm = mm as THREE.MeshStandardMaterial;
             if (sm.map) sm.map.anisotropy = aniso;
             if ("envMapIntensity" in sm) sm.envMapIntensity = 0.5;
+          }
+          // The model's pit concrete carries a broken UV set: every vertex samples the red band
+          // at the top of its texture, so the whole lane renders pink. Re-map it in world space
+          // onto the game's grey concrete and it tiles properly along the 276 m lane.
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          if (mats.some((mm) => /pit_conc/i.test(mm.name))) {
+            const pos = m.geometry.getAttribute("position") as THREE.BufferAttribute;
+            const uv = new Float32Array(pos.count * 2);
+            const v = new THREE.Vector3();
+            for (let i = 0; i < pos.count; i++) {
+              v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+              uv[i * 2] = v.x / 6;
+              uv[i * 2 + 1] = v.z / 6;
+            }
+            m.geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+            const pitTex = T.concreteTexture("#a6a8ac");
+            pitTex.wrapS = pitTex.wrapT = THREE.RepeatWrapping;
+            pitTex.anisotropy = aniso;
+            m.material = new THREE.MeshStandardMaterial({ map: pitTex, roughness: 0.9, metalness: 0.02, side: THREE.DoubleSide, envMapIntensity: 0.5 });
           }
         });
         group.add(gltf.scene);
