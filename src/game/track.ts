@@ -10,6 +10,9 @@ export type RawTrack = {
   official: number;
   pts: number[][];
   elev?: number[];
+  barriers?: number[][];
+  edges?: number[][];
+  surfaceCm?: number[][];
   // optional hand-placed pit lane and DRS zones, in lap metres (used by the Imola model)
   pit?: { side?: 1 | -1; wall?: number; fast?: number; box?: number; outer?: number; sIn?: number; sOut?: number; boxA?: number; boxB?: number };
   drs?: [number, number][];
@@ -60,6 +63,11 @@ export class Track {
   nx: Float32Array; // left normal
   nz: Float32Array;
   kappa: Float32Array;
+  private surfaceCm?: number[][];
+  private edges?: Float32Array[];
+  roadWidth(s: number, d: number) {
+    return this.edges ? this.sample(this.edges[d >= 0 ? 0 : 1], s) : this.hw;
+  }
   wallL!: Float32Array;
   wallR!: Float32Array;
   raceD: Float32Array;
@@ -102,7 +110,14 @@ export class Track {
       this.slope[i] = (this.py[b] - this.py[a]) / (2 * this.step);
     }
     this.kappa = this.curvature(this.px, this.pz, 3);
+    this.surfaceCm = r.surfaceCm;
     this.computeWalls();
+    if (r.edges?.length === n) this.edges = [0, 1].map(side => Float32Array.from(r.edges!, pair => pair[side] || this.hw));
+    if (r.barriers?.length === n) {
+      for (const [side, wall] of [this.wallL, this.wallR].entries()) {
+        r.barriers.forEach((pair, i) => { wall[i] = Math.max(2, pair[side]); });
+      }
+    }
     this.raceD = this.racingLine();
     const rx = new Float32Array(n), rz = new Float32Array(n);
     for (let i = 0; i < n; i++) { rx[i] = this.px[i] + this.nx[i] * this.raceD[i]; rz[i] = this.pz[i] + this.nz[i] * this.raceD[i]; }
@@ -375,6 +390,15 @@ export class Track {
     out.x = x + nx * d;
     out.z = z + nz * d;
     out.y = this.py[i] + (this.py[j] - this.py[i]) * t;
+    if (this.surfaceCm) {
+      // Model heights sampled every four metres across each track section.
+      const column = Math.max(0, Math.min(16, (d + 32) / 4));
+      const a = Math.min(15, Math.floor(column)), blend = column - a;
+      const rowI = this.surfaceCm[i], rowJ = this.surfaceCm[j];
+      const hI = rowI[a] + blend * (rowI[a + 1] - rowI[a]);
+      const hJ = rowJ[a] + blend * (rowJ[a + 1] - rowJ[a]);
+      out.y += (hI + t * (hJ - hI)) / 100;
+    }
     out.hx = this.tx[i] + (this.tx[j] - this.tx[i]) * t;
     out.hz = this.tz[i] + (this.tz[j] - this.tz[i]) * t;
     return out;

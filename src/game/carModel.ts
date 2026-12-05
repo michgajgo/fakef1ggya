@@ -805,18 +805,19 @@ function softHinge(group: THREE.Group) {
 // ---------- supplied 2025 car shell
 // One load (two LODs) shared by every car. The supplied model is 3.1M triangles, so it is
 // decimated offline to a body split by finish + four wheels and kept in public/models/f1.
-let f1Models: Promise<{ hi: THREE.Group; lo: THREE.Group }> | null = null;
+let f1Models: Promise<{ hi: THREE.Group; lo: THREE.Group; slick: THREE.Group }> | null = null;
 function loadF1Models() {
   if (!f1Models) {
     f1Models = (async () => {
       const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
       const loader = new GLTFLoader();
       const base = import.meta.env.BASE_URL + "models/f1/";
-      const [hi, lo] = await Promise.all([
+      const [hi, lo, slick] = await Promise.all([
         loader.loadAsync(base + "f1_2025_hi.glb"),
         loader.loadAsync(base + "f1_2025_lo.glb"),
+        loader.loadAsync(base + "slick.glb"),
       ]);
-      return { hi: hi.scene, lo: lo.scene };
+      return { hi: hi.scene, lo: lo.scene, slick: slick.scene };
     })().catch((error) => {
       console.warn("2025 car model load failed", error);
       throw error;
@@ -1040,7 +1041,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   });
   // Swap every car onto the supplied 2025 shell once it has loaded. The procedural car is a
   // complete stand-in until then (and if the model is unavailable).
-  const applyF1 = (source: THREE.Group) => {
+  const applyF1 = (source: THREE.Group, slick: THREE.Group) => {
     if (!root.parent) return;
     const get = (name: string) => source.getObjectByName(name) as THREE.Mesh | null;
     const nose = get("body_nose"), paint = get("body_paint"), carbon = get("body_carbon");
@@ -1083,6 +1084,12 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
       for (const part of [tyre, rim]) {
         if (!part) continue;
         const mesh = part.clone();
+        if (player && part === tyre) {
+          mesh.geometry = (slick.getObjectByName("slick") as THREE.Mesh).geometry;
+          const w = WHEELS[idx];
+          mesh.scale.set(w.w, 2 * w.r, 2 * w.r);
+          mesh.material = m.tire;
+        }
         mesh.position.set(p.x - WHEELS[idx].x, 0, p.z - WHEELS[idx].z);
         if (mesh.material instanceof THREE.MeshStandardMaterial) mesh.material.side = THREE.DoubleSide;
         wheels[idx].add(mesh);
@@ -1090,7 +1097,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
       }
     }
   };
-  void loadF1Models().then(({ hi, lo }) => applyF1(player ? hi : lo)).catch(() => {});
+  void loadF1Models().then(({ hi, lo, slick }) => applyF1(player ? hi : lo, slick)).catch(() => {});
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     if (m.isMesh && m.castShadow) casters.push(m);

@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { PostFX } from "./postfx";
 import { SkyEnv } from "./env";
 import { DRIVERS, TEAMS, findCircuit, findDriver, seatOf, teamIndex, type CircuitMeta } from "./circuits";
 import { RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, type RawTrack } from "./track";
@@ -42,7 +41,7 @@ const chaseMounts = {
 const onboardMounts = {
   // local left, height, forward, aim height, aim distance, vertical FOV
   tcam: [0, 1.42, -0.50, 0.40, 6.8, 66],
-  dash: [0, 0.94, 0.18, -0.19, 7, 64],
+  dash: [0, 1.06, -0.14, 0.63, 9, 67],
 } as const;
 export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts;
 export const CAM_NAMES: Record<CamMode, string> = {
@@ -226,7 +225,6 @@ export class Race {
   private renderer: THREE.WebGLRenderer;
   // bloom and the grade shader (sharpen, contrast, saturation): this is what makes the picture
   // look like a broadcast feed instead of a flat render, so it is not switched off for the race
-  private post: PostFX;
   // reflections that follow the sky: the paint, the kerbs and the wet road mirror the real time of day
   private env: SkyEnv | null;
   private scene = new THREE.Scene();
@@ -440,9 +438,6 @@ export class Race {
     this.env = supportsHdr ? new SkyEnv(r, this.scene) : null;
     // Bloom plus the colour grade. A touch screen already runs at two device pixels per point,
     // so it gets the grade and a cheaper bloom buffer instead of extra multisamples.
-    this.post = new PostFX(r, this.scene, this.camera, this.touchDisplay || opts.perf ? 0 : 2);
-    this.post.setEnabled(supportsHdr);
-    if (this.touchDisplay) this.post.reduceBloomCost();
     this.shadowSize = opts.perf ? 1024 : 1536;
     this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
@@ -703,7 +698,6 @@ export class Race {
       this.lines = this.opts.perf ? Math.min(this.lineCap, 900) : this.lineCap;
     }
     this.renderer.setDrawingBufferSize(w, h, Math.min(dpr, this.lines / h));
-    this.post.setSize(w, h, this.renderer.getPixelRatio());
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
     if (this.mirrorRT) {
       const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = this.renderer.getPixelRatio();
@@ -1295,7 +1289,8 @@ export class Race {
     let wallL = tr.wallL[i] - 1.0, wallR = tr.wallR[i] - 1.0;
     const P = tr.pit, rel = tr.rel(c.s);
     if (rel > P.wallA && rel < P.wallB) { if (P.side > 0) wallL = Math.min(wallL, P.dWall - 1); else wallR = Math.min(wallR, P.dWall - 1); }
-    const off = Math.abs(c.d) > tr.hw + 1.4;
+    const edge = tr.roadWidth(c.s, c.d);
+    const off = Math.abs(c.d) > edge + 1.4;
     // grass, gravel or dirt beside the road: no grip, no drive, and the car drags down hard
     const offRoad = off && !tr.meta.street;
     if (off && this.phase === "racing" && c.started && this.lapNote === "") this.lapNote = "off";
@@ -1305,7 +1300,7 @@ export class Race {
     // The painted kerb and the white line have less grip than the racing surface: enough to feel
     // a wheel on the rumble strip, not enough to spin the car. The grass and gravel keep their
     // much bigger penalty, and a street circuit has no grass at all.
-    const edgeD = Math.abs(c.d) - tr.hw;
+    const edgeD = Math.abs(c.d) - edge;
     const onKerb = !off && edgeD > -0.12 && edgeD < 1.5;
     const surfaceGrip = offRoad ? 0.74 : onKerb ? 0.955 : 1;
     const tg = tireGrip(c.compound, c.wear);
@@ -1439,7 +1434,7 @@ export class Race {
     }
     // kerb / white-line rumble: the wheels and the body feel the strip under them, and the camera
     // gets a small shake from it (see render)
-    const rimEdge = Math.abs(c.d) - tr.hw;
+    const rimEdge = Math.abs(c.d) - edge;
     c.bump = rimEdge > -0.15 && rimEdge < 1.5 ? 1 : 0;
   }
 
@@ -1945,7 +1940,7 @@ export class Race {
       const [base, height, pitch, fov, speedFov] = chaseMounts[mode as keyof typeof chaseMounts];
       const distance = base + 1.8 + speedRatio * 0.4;
       cam.position.copy(root.position).addScaledVector(fwd, -distance);
-      cam.position.y += height + 0.3;
+      cam.position.y = Math.max(cam.position.y, tr.sample(tr.py, p.s - distance)) + height + 0.45;
       cam.position.add(jitter);
       const target = this.tmpLook.copy(cam.position).addScaledVector(fwd, 12);
       target.y += Math.tan(THREE.MathUtils.degToRad(pitch)) * 12;
@@ -2003,12 +1998,14 @@ export class Race {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowAt = shadowNow;
     }
-    this.post.render(this.scene, cam);
+    this.renderer.setRenderTarget(null);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, this.canvas.clientWidth, this.canvas.clientHeight);
+    this.renderer.render(this.scene, cam);
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
     if (showMirror) this.renderMirror(root, fwd, refreshMirror, shadowNow);
     // night: the floodlights, the boards and the wet road bloom harder, which is what makes a
     // dark race read as floodlit instead of flat grey
-    this.post.setNight(this.sky.dark);
     // the mini map does not change fast enough to need every frame
     if ((this.miniT = (this.miniT + 1) % 3) === 0) this.drawMini();
     // engine
@@ -2142,7 +2139,7 @@ export class Race {
       brake: p.brake,
       steer: p.steer,
       hands: this.input.steer,
-      offTrack: Math.abs(p.d) > this.track.hw + 1.4,
+      offTrack: Math.abs(p.d) > this.track.roadWidth(p.s, p.d) + 1.4,
       sectors: p.sectors.slice(),
       sectorTimes: p.sectorTimes.slice(),
       tower,
@@ -2188,7 +2185,6 @@ export class Race {
       }
     });
     this.env?.dispose();
-    this.post.dispose();
     this.mirrorRT?.dispose();
     (this.mirrorQuad?.material as THREE.Material | undefined)?.dispose();
     this.mirrorQuad?.geometry.dispose();

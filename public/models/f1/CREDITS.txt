@@ -1,0 +1,12 @@
+Model Information:
+* title:	2025 F1 CAR
+* source:	https://sketchfab.com/3d-models/2025-f1-car-8e323bae81574816be809ea4a63f9898
+* author:	Abu Saif (https://sketchfab.com/abuhossain844)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "2025 F1 CAR" (https://sketchfab.com/3d-models/2025-f1-car-8e323bae81574816be809ea4a63f9898) by Abu Saif (https://sketchfab.com/abuhossain844) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+The car is optimized and recolored for the game. Player tire geometry is adapted from "F1 TYRES PACK 2022 - HARD - MEDIUM - SOFT" by zordew, normalized and combined with game materials. https://sketchfab.com/3d-models/f1-tyres-pack-2022-hard-medium-soft-307a0557dde44cf1a7f6f2d1958c383d (CC BY 4.0).
