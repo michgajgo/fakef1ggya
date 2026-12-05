@@ -1991,7 +1991,13 @@ app.onError((err, c) => {
 ${describeError(err)}`);
   return c.json({ error: "\uC7A0\uC2DC \uB4A4 \uB2E4\uC2DC \uC2DC\uB3C4\uD574 \uC8FC\uC138\uC694" }, 500);
 });
-var index_default = app;
+var index_default = {
+  fetch(request, env, ctx) {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/api" || pathname.startsWith("/api/")) return app.fetch(request, env, ctx);
+    return env.ASSETS.fetch(request);
+  }
+};
 export {
   index_default as default
 };

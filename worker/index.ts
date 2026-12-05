@@ -55,4 +55,12 @@ app.onError((err, c) => {
   return c.json({ error: "잠시 뒤 다시 시도해 주세요" }, 500);
 });
 
-export default app;
+// Sites hands every request to this entrypoint. /api goes to Hono; every other path is a static
+// file, with the SPA fallback supplied by the assets binding (index.html for unknown routes).
+export default {
+  fetch(request: Request, env: Bindings, ctx: ExecutionContext) {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/api" || pathname.startsWith("/api/")) return app.fetch(request, env, ctx);
+    return env.ASSETS.fetch(request);
+  },
+};
