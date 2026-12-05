@@ -77,8 +77,6 @@ export const CIRCUITS: CircuitMeta[] = [
     blurb: "홍해 해변을 따라 벽 사이로 달리는 가장 빠른 시가지 서킷. 2026년엔 열리지 않았어요.", since: "2021년부터 사우디 GP" },
   { id: "korea", name: "코리아 인터내셔널", fullName: "Korea International Circuit · 영암", country: "대한민국", km: 5.615, turns: 18, direction: ACW, scenery: "grass", width: 14, street: false, round: 0,
     blurb: "1.2km 직선 끝 급브레이크, 바닷가 시가지 구간으로 이어지는 영암 서킷.", since: "2010–2013 코리아 GP" },
-  { id: "imola", name: "이몰라", fullName: "Autodromo Internazionale Enzo e Dino Ferrari · 이몰라", country: "이탈리아", km: 4.909, turns: 19, direction: ACW, scenery: "park", width: 14, street: false, round: 0, model: true,
-    blurb: "옛날식 고속 서킷. 탬버렐로·빌뇌브·토사 뒤로 아쿠에 미네랄리와 리바차가 이어지는 언덕길.", since: "1980년부터 이탈리아 GP · 2020–2025 에밀리아로마냐 GP" },
 ];
 
 export const findCircuit = (id?: string) => CIRCUITS.find((c) => c.id === id) ?? CIRCUITS[0];
