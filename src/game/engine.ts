@@ -25,7 +25,7 @@ export type RaceOptions = {
   tt?: boolean; // time trial: practice plus the live gap to your own best lap
   solo?: boolean; // a guest room: only the real players are on track, no computer cars
   physicsHz?: 120 | 500;
-  perf?: boolean; // 120 fps first: a lower resolution ceiling and a lighter rain field
+  perf?: boolean; // native refresh first: a lower resolution ceiling and a lighter rain field
 };
 
 // one lap in practice: "out" is the first lap from the grid, "off" a lap with all four wheels off
@@ -274,8 +274,6 @@ export class Race {
   }
   private previousRaf = 0;
   private refreshMs = 1000 / 60;
-  // counts display frames so a 240 Hz panel is drawn every other frame and nothing in between
-  private paceN = 0;
   private cadence: number[] = [];
   private stableSeconds = 0;
   // when the drawing buffer was last resized: a flash is only worth it for a clear, lasting dip
@@ -330,7 +328,7 @@ export class Race {
   // image stays sharp instead of being scaled down when frames run long
   private qLevel = 0;
   // the mini map does not need every frame
-  private miniT = 0;
+  private miniT = -Infinity;
   // height of the drawing buffer in lines; it gives up a notch if the machine cannot keep up
   private lines = 1000;
   private linesSet = false;
@@ -744,17 +742,12 @@ export class Race {
         this.cadence.length = 0;
       }
     }
-    // Draw on every display frame. A fixed 120 Hz schedule on a 144 Hz screen produced an
-    // uneven rhythm (render, render, skip) and that reads as a stutter even when the average
-    // frame rate looks right. Only panels faster than ~200 Hz are halved, and there the split
-    // is exact: every second frame is 120 fps at 240 Hz.
-    if (this.refreshMs < 4.6 && (this.paceN = (this.paceN + 1) & 1) === 0) return;
+    // Render every native animation frame, including 240 Hz displays. No deliberate frame skipping.
     const work0 = performance.now();
     let dt = (now - this.last) / 1000;
     this.last = now;
     if (dt > this.maxDt) dt = this.maxDt;
     dt *= this.timeScale;
-    this.fpsN++;
     // The picture quality is judged four times a second instead of once: a corner that costs a few
     // frames used to go on dropping frames for up to a second before the resolution answered it, and
     // the answer itself was a step the eye could see. Smaller, quicker steps settle the picture on
@@ -766,10 +759,8 @@ export class Race {
       this.fpsT = now;
       // a smoothed reading for the readout, so the number does not flicker frame to frame
       this.fps = Math.round(this.fps ? this.fps * 0.4 + rate * 0.6 : rate);
-      // Both quality modes aim at the display's own rate, but never below 60: the picture is
-      // reduced until the frame time fits 120, and only when that is not enough does the guard
-      // settle for 60 without ever dropping frames on purpose.
-      const budget = Math.max(1000 / 120, Math.min(1000 / 60, this.refreshMs));
+      // Adapt to native refresh up to 240 Hz (4.17 ms budget) without synthesizing frames.
+      const budget = Math.max(1000 / 240, Math.min(1000 / 60, this.refreshMs));
       const target = 1000 / budget;
       // A machine that stays under its frame rate gives up shadow resolution before it gives up
       // shadows: the map is reallocated once at 1024 and every material keeps its program.
@@ -823,6 +814,7 @@ export class Race {
     if (this.phase === "grid" && now - this.lastRender < 66) return;
     this.lastRender = now;
     this.render(this.renderAcc);
+    this.fpsN++; // Count rendered frames, not animation callbacks.
     this.workMs += (performance.now() - work0 - this.workMs) * 0.08;
     this.renderAcc = 0;
   };
@@ -2005,14 +1997,15 @@ export class Race {
     // Count scheduled renders rather than raw RAF callbacks (which may be skipped at 144 Hz).
     // Spend the frame budget on the primary view first; cached auxiliary passes do not lower
     // main-view resolution, remove lighting, or change simulation/input timing.
-    const displayHz = Math.min(120, Math.max(60, 1000 / this.refreshMs));
+    const displayHz = Math.min(240, Math.max(60, 1000 / this.refreshMs));
     const pressured = this.slowT >= 0.75 || this.workMs > 1000 / displayHz * 0.92;
-    const severe = this.fps > 0 && this.fps < 52;
-    const shadowHz = severe ? 20 : this.opts.perf || pressured ? 30 : 45;
+    const severe = this.phase !== "grid" && this.fps > 0 && this.fps < displayHz * 0.65;
+    const highRefresh = displayHz >= 165;
+    const shadowHz = severe ? 20 : highRefresh && pressured ? 24 : this.opts.perf || pressured ? 30 : 45;
     const shadowNow = performance.now();
     this.renderer.shadowMap.autoUpdate = false;
     const showMirror = hasMirror(mode);
-    const mirrorHz = severe ? 10 : pressured || this.opts.perf ? 15 : 24;
+    const mirrorHz = severe ? 10 : highRefresh && pressured ? 12 : pressured || this.opts.perf ? 15 : 24;
     const refreshMirror = showMirror && shadowNow - this.mirrorTime >= 1000 / mirrorHz - 0.5;
     const shadowAge = shadowNow - this.shadowAt;
     const shadowInterval = 1000 / shadowHz;
@@ -2029,7 +2022,7 @@ export class Race {
     // night: the floodlights, the boards and the wet road bloom harder, which is what makes a
     // dark race read as floodlit instead of flat grey
     // the mini map does not change fast enough to need every frame
-    if ((this.miniT = (this.miniT + 1) % (this.refreshMs < 12 ? 6 : 3)) === 0) this.drawMini();
+    if (shadowNow - this.miniT >= 50) { this.miniT = shadowNow; this.drawMini(); }
     // engine
     const v = Math.abs(p.v);
     let g = 1;
