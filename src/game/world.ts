@@ -1842,6 +1842,9 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       sun.target.position.copy(focus);
       sky.position.copy(focus);
       clouds.position.set(focus.x, 0, focus.z); // sky layer travels with the camera, like the sky dome
+      // The deck is not a painted sky: it drifts. A slow turn of the whole layer moves the puffs
+      // across the circuit, and a gentle swell lifts them, so the sky is never quite the same.
+      clouds.rotation.y += dt * 0.0026;
       // the crowd bobs as the cars go by; only the people within sight are redrawn, every
       // fourth frame, so a full barrier of them costs almost nothing
       if (fanBody && fanHead) {

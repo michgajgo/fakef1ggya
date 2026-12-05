@@ -10,7 +10,7 @@ import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, MicIcon, PracticeResul
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RacePanels() {
   const c = useContext(RaceCtx);
-  const { headTracking, setHeadTracking, LEVELS, WEATHER, allReady, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
+  const { LEVELS, WEATHER, allReady, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
   const rainLevel = weather === "rain" ? 1 : weather === "drizzle" ? 0.45 : 0;
   // a finger on any screen button is touch driving: from then on the car accelerates itself
   const touched = (e: TouchEvent) => { e.preventDefault(); touchDrive.current = true; };
@@ -50,6 +50,13 @@ export function RacePanels() {
             <span className="w-9 text-right font-display text-sm tabular-nums">{Math.max(0, Math.round(100 - hud.wear * 100))}%</span>
           </div>
           <DamagePanel d={hud.damage} />
+          <div className="lg-chip pointer-events-none flex items-center justify-center gap-2 px-2.5 py-1.5 text-[11px]">
+            <span className="text-[#aab2c3]">노면</span>
+            <span className="font-display text-sm tabular-nums">{hud.surfaceTemp.toFixed(0)}°</span>
+            <span className="text-[#aab2c3]">타이어</span>
+            <span className={`font-display text-sm tabular-nums ${hud.tireTemp > 132 ? "text-[#ff6b6b]" : hud.tireTemp < 80 ? "text-[#9ed7ff]" : "text-[#2bd46b]"}`}>{hud.tireTemp}°</span>
+            <span className="text-[#5b6478]" title="웹GPU 가속">{hud.gpu === "webgpu" ? "WebGPU" : "WebGL"}</span>
+          </div>
           {phase === "racing" && (hud.weather === "rain" || hud.damp || hud.tire === "wet" || hud.tire === "intermediate") && (
             <div className="lg-chip px-2.5 py-1.5 text-[11px] text-[#b9dcff]">
               {WEATHER[hud.weather].name} · 추천 {TIRES[hud.recommendation].name}
@@ -129,7 +136,6 @@ export function RacePanels() {
       {camReady && visionRef.current && (
         <div className="absolute right-2 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] w-[136px] max-sm:bottom-auto max-sm:top-[3.75rem] md:w-[216px] [@media(max-height:640px)]:w-[152px]">
           <CameraView vision={visionRef.current} />
-          {hud?.camera === "dash" && control === "camera" && <div className="mt-1 flex gap-1 text-[10px]"><button type="button" className="lg-btn flex-1 px-1 py-1" aria-pressed={headTracking} onClick={() => setHeadTracking(!headTracking)}>고개 시점 {headTracking ? "ON" : "OFF"}</button><button type="button" className="lg-btn px-1 py-1" onClick={() => visionRef.current?.recenterHead()}>정면 보정 (H)</button></div>}
           <div className="mt-1 lg-chip flex items-center justify-between gap-1 px-2 py-1 text-[10px] md:text-xs">
             <span className={vis.hands === 2 ? "text-[#2bd46b]" : vis.source === "none" ? "text-[#ff6b6b]" : "text-[#f5c518]"}>
               {vis.source === "hands" ? "두 손 인식" : vis.source === "body" ? "몸으로 인식" : vis.source === "one-hand" ? "한 손 인식" : "손이 안 보여요"}
@@ -202,10 +208,6 @@ export function RacePanels() {
                   {(Object.keys(CAM_NAMES) as CamMode[]).map(mode => <option key={mode} value={mode}>{CAM_NAMES[mode]}</option>)}
                 </select>
               </label>
-              {hud?.camera === "dash" && control === "camera" && <label className="flex items-center gap-2 text-xs">
-                <input type="checkbox" checked={headTracking} onChange={e => setHeadTracking(e.target.checked)} />
-                고개 추적 시점 (대시보드 전용)
-              </label>}
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
               <span className="flex items-center gap-1.5">

@@ -41,7 +41,7 @@ export type VisionState = {
   mode: "worker" | "main";
 };
 
-type Frame = { hands: number[][][]; pose: number[][] | null; head?: number[][] | null; t: number; ms: number };
+type Frame = { hands: number[][][]; pose: number[][] | null; t: number; ms: number };
 
 // One-euro filter: low lag on fast turns, low jitter when held still.
 class OneEuro {
@@ -80,15 +80,6 @@ const FULL: Rect = { x: 0, y: 0, w: 1, h: 1 };
 const wrapDeg = (a: number) => { while (a > 180) a -= 360; while (a < -180) a += 360; return a; };
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const deg = (dy: number, dx: number) => (Math.atan2(dy, dx) * 180) / Math.PI;
-// A head angle turned into a look: a dead zone, then a smooth ramp out of it (no jump at its
-// edge), then a camber that saturates softly instead of hitting a wall at the end.
-const squash = (v: number, d: number) => {
-  const a = Math.abs(v) - d;
-  if (a <= 0) return 0;
-  const t = Math.min(1, a / 0.04);
-  return (Math.sign(v) * a * t * t * (3 - 2 * t)) / (0.19 + a * 0.55);
-};
-
 // degrees of hand turn for full lock: a racing wheel does not need a quarter turn
 // (the camera reads a smaller twist more reliably than a big one)
 export const SENSITIVITY = { low: 67, normal: 52, high: 38 } as const;
@@ -122,69 +113,6 @@ export class Vision {
   pumps = 0;
   private frame = 0;
   private lastPoseRequest = -Infinity;
-  private headActive = false;
-  private headEnabledAt = Infinity;
-  get headEnabled() { return this.headActive; }
-  set headEnabled(enabled: boolean) {
-    if (enabled === this.headActive) return;
-    this.headActive = enabled;
-    this.headEnabledAt = enabled ? performance.now() : Infinity;
-    this.headAt = -Infinity;
-    this.headBase = this.headRaw = null;
-    this.headYawF.reset();
-    this.headPitchF.reset();
-    this.headLook.yaw = this.headLook.pitch = 0;
-  }
-  private headRaw: { yaw: number; pitch: number } | null = null;
-  private headBase: { yaw: number; pitch: number } | null = null;
-  private headAt = -Infinity;
-  private readonly neutralHead = { yaw: 0, pitch: 0 };
-  private readonly headLook = { yaw: 0, pitch: 0 };
-  // One fast one-euro filter per axis: a real head turn reaches the view within a frame or two
-  // while the tremble of a head held still is taken out, and the same curve is followed at 30 fps
-  // and at 144 fps. The pitch is a touch calmer than the yaw.
-  private headYawF = new OneEuro(5.5, 1.7, 1.2);
-  private headPitchF = new OneEuro(4.5, 1.3, 1.1);
-
-  recenterHead() {
-    if (!this.headEnabled) return;
-    this.headBase = this.headRaw && performance.now() - this.headAt < 450 ? { ...this.headRaw } : null;
-    this.headYawF.reset();
-    this.headPitchF.reset();
-    this.headLook.yaw = this.headLook.pitch = 0;
-  }
-
-  getHeadLook(now: number) {
-    return this.running && this.headEnabled && now - this.headAt < 450 ? this.headLook : this.neutralHead;
-  }
-
-  private updateHead(points: number[][] | null, now: number, dt: number) {
-    if (!points || points.length !== 5 || points.some(p => p[2] < 0.45 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]))) { this.headAt = -Infinity; return; }
-    const [nose, eyeA, eyeB, earA, earB] = points;
-    const ar = (this.video.videoWidth || 1280) / (this.video.videoHeight || 720);
-    const width = Math.hypot((earA[0] - earB[0]) * ar, earA[1] - earB[1]);
-    if (width < 0.025) { this.headAt = -Infinity; return; }
-    // Relative facial geometry is insensitive to moving sideways or changing camera distance.
-    const raw = { yaw: (nose[0] - (earA[0] + earB[0]) * 0.5) * ar / width, pitch: (nose[1] - (eyeA[1] + eyeB[1]) * 0.5) / width };
-    this.headRaw = raw;
-    this.headBase ??= { ...raw };
-    this.headAt = now;
-    const yaw = this.headYawF.filter(raw.yaw, now) - this.headBase.yaw;
-    const pitch = this.headPitchF.filter(raw.pitch, now) - this.headBase.pitch;
-    // The driver's own resting posture becomes straight ahead, slowly and only while the head is
-    // nearly still, so a crooked seat or a camera beside the screen never looks like a turn, and the
-    // view drifts back to the middle when the driver faces forward again.
-    if (Math.abs(yaw) < 0.05 && Math.abs(pitch) < 0.05 && this.headYawF.speed < 60) {
-      const k = 1 - Math.exp(-dt * 0.6);
-      this.headBase.yaw = clamp(this.headBase.yaw + yaw * k, raw.yaw - 0.12, raw.yaw + 0.12);
-      this.headBase.pitch = clamp(this.headBase.pitch + pitch * k, raw.pitch - 0.08, raw.pitch + 0.08);
-    }
-    // About one degree of dead zone: a head held still leaves the view exactly still. Past it the
-    // view eases away at close to the head's own angle and saturates at about 35 degrees, like a
-    // steering wheel that needs a small turn near the middle and more of one at full lock.
-    this.headLook.yaw = 0.62 * squash(yaw, 0.012);
-    this.headLook.pitch = -0.22 * squash(pitch, 0.008);
-  }
   private lastVideoTime = -1;
   // a fast filter: a real turn reaches the car within a frame or two, while the
   // frame-to-frame tremble of a still hand is still taken out
@@ -335,9 +263,8 @@ export class Vision {
       this.frame++;
       // Hands drive steering; body pose only needs to keep the shoulder reference current.
       // Keep the faster recovery cadence when tracking is lost or only one hand is visible.
-      const poseInterval = this.state.hands < 2 ? 60 : this.headEnabled && this.state.latency < 25 ? 100 : this.zoomed ? 120 : 180;
+      const poseInterval = this.state.hands < 2 ? 60 : this.state.latency < 25 ? 100 : this.zoomed ? 120 : 180;
       const wantPose = now - this.lastPoseRequest >= poseInterval;
-      const wantHead = wantPose && this.headEnabled;
       if (wantPose) this.lastPoseRequest = now;
       if (now - this.lumT > 500) { this.lumT = now; this.measureLight(); }
       // zoomed in but the hands are gone: every other frame looks at the whole picture again
@@ -358,7 +285,7 @@ export class Vision {
           : createImageBitmap(src);
         void bitmapPromise.then((bitmap) => {
           if (!this.running || this.worker !== worker || this.sentAt !== now) { bitmap.close(); return; }
-          try { worker.postMessage({ type: "frame", bitmap, t: now, pose: wantPose, head: wantHead && this.headEnabled && now >= this.headEnabledAt, roi }, [bitmap]); }
+          try { worker.postMessage({ type: "frame", bitmap, t: now, pose: wantPose, roi }, [bitmap]); }
           catch { bitmap.close(); if (this.sentAt === now && this.worker === worker) this.busy = false; }
         }, () => { if (this.sentAt === now && this.worker === worker) this.busy = false; });
       } else if (this.hand) {
@@ -375,14 +302,12 @@ export class Vision {
         const hr = this.hand.detectForVideo(src, now);
 
         let pose: number[][] | null = null;
-        let head: number[][] | null | undefined;
-        if (wantPose && this.pose) {
-          const L = this.pose.detectForVideo(v, now).landmarks[0];
-          if (L) pose = [11, 12, 13, 14, 15, 16].map((i) => [L[i].x, L[i].y, L[i].visibility ?? 0]);
-          if (wantHead) head = L ? [0, 2, 5, 7, 8].map(i => [L[i].x, L[i].y, L[i].visibility ?? 0]) : null;
-        }
+                  if (wantPose && this.pose) {
+            const L = this.pose.detectForVideo(v, now).landmarks[0];
+            if (L) pose = [11, 12, 13, 14, 15, 16].map((i) => [L[i].x, L[i].y, L[i].visibility ?? 0]);
+          }
         const hands = (hr.landmarks ?? []).map((l) => l.map((q) => [roi.x + q.x * roi.w, roi.y + q.y * roi.h]));
-        this.process({ hands, pose, head, t: now, ms: performance.now() - t0 });
+        this.process({ hands, pose, t: now, ms: performance.now() - t0 });
       }
     }
     // the video is not on the page, where frame callbacks come rarely: poll on animation frames
@@ -483,7 +408,6 @@ export class Vision {
     const s = this.state, now = performance.now();
     const dt = clamp((now - (this.lastT || now)) / 1000, 0.001, 0.2);
     this.lastT = now;
-    if (this.headEnabled && f.t >= this.headEnabledAt && f.head !== undefined) this.updateHead(f.head, now, dt);
     this.fpsN++;
     if (now - this.fpsT > 1000) { s.fps = Math.round((this.fpsN * 1000) / (now - this.fpsT)); this.fpsN = 0; this.fpsT = now; }
     s.latency = s.latency * 0.8 + f.ms * 0.2;
@@ -730,7 +654,6 @@ export class Vision {
   }
 
   calibrate() {
-    this.recenterHead();
     // the middle of the last few frames: one noisy sample must not become "straight ahead"
     const med = this.rawHist.length >= 3 ? [...this.rawHist].sort((a, b) => a - b)[1] : this.state.rawAngle;
     this.center = med;
@@ -749,9 +672,6 @@ export class Vision {
 
   stop() {
     this.running = false;
-    this.headEnabled = false;
-    this.headAt = -Infinity;
-    this.headBase = this.headRaw = null;
     this.busy = false;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.worker?.terminate();

@@ -22,6 +22,14 @@ export function wetBalance(c: Compound, wetness: number) {
   return 1 - 0.16 * w;
 }
 
+// Grip from the rubber's temperature. Cold rubber is hard and greasy, the sweet spot is around
+// 100 °C, and too hot a tyre gives grip away again. The window is wide and the penalty
+// gentle: the car stays driveable on the first lap, but the tyres do warm up and go off.
+export function tireTempGrip(temp: number) {
+  const d = (temp - 100) / 55;
+  return 1 - 0.26 * d * d - (temp > 145 ? (temp - 145) * 0.006 : 0);
+}
+
 // grip multiplier for a compound at a wear level (0 new .. 1 worn, beyond 1 the tyre falls off a cliff)
 export function tireGrip(c: Compound, wear: number) {
   const w = Math.min(1.5, wear);

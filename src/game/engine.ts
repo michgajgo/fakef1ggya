@@ -6,7 +6,8 @@ import { CLOCK_SPEED, WEATHER, applyWeather, fmtClock, makeSky, randomMist, skyA
 import { buildCar, drawDisplay, type CarRig } from "./carModel";
 import { buildWorld, type World } from "./world";
 import { EngineAudio } from "./audio";
-import { TIRES, tireGrip, wetBalance, type Compound } from "./tires";
+import { TIRES, tireGrip, tireTempGrip, wetBalance, type Compound } from "./tires";
+import { Visor } from "./visor";
 import { LEVELS, type Level } from "./settings";
 import { Crew, Debris, Rain, Smoke, Spray, Sparks, Splash } from "./fx";
 import { Ghosts, type RemoteCar } from "./ghosts";
@@ -94,6 +95,7 @@ type Car = {
   started: boolean;
   compound: Compound;
   wear: number;
+  temp: number; // tyre temperature, °C: cold rubber is greasy, too hot rubber lets go
   pit: "none" | "in" | "box" | "out";
   pitT: number;
   pitBox: number;
@@ -167,6 +169,10 @@ export type Hud = {
   drs: { on: boolean; available: boolean; inZone: boolean; gap: number; reason: string };
   tire: Compound;
   wear: number;
+  tireTemp: number; // °C
+  surfaceTemp: number; // °C
+  airTemp: number; // °C
+  gpu: string; // "webgpu" when the visor layer runs on a WebGPU device, else "2d"
   pit: PitHud;
   quality: number;
   message: string;
@@ -221,10 +227,6 @@ export class Race {
   // the game opens on the broadcast T-cam: mounted on the airbox, nose and front tyres in frame.
   // C cycles to the chase, near chase and cockpit views from there.
   cameraMode: CamMode = "tcam";
-  headLookYaw = 0;
-  headLookPitch = 0;
-  private cameraHeadYaw = 0;
-  private cameraHeadPitch = 0;
   audio: EngineAudio | null = null;
 
   private renderer: THREE.WebGLRenderer;
@@ -370,6 +372,11 @@ export class Race {
   private weatherChanges = true;
   private weatherAt = 0;
   private surfaceWater = 0;
+  // real-time track temperature: it follows the sun through the race and cools when it rains
+  surfaceTemp = 30;
+  airTemp = 24;
+  // the water on the helmet visor, drawn over the cockpit view (WebGPU, 2D canvas fallback)
+  private visor: Visor;
   private weatherStage = 0;
   private startsWet = false;
   private radioMessage = "";
@@ -488,6 +495,8 @@ export class Race {
     this.debris = new Debris(this.scene);
     this.smoke = new Smoke(this.scene);
     if (miniCanvas) this.setupMini(miniCanvas);
+    // the visor layer is built before the first resize, which sizes it
+    this.visor = new Visor(canvas.parentElement ?? document.body);
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(canvas);
     this.resize();
@@ -532,7 +541,7 @@ export class Race {
         pace: isPlayer ? this.track.vProfile : this.track.paceProfile(skills[ai]), laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), targetV: 0, latV: 0, react: 0.15 + Math.random() * 0.35,
         lapStart: 0, lastLap: 0, bestLap: Infinity, laps: 0, sectorStart: 0, sector: 0, sectors: ["none", "none", "none"], bestSectors: [Infinity, Infinity, Infinity], sectorTimes: [0, 0, 0],
         finished: 0, rig, wheelRot: 0, dPrev: 0, bump: 0, started: false,
-        compound: isPlayer ? this.opts.tire : this.aiStartTire(), wear: 0, pit: "none", pitT: 0, pitBox: this.track.pit.boxes[team], pitS0: 0, pitD0: 0, pitNext: "medium", pitWant: false, outGrace: 0, stops: 0,
+        compound: isPlayer ? this.opts.tire : this.aiStartTire(), wear: 0, temp: 68, pit: "none", pitT: 0, pitBox: this.track.pit.boxes[team], pitS0: 0, pitD0: 0, pitNext: "medium", pitWant: false, outGrace: 0, stops: 0,
         vd: 0, kYaw: 0, yawKick: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0, vPrev: 0, aLong: 0,
         dmg: { fl: 0, fr: 0, rw: 0 }, broken: { fl: false, fr: false, rw: false }, repair: [], stopTime: 0, dmgSaid: { fl: 0, fr: 0, rw: 0 },
         knockT: { fl: -9, fr: -9, rw: -9 }, knockA: { fl: 0, fr: 0, rw: 0 },
@@ -670,10 +679,6 @@ export class Race {
   setCamera(mode: CamMode) {
     if (!CAM_ORDER.includes(mode)) return;
     this.camInit = false;
-    if (mode !== this.cameraMode) {
-      this.headLookYaw = this.headLookPitch = 0;
-      this.cameraHeadYaw = this.cameraHeadPitch = 0;
-    }
     this.cameraMode = mode;
     this.emitHud();
   }
@@ -712,6 +717,7 @@ export class Race {
     }
     this.lines = Math.min(this.lines, this.lineCap);
     this.renderer.setDrawingBufferSize(w, h, Math.min(dpr, this.lines / h));
+    this.visor.resize(w, h);
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
     if (this.mirrorRT) {
       const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = Math.min(1.5, this.renderer.getPixelRatio());
@@ -893,6 +899,12 @@ export class Race {
 
   private get wetGrip() { return 1 - this.surfaceWater * 0.16; }
   private get wetness() { return this.surfaceWater; }
+  // Hot tarmac gives the rubber a little more bite and a cool night track a little less;
+  // once it is wet the water, not the tarmac's heat, decides the grip. A couple of per cent.
+  private get trackGrip() {
+    const dry = 1 + Math.max(-0.008, Math.min(0.012, (this.surfaceTemp - 30) * 0.0005));
+    return 1 + (dry - 1) * (1 - Math.min(1, this.surfaceWater * 1.5));
+  }
 
   private updateWeather(dt: number) {
     // The same circuit and starting weather give guests the same sequence in race time.
@@ -918,6 +930,12 @@ export class Race {
     const targetRain = this.weatherStage === 1 ? 1 : initialRain && this.weatherStage === 0 ? this.startRain : 0;
     this.rainRate += (targetRain - this.rainRate) * (1 - Math.exp(-dt / 7));
     this.surfaceWater += (this.rainRate - this.surfaceWater) * (1 - Math.exp(-dt / (targetRain ? 24 : 33)));
+    // The tarmac's own temperature: the sun's height heats it through the race, rain cools it, and
+    // it cools faster than it heats (a shower takes the heat out quickly). No extra draw call.
+    const sun = Math.max(0, Math.sin(THREE.MathUtils.degToRad(this.sky.elevation)));
+    this.airTemp = 14 + 16 * (1 - this.sky.dark) - this.rainRate * 3;
+    const surfaceTarget = this.airTemp + sun * 22 - this.rainRate * 14;
+    this.surfaceTemp += (surfaceTarget - this.surfaceTemp) * (1 - Math.exp(-dt / (surfaceTarget < this.surfaceTemp ? 12 : 30)));
     if (this.weatherStage === 2 && this.surfaceWater < 0.20) {
       this.weatherStage = 3;
       this.radio("노면이 말랐어요. 슬릭 타이어로 돌아갈 타이밍이에요.", 0);
@@ -974,6 +992,14 @@ export class Race {
       else this.stepAI(c, dt);
       c.aLong += ((c.v - vBefore) / dt - c.aLong) * Math.min(1, dt * 10);
       if (c.pit === "none") c.wear += (Math.abs(c.v) * dt * this.level.wear * (c.player ? 1 + this.slip * 2.5 : 1)) / TIRES[c.compound].life;
+      // Tyre temperature: work heats the rubber, the airflow and the rain cool it. It moves
+      // toward what the car is asking of it, so a straight cools and a corner warms.
+      if (c.pit === "none") {
+        const asked = this.airTemp + 26 + Math.abs(c.aLong) * 1.1 + this.slip * 70 + Math.min(70, Math.abs(c.v)) * 0.28;
+        const target = asked * (1 - 0.35 * this.wetness) - this.rainRate * 6;
+        const tau = (c.player ? 5.5 : 8) + (Math.abs(c.v) > 30 ? 0 : 6);
+        c.temp += (target - c.temp) * (1 - Math.exp(-dt / tau));
+      } else c.temp += (this.airTemp + 6 - c.temp) * (1 - Math.exp(-dt / 6));
       // laps & sectors
       if (c.s < 0) continue;
       const laps = Math.floor(c.s / L);
@@ -1099,7 +1125,7 @@ export class Race {
       c.v = 0;
       c.pitT += dt;
       if (c.pitT >= c.stopTime) {
-        c.compound = c.pitNext; c.wear = 0; c.stops++; c.pitWant = false;
+        c.compound = c.pitNext; c.wear = 0; c.temp = 78; c.stops++; c.pitWant = false;
         c.rig.band.color.set(TIRES[c.compound].color);
         for (const k of c.repair) { c.dmg[k] = 0; c.broken[k] = false; c.dmgSaid[k] = 0; }
         if (c.player) {
@@ -1312,7 +1338,7 @@ export class Race {
     const edgeD = Math.abs(c.d) - edge;
     const onKerb = !off && edgeD > -0.12 && edgeD < 1.5;
     const surfaceGrip = offRoad ? 0.74 : onKerb ? 0.955 : 1;
-    const tg = tireGrip(c.compound, c.wear);
+    const tg = tireGrip(c.compound, c.wear) * tireTempGrip(c.temp) * this.trackGrip;
     // wet tyres keep their grip as the road gets wet while a slick gives it away
     const tb = wetBalance(c.compound, this.wetness);
     const dg = this.dmgGrip(c);
@@ -1468,7 +1494,7 @@ export class Race {
   private stepAI(c: Car, dt: number) {
     const tr = this.track;
     if (this.raceTime < c.react) return;
-    const traction = Math.sqrt(tireGrip(c.compound, c.wear) * wetBalance(c.compound, this.wetness) * this.dmgGrip(c) * this.wetGrip);
+    const traction = Math.sqrt(tireGrip(c.compound, c.wear) * tireTempGrip(c.temp) * this.trackGrip * wetBalance(c.compound, this.wetness) * this.dmgGrip(c) * this.wetGrip);
     const bend = Math.min(1, Math.abs(tr.sample(tr.raceK, c.s + 12)) * 120);
     const gripPace = 1 + (traction - 1) * (0.25 + 0.65 * bend);
     // the car looks further ahead the faster it goes, so it turns in and brakes like a driver
@@ -1941,8 +1967,6 @@ export class Race {
     // The look follows a head turn within a couple of frames, at a fixed time constant that reads the
     // same at 30 fps and at 144 fps, and it eases back to the middle when the head is lost instead
     // of snapping there. The pitch is a little calmer than the yaw.
-    this.cameraHeadYaw += ((mode === "dash" ? this.headLookYaw : 0) - this.cameraHeadYaw) * (1 - Math.exp(-dt * 33));
-    this.cameraHeadPitch += ((mode === "dash" ? this.headLookPitch : 0) - this.cameraHeadPitch) * (1 - Math.exp(-dt * 26));
     const speedRatio = Math.min(1, Math.abs(p.v) / 90);
     const insideHead = mode === "dash";
     for (const part of p.rig.driver) part.visible = !insideHead || this.orbit;
@@ -1971,11 +1995,7 @@ export class Race {
     } else {
       const [x, y, z, aimHeight, ahead, fov] = onboardMounts[mode as keyof typeof onboardMounts];
       cam.position.copy(root.localToWorld(this.tmpEye.set(x, y, z)));
-      // Change only the gaze direction; the cockpit mount and steering remain independent.
-      const yawLook = insideHead ? this.cameraHeadYaw : 0;
-      const pitchLook = insideHead ? this.cameraHeadPitch : 0;
-      const distance = ahead - z;
-      cam.lookAt(root.localToWorld(this.tmpLook.set(x + Math.sin(yawLook) * distance, aimHeight + Math.tan(pitchLook) * distance, z + Math.cos(yawLook) * distance)));
+      cam.lookAt(root.localToWorld(this.tmpLook.set(x, aimHeight, ahead)));
       cam.near = 0.025;
       // Preserve horizontal cockpit framing on narrow screens without affecting T-cam.
       const dashFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.max(1, 1.35 / Math.max(0.1, cam.aspect))));
@@ -2034,6 +2054,21 @@ export class Race {
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, this.canvas.clientWidth, this.canvas.clientHeight);
     this.renderer.render(this.scene, cam);
+    // The visor is ahead of the lens: it is drawn over the finished frame, never into the scene.
+    this.visor.draw(mode === "dash", dt, this.rainRate, Math.abs(this.player.v));
+    if (this.audio) {
+      cam.getWorldDirection(this.tmpLook);
+      const near = this.cars
+        .filter((c) => c !== this.player && c.pit === "none")
+        .map((c) => {
+          const o = c.rig.root.position;
+          const dx = o.x - cam.position.x, dy = o.y - cam.position.y, dz = o.z - cam.position.z;
+          return { x: o.x, y: o.y, z: o.z, speed: Math.abs(c.v), throttle: Math.min(1, Math.abs(c.v) / 60), d: dx * dx + dy * dy + dz * dz };
+        })
+        .sort((a, b) => a.d - b.d)
+        .slice(0, 3);
+      this.audio.placeRivals(near, cam.position.x, cam.position.y, cam.position.z, this.tmpLook.x, this.tmpLook.z);
+    }
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
     if (showMirror) this.renderMirror(root, fwd, refreshMirror, shadowNow);
     // night: the floodlights, the boards and the wet road bloom harder, which is what makes a
@@ -2192,6 +2227,10 @@ export class Race {
       recommendation: this.tireFor(this.opts.laps * this.track.length - p.s),
       radio: performance.now() < this.radioUntil ? this.radioMessage : "",
       dark: this.sky.dark,
+      tireTemp: Math.round(p.temp),
+      surfaceTemp: Math.round(this.surfaceTemp * 10) / 10,
+      airTemp: Math.round(this.airTemp * 10) / 10,
+      gpu: this.visor.mode,
     });
   }
 
@@ -2200,6 +2239,7 @@ export class Race {
     cancelAnimationFrame(this.raf);
     document.removeEventListener("visibilitychange", this.resetFrameClock);
     this.resizeObs.disconnect();
+    this.visor.dispose();
     this.world.dispose();
     this.smoke.dispose();
     this.sparks.dispose();

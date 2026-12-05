@@ -94,7 +94,6 @@ self.onmessage = async (e) => {
         const L = pr.landmarks && pr.landmarks[0];
         if (L) out.pose = [11, 12, 13, 14, 15, 16].map((i) => [L[i].x, L[i].y, L[i].visibility || 0]);
         // Reuse pose landmarks; no second model or camera stream.
-        if (m.head) out.head = L ? [0, 2, 5, 7, 8].map(i => [L[i].x, L[i].y, L[i].visibility ?? 0]) : null;
       }
     } catch (err) {
       out.error = String(err);

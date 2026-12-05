@@ -39,6 +39,9 @@ export class EngineAudio {
   // parameter automation runs at 60 Hz: scheduling every AudioParam at 120 fps was enough
   // main-thread audio work to make phones stutter
   private lastCtl = -1;
+  // The nearest cars are heard in space too. Each has its own HRTF panner, so a car on the left
+  // is heard on the left and one fifty metres back arrives quieter and behind the driver.
+  private rivals: { o: OscillatorNode; f: BiquadFilterNode; g: GainNode; p: PannerNode }[] = [];
 
   constructor() {
     // the browser's default buffer: asking for the smallest one made a busy tablet underrun
@@ -48,6 +51,17 @@ export class EngineAudio {
     // the mix sits close to full scale: the old 0.6 (and the 0.55 set by level()) left the car
     // so quiet on a phone speaker that it sounded like the race had no sound at all
     this.master.gain.value = 0.9;
+    for (let i = 0; i < 3; i++) {
+      const o = ctx.createOscillator(); o.type = "sawtooth"; o.frequency.value = 90;
+      const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 900; f.Q.value = 2.5;
+      const g = ctx.createGain(); g.gain.value = 0;
+      const p = ctx.createPanner();
+      p.panningModel = "HRTF"; p.distanceModel = "inverse";
+      p.refDistance = 8; p.maxDistance = 180; p.rolloffFactor = 1.3;
+      o.connect(f).connect(g).connect(p).connect(this.master);
+      o.start();
+      this.rivals.push({ o, f, g, p });
+    }
     // A gentle glue, not a wall. The old -12 dB / 8:1 limiter was working on almost every
     // sample, which pumped the mix and took the edge off the exhaust. This catches the peaks
     // where several sounds land together; a soft ceiling catches whatever is left.
@@ -149,6 +163,32 @@ export class EngineAudio {
   }
 
   resume() { this.wantRun = true; if (this.ctx.state !== "running") this.ctx.resume().catch(() => {}); }
+
+  // Positions in world metres, the listener at the cockpit camera and its forward direction on
+  // the ground plane. The browser's panner does the direction and the distance law for us.
+  placeRivals(list: { x: number; y: number; z: number; speed: number; throttle: number }[], x: number, y: number, z: number, fx: number, fz: number) {
+    const t = this.ctx.currentTime;
+    const l = this.ctx.listener;
+    if (l.positionX) {
+      l.positionX.setTargetAtTime(x, t, 0.02); l.positionY.setTargetAtTime(y, t, 0.02); l.positionZ.setTargetAtTime(z, t, 0.02);
+      l.forwardX.setTargetAtTime(fx, t, 0.02); l.forwardY.setTargetAtTime(0, t, 0.02); l.forwardZ.setTargetAtTime(fz, t, 0.02);
+      l.upX.value = 0; l.upY.value = 1; l.upZ.value = 0;
+    } else {
+      l.setPosition(x, y, z); l.setOrientation(fx, 0, fz, 0, 1, 0);
+    }
+    this.rivals.forEach((v, i) => {
+      const c = list[i];
+      if (!c) { v.g.gain.setTargetAtTime(0, t, 0.12); return; }
+      if (v.p.positionX) {
+        v.p.positionX.setTargetAtTime(c.x, t, 0.02); v.p.positionY.setTargetAtTime(c.y, t, 0.02); v.p.positionZ.setTargetAtTime(c.z, t, 0.02);
+      } else v.p.setPosition(c.x, c.y, c.z);
+      const dx = c.x - x, dy = c.y - y, dz = c.z - z;
+      const d = Math.max(6, Math.hypot(dx, dy, dz));
+      v.o.frequency.setTargetAtTime(52 + c.speed * 2.4 + c.throttle * 46, t, 0.06);
+      v.f.frequency.setTargetAtTime(420 + c.throttle * 2100 + c.speed * 7, t, 0.08);
+      v.g.gain.setTargetAtTime(0.085 * Math.min(1, 16 / d) * (0.35 + 0.65 * c.throttle), t, 0.09);
+    });
+  }
 
   update(rpm: number, throttle: number, speed: number, slip: number, crowd: number, brake: number, wetness: number) {
     const t = this.ctx.currentTime;

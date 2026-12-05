@@ -1,9 +1,10 @@
 // Static camera framing regression. Does not replace browser/device testing.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-const engine = readFileSync(new URL("../src/game/engine.ts", import.meta.url), "utf8");
-const model = readFileSync(new URL("../src/game/carModel.ts", import.meta.url), "utf8");
-const vision = readFileSync(new URL("../src/game/vision.ts", import.meta.url), "utf8");
+const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+const engine = read("../src/game/engine.ts");
+const model = read("../src/game/carModel.ts");
+const vision = read("../src/game/vision.ts");
 const mount = engine.match(/dash: \[([^\]]+)\]/);
 assert.ok(mount, "dash mount exists");
 const [x, y, z, aimY, ahead, fov] = mount[1].split(",").map(Number);
@@ -34,29 +35,28 @@ assert.ok(engine.includes("shadowNow - this.miniT >= 50"), "mini map has fixed r
 assert.ok(engine.includes("this.stepSeconds = 1 / 500"), "preserve 500 Hz physics");
 console.log("native 240 Hz scheduling static checks passed");
 
-const worker = readFileSync(new URL("../public/mediapipe/vision-worker.js", import.meta.url), "utf8");
-const racePage = readFileSync(new URL("../src/pages/Race.tsx", import.meta.url), "utf8");
-assert.ok(worker.includes("out.head = L ? [0, 2, 5, 7, 8]"), "head samples reuse pose landmarks in worker");
-assert.ok(vision.includes("head = L ? [0, 2, 5, 7, 8]"), "main-thread fallback has head samples");
-assert.ok(vision.includes("now - this.headAt < 450"), "stale head samples recenter");
-assert.ok(vision.includes("this.recenterHead();"), "existing grip calibration also centers gaze");
-assert.ok(engine.includes('mode === "dash" ? this.headLookYaw : 0'), "head tracking limited to dashboard");
-assert.ok(racePage.includes('control === "camera" && r.cameraMode === "dash"'), "head tracking independent of keyboard");
-console.log("head tracking static regression passed");
+const worker = read("../public/mediapipe/vision-worker.js");
+const racePage = read("../src/pages/Race.tsx");
+// Face-direction tracking was removed completely: nothing may look for it again.
+assert.ok(!worker.includes("head"), "the vision worker no longer exports head samples");
+assert.ok(!vision.includes("recenterHead") && !vision.includes("headEnabled"), "the tracker no longer tracks the head");
+assert.ok(!engine.includes("headLook") && !engine.includes("cameraHead"), "the camera no longer turns with the head");
+assert.ok(!racePage.includes("headTracking"), "the race screen has no head-tracking switch");
+console.log("head tracking removal checks passed");
 
-assert.ok(worker.includes("if (m.head) out.head"), "worker exports head landmarks only on request");
-assert.ok(vision.includes("const wantHead = wantPose && this.headEnabled"), "head extraction only while enabled");
-assert.ok(vision.includes("f.t >= this.headEnabledAt"), "reject stale head samples across view changes");
-assert.ok(vision.includes("if (wantHead) head = L ?"), "main fallback also gates head extraction");
-assert.ok(engine.includes("this.cameraHeadYaw = this.cameraHeadPitch = 0;"), "reset view smoothing when camera changes");
-console.log("dashboard-only head tracking checks passed");
-
-// Fast, smooth face-direction look: static policy checks, not a camera test.
-assert.ok(vision.includes("this.headYawF.filter(raw.yaw, now)"), "the head yaw passes a one-euro filter");
-assert.ok(vision.includes("squash(yaw, 0.012)"), "the look leaves a softly ramped dead zone");
-assert.ok(vision.includes("this.headBase.yaw + yaw * k"), "the resting head posture drifts to straight ahead");
-assert.ok(engine.includes("1 - Math.exp(-dt * 33)"), "the cockpit look settles within a couple of frames");
-assert.ok(engine.includes("Math.max(1400, Math.min(2600"), "the picture starts at 1400-2600 lines");
-const postfx = readFileSync(new URL("../src/game/postfx.ts", import.meta.url), "utf8");
-assert.ok(postfx.includes("sqrt(clamp(min(mn, 1.0 - mx)"), "the grade sharpens adaptively, not with a fixed unsharp");
-console.log("face-direction smoothing and picture checks passed");
+// Visor water, drifting clouds, live temperatures, 3D rivals and the WebGPU visor pass.
+const world = read("../src/game/world.ts");
+const visor = read("../src/game/visor.ts");
+const webgpu = read("../src/game/webgpu.ts");
+const audio = read("../src/game/audio.ts");
+const tires = read("../src/game/tires.ts");
+assert.ok(visor.includes("@fragment") && visor.includes("WGSL"), "the visor water is a WGSL pass");
+assert.ok(visor.includes('getContext("2d")'), "the visor falls back to the 2D canvas without WebGPU");
+assert.ok(webgpu.includes("requestAdapter") && webgpu.includes("requestDevice"), "a WebGPU device is requested defensively");
+assert.ok(engine.includes("new Visor(") && engine.includes("this.visor.draw("), "the cockpit draws the visor layer");
+assert.ok(world.includes("clouds.rotation.y += dt * 0.0026"), "the cloud deck drifts");
+assert.ok(engine.includes("this.surfaceTemp +=") && engine.includes("surfaceTemp: Math.round"), "track temperature is live and on the HUD");
+assert.ok(tires.includes("tireTempGrip") && engine.includes("tireTempGrip(c.temp)") && engine.includes("c.temp +="), "tyre temperature feeds grip");
+assert.ok(audio.includes("createPanner()") && audio.includes("placeRivals("), "rivals are placed in 3D around the driver");
+assert.ok(engine.includes("this.audio.placeRivals("), "the engine feeds the panners every frame");
+console.log("visor, clouds, temperature and spatial audio checks passed");
