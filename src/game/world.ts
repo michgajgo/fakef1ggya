@@ -30,7 +30,7 @@ function fadeGuide(mat: THREE.MeshBasicMaterial, focus: GuideUniform, clock: Gui
         float guideD = length( vGuideP.xz - uGuideFocus.xz );
         gl_FragColor.a *= smoothstep( 5.5, 21.0, guideD ) * ( 0.84 + 0.16 * sin( guideD * 0.55 - uGuideTime * 5.0 ) );`);
   };
-  mat.customProgramCacheKey = () => "guide-fade-v1";
+  mat.customProgramCacheKey = () => "guide-fade-v2";
   mat.needsUpdate = true;
   return mat;
 }
