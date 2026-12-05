@@ -1011,7 +1011,15 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
       if (!root.parent || !(source instanceof THREE.Mesh)) return;
       scene.updateMatrixWorld(true);
       const geometry = source.geometry.clone().applyMatrix4(source.matrixWorld);
-      geometry.center().scale(0.0085, 0.0085, 0.0085).translate(0, 0.006, 0.004);
+      // Normalize imported wheel to the existing control/display rig in metres, not an
+      // arbitrary source-unit multiplier. A corrupt asset keeps the complete procedural fallback.
+      geometry.computeBoundingBox();
+      const bounds = geometry.boundingBox;
+      if (!bounds) { geometry.dispose(); return; }
+      const size = bounds.getSize(new THREE.Vector3());
+      if (![size.x, size.y, size.z].every(Number.isFinite) || size.x <= 0 || size.y <= 0) { geometry.dispose(); return; }
+      const scale = Math.min(0.36 / size.x, 0.205 / size.y);
+      geometry.center().scale(scale, scale, scale).translate(0, 0.006, 0.004);
       add(spin, geometry, m.carbon, false);
       originalFace.visible = false;
       originalGrips.visible = false;

@@ -41,7 +41,8 @@ const chaseMounts = {
 const onboardMounts = {
   // local left, height, forward, aim height, aim distance, vertical FOV
   tcam: [0, 1.42, -0.50, 0.40, 6.8, 66],
-  dash: [0, 0.85, 0.24, -0.40, 6.5, 58],
+  // Driver eye behind and above the wheel, not a close-up of the LCD. Keep the road and halo visible.
+  dash: [0, 0.955, 0.055, 0.17, 6.5, 53],
 } as const;
 export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts;
 export const CAM_NAMES: Record<CamMode, string> = {
@@ -697,10 +698,11 @@ export class Race {
       // one step if the machine really cannot hold it
       this.lines = this.opts.perf ? Math.min(this.lineCap, 900) : this.lineCap;
     }
+    this.lines = Math.min(this.lines, this.lineCap);
     this.renderer.setDrawingBufferSize(w, h, Math.min(dpr, this.lines / h));
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
     if (this.mirrorRT) {
-      const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = this.renderer.getPixelRatio();
+      const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = Math.min(1.5, this.renderer.getPixelRatio());
       this.mirrorRT.setSize(Math.max(64, Math.round(mw * pr)), Math.max(16, Math.round(mh * pr)));
     }
 
@@ -779,6 +781,7 @@ export class Race {
         // A drop reallocates the whole drawing buffer, which is a visible flash. It is worth it
         // only for a machine that is clearly failing, so the dip must last five seconds and the
         // picture cannot climb back for a while after it.
+        // Give the cached shadow/mirror budgets time to settle before reducing main resolution.
         if (this.slowT >= 5) {
           this.slowT = 0;
           this.stableSeconds = 0;
@@ -1953,7 +1956,9 @@ export class Race {
       cam.position.copy(root.localToWorld(this.tmpEye.set(x, y, z)));
       cam.lookAt(root.localToWorld(this.tmpLook.set(0, aimHeight, ahead)));
       cam.near = 0.025;
-      cam.fov = fov + speedRatio * (insideHead ? 0 : 4);
+      // Preserve horizontal cockpit framing on narrow screens without affecting T-cam.
+      const dashFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.max(1, 1.35 / Math.max(0.1, cam.aspect))));
+      cam.fov = insideHead ? Math.min(85, dashFov) : fov + speedRatio * 4;
       this.camInit = false;
       if (p.rig.display && performance.now() - this.displayT > 66) {
         this.displayT = performance.now();
@@ -1986,11 +1991,16 @@ export class Race {
     this.renderer.toneMappingExposure = this.sky.exposure;
     // The mirror uses the main view's shadow map. Only the primary render refreshes it.
     // Count scheduled renders rather than raw RAF callbacks (which may be skipped at 144 Hz).
-    const shadowHz = this.opts.perf || this.workMs > 10.5 ? 40 : 60;
+    // Spend the frame budget on the primary view first; cached auxiliary passes do not lower
+    // main-view resolution, remove lighting, or change simulation/input timing.
+    const displayHz = Math.min(120, Math.max(60, 1000 / this.refreshMs));
+    const pressured = this.slowT >= 0.75 || this.workMs > 1000 / displayHz * 0.92;
+    const severe = this.fps > 0 && this.fps < 52;
+    const shadowHz = severe ? 24 : this.opts.perf || pressured ? 30 : 60;
     const shadowNow = performance.now();
     this.renderer.shadowMap.autoUpdate = false;
     const showMirror = hasMirror(mode);
-    const mirrorHz = this.fps > 0 && this.fps < 70 ? 20 : 30;
+    const mirrorHz = severe ? 12 : pressured || this.opts.perf ? 20 : 30;
     const refreshMirror = showMirror && shadowNow - this.mirrorTime >= 1000 / mirrorHz - 0.5;
     const shadowAge = shadowNow - this.shadowAt;
     const shadowInterval = 1000 / shadowHz;

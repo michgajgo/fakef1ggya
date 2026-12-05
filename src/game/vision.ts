@@ -208,9 +208,17 @@ export class Vision {
       const timer = setTimeout(() => { w.terminate(); resolve(false); }, 90000);
       w.onmessage = (e) => {
         const m = e.data;
-        if (m.type === "ready") { clearTimeout(timer); this.worker = w; this.delegate = m.delegate; this.state.mode = "worker"; resolve(true); }
+        if (m.type === "ready") { clearTimeout(timer); if (this.worker && this.worker !== w) this.busy = false; this.worker = w; this.delegate = m.delegate; this.state.mode = "worker"; resolve(true); }
         else if (m.type === "error") { clearTimeout(timer); w.terminate(); resolve(false); }
-        else if (m.type === "result") { this.busy = false; this.got++; this.checkSpeed(); if (m.error) console.warn("vision:", m.error); else this.process(m as Frame); }
+        else if (m.type === "result") {
+          // Ignore late results after a timeout, delegate switch or stopped camera. Never let an
+          // old inference clear the busy flag of the newer frame or steer the car backwards in time.
+          if (!this.running || w !== this.worker || m.t !== this.sentAt) return;
+          this.busy = false;
+          this.got++;
+          if (m.error) console.warn("vision:", m.error); else this.process(m as Frame);
+          this.checkSpeed();
+        }
       };
       w.onerror = () => { clearTimeout(timer); w.terminate(); resolve(false); };
       w.postMessage({ type: "init", base: new URL(BASE, location.href).href, cdn: MODEL_CDN, prefer: this.prefer });
@@ -254,7 +262,10 @@ export class Vision {
     if (v.readyState >= 2 && v.currentTime !== this.lastVideoTime && !this.busy) {
       this.lastVideoTime = v.currentTime;
       this.frame++;
-      const wantPose = now - this.lastPoseRequest >= (this.state.hands < 2 ? 60 : 110);
+      // Hands drive steering; body pose only needs to keep the shoulder reference current.
+      // Keep the faster recovery cadence when tracking is lost or only one hand is visible.
+      const poseInterval = this.state.hands < 2 ? 60 : this.zoomed ? 120 : 180;
+      const wantPose = now - this.lastPoseRequest >= poseInterval;
       if (wantPose) this.lastPoseRequest = now;
       if (now - this.lumT > 500) { this.lumT = now; this.measureLight(); }
       // zoomed in but the hands are gone: every other frame looks at the whole picture again
@@ -264,10 +275,20 @@ export class Vision {
         this.busy = true;
         this.sent++;
         this.sentAt = now;
-        createImageBitmap(this.boosted(v)).then(
-          (bitmap) => this.worker!.postMessage({ type: "frame", bitmap, t: now, pose: wantPose, roi }, [bitmap]),
-          () => { this.busy = false; },
-        );
+        const worker = this.worker;
+        const src = this.boosted(v);
+        // Keep the full 720p capture for small/lost hands and difficult lighting. For already
+        // stable, sufficiently large hands, reduce transfer/inference pixels only under load.
+        const reduce = this.state.hands === 2 && this.state.quality.light === "ok" &&
+          this.state.quality.distance === "near" && !this.zoomed && this.state.latency > 25 && v.videoWidth > 960;
+        const bitmapPromise = reduce
+          ? createImageBitmap(src, { resizeWidth: 960, resizeHeight: Math.max(1, Math.round(v.videoHeight * 960 / v.videoWidth)), resizeQuality: "low" }).catch(() => createImageBitmap(src))
+          : createImageBitmap(src);
+        void bitmapPromise.then((bitmap) => {
+          if (!this.running || this.worker !== worker || this.sentAt !== now) { bitmap.close(); return; }
+          try { worker.postMessage({ type: "frame", bitmap, t: now, pose: wantPose, roi }, [bitmap]); }
+          catch { bitmap.close(); if (this.sentAt === now && this.worker === worker) this.busy = false; }
+        }, () => { if (this.sentAt === now && this.worker === worker) this.busy = false; });
       } else if (this.hand) {
         const t0 = performance.now();
         let src: HTMLVideoElement | HTMLCanvasElement = this.boosted(v);
@@ -652,6 +673,7 @@ export class Vision {
 
   stop() {
     this.running = false;
+    this.busy = false;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.worker?.terminate();
     this.hand?.close();
