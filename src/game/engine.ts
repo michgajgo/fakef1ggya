@@ -41,7 +41,7 @@ const chaseMounts = {
 const onboardMounts = {
   // local left, height, forward, aim height, aim distance, vertical FOV
   tcam: [0, 1.42, -0.50, 0.40, 6.8, 66],
-  dash: [0, 1.11, 0.10, 0.94, 9, 67],
+  dash: [0, 0.98, 0.10, -0.94, 9, 46],
 } as const;
 export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts;
 export const CAM_NAMES: Record<CamMode, string> = {
@@ -1927,9 +1927,8 @@ export class Race {
     const speedRatio = Math.min(1, Math.abs(p.v) / 90);
     const insideHead = mode === "dash";
     for (const part of p.rig.driver) part.visible = !insideHead || this.orbit;
-    p.rig.halo.visible = !insideHead || this.orbit;
+    p.rig.halo.visible = true;
     p.rig.wheel.visible = true;
-    p.rig.wheel.scale.setScalar(insideHead && !this.orbit ? 0.85 : 1);
     if (this.orbit) {
       const qa = this.orbitAng;
       this.orbitA = qa !== null && Number.isFinite(Number(qa)) ? Number(qa) : this.orbitA + dt * 0.25;
@@ -1954,7 +1953,7 @@ export class Race {
       cam.position.copy(root.localToWorld(this.tmpEye.set(x, y, z)));
       cam.lookAt(root.localToWorld(this.tmpLook.set(0, aimHeight, ahead)));
       cam.near = 0.025;
-      cam.fov = fov + speedRatio * 4;
+      cam.fov = fov + speedRatio * (insideHead ? 0 : 4);
       this.camInit = false;
       if (p.rig.display && performance.now() - this.displayT > 66) {
         this.displayT = performance.now();
