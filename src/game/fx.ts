@@ -376,18 +376,26 @@ export class Debris {
       if (d.life <= 0) { this.scene.remove(d.o); this.items.splice(i, 1); continue; }
       const resting = d.v.lengthSq() < 0.01 && d.o.position.y <= d.ground + 0.06;
       if (resting) continue;
-      d.v.y -= 9.8 * dt;
-      d.o.position.addScaledVector(d.v, dt);
-      d.o.rotation.x += d.w.x * dt; d.o.rotation.y += d.w.y * dt; d.o.rotation.z += d.w.z * dt;
-      if (d.o.position.y < d.ground + 0.05) {
-        d.o.position.y = d.ground + 0.05;
-        d.v.y = Math.abs(d.v.y) > 1.5 ? -d.v.y * 0.3 : 0;
-        // carbon on asphalt slides and stops quickly
-        const f = Math.exp(-dt * 6);
-        d.v.x *= f; d.v.z *= f;
-        d.w.multiplyScalar(Math.exp(-dt * 8));
-        d.o.rotation.x += (0 - d.o.rotation.x) * Math.min(1, dt * 6);
-        d.o.rotation.z += (0 - d.o.rotation.z) * Math.min(1, dt * 6);
+      // Substep debris independently of display refresh; keep the existing bounded object pool.
+      const sub = Math.max(1, Math.min(16, Math.ceil(dt / 0.008)));
+      const h = dt / sub;
+      for (let k = 0; k < sub; k++) {
+        d.v.y -= 9.81 * h;
+        const drag = Math.exp(-0.18 * h);
+        d.v.x *= drag; d.v.z *= drag;
+        d.o.position.addScaledVector(d.v, h);
+        d.o.rotation.x += d.w.x * h; d.o.rotation.y += d.w.y * h; d.o.rotation.z += d.w.z * h;
+        if (d.o.position.y <= d.ground + 0.05) {
+          d.o.position.y = d.ground + 0.05;
+          const impact = Math.max(0, -d.v.y);
+          d.v.y = impact > 1.1 ? impact * 0.27 : 0;
+          const speed = Math.hypot(d.v.x, d.v.z);
+          const friction = Math.max(0, speed - (0.55 * 9.81 * h + impact * 0.16)) / Math.max(speed, 0.0001);
+          d.v.x *= friction; d.v.z *= friction;
+          d.w.multiplyScalar(Math.exp(-h * 5 - impact * 0.09));
+          d.o.rotation.x *= Math.exp(-h * 5);
+          d.o.rotation.z *= Math.exp(-h * 5);
+        }
       }
     }
   }
