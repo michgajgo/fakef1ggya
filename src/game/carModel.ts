@@ -1074,14 +1074,20 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     const haloPart = get("halo");
     if (haloPart) halo.add(haloPart.clone());
     for (const name of ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]) {
-      const src = get(name);
-      if (!src) continue;
-      const p = src.position;
+      const tyre = get(name + "_tyre"), rim = get(name + "_rim");
+      const anchor = tyre ?? rim;
+      if (!anchor) continue;
+      const p = anchor.position;
       const idx = WHEELS.findIndex((w) => Math.sign(w.x) === Math.sign(p.x) && Math.sign(w.z) === Math.sign(p.z));
       if (idx < 0) continue;
-      const mesh = src.clone();
-      mesh.position.set(p.x - WHEELS[idx].x, 0, p.z - WHEELS[idx].z);
-      wheels[idx].add(mesh);
+      for (const part of [tyre, rim]) {
+        if (!part) continue;
+        const mesh = part.clone();
+        mesh.position.set(p.x - WHEELS[idx].x, 0, p.z - WHEELS[idx].z);
+        if (mesh.material instanceof THREE.MeshStandardMaterial) mesh.material.side = THREE.DoubleSide;
+        wheels[idx].add(mesh);
+        casters.push(mesh);
+      }
     }
   };
   void loadF1Models().then(({ hi, lo }) => applyF1(player ? hi : lo)).catch(() => {});
