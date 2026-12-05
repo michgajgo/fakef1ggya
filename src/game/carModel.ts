@@ -1045,7 +1045,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     const get = (name: string) => source.getObjectByName(name) as THREE.Mesh | null;
     const nose = get("body_nose"), paint = get("body_paint"), carbon = get("body_carbon");
     const accent = get("body_accent"), glass = get("body_glass"), steel = get("body_steel"), led = get("body_led");
-    if (!nose || !paint || !carbon || !accent) return;
+    if (!nose || !paint || !carbon) return;
     shell.visible = false;
     haloMesh.visible = false;
     for (const t of tireMeshes) t.visible = false;
