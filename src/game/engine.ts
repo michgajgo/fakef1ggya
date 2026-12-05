@@ -10,6 +10,7 @@ import { TIRES, tireGrip, tireTempGrip, wetBalance, type Compound } from "./tire
 import { Visor } from "./visor";
 import { LEVELS, type Level } from "./settings";
 import { Crew, Debris, Rain, Smoke, Spray, Sparks, Splash } from "./fx";
+import { setTailLights } from "./wetshader";
 import { Ghosts, type RemoteCar } from "./ghosts";
 
 export type RaceOptions = {
@@ -117,6 +118,7 @@ type Car = {
   broken: Record<Part, boolean>;
   repair: Part[]; // parts changed at this stop
   stopTime: number;
+  pitFault: number; // seconds lost in this stop to a bound wheel gun or a wing that would not sit
   dmgSaid: Record<Part, number>; // how bad it was when the engineer last spoke
   knockT: Record<Part, number>; // one impact spans many physics steps: count it once
   knockA: Record<Part, number>;
@@ -354,6 +356,10 @@ export class Race {
   private orbitAng = new URLSearchParams(location.search).get("ang");
 
   private crew: Crew;
+  // the four rear lights nearest the player, handed to the wet-road shader each frame
+  private tailCars: (Car | null)[] = [null, null, null, null];
+  private tailDist = [Infinity, Infinity, Infinity, Infinity];
+  private tailPts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   private ghosts: Ghosts;
   private debris: Debris;
   private smoke: Smoke;
@@ -543,7 +549,7 @@ export class Race {
         finished: 0, rig, wheelRot: 0, dPrev: 0, bump: 0, started: false,
         compound: isPlayer ? this.opts.tire : this.aiStartTire(), wear: 0, temp: 68, pit: "none", pitT: 0, pitBox: this.track.pit.boxes[team], pitS0: 0, pitD0: 0, pitNext: "medium", pitWant: false, outGrace: 0, stops: 0,
         vd: 0, kYaw: 0, yawKick: 0, pitch: 0, pitchV: 0, roll: 0, rollV: 0, vPrev: 0, aLong: 0,
-        dmg: { fl: 0, fr: 0, rw: 0 }, broken: { fl: false, fr: false, rw: false }, repair: [], stopTime: 0, dmgSaid: { fl: 0, fr: 0, rw: 0 },
+        dmg: { fl: 0, fr: 0, rw: 0 }, broken: { fl: false, fr: false, rw: false }, repair: [], stopTime: 0, pitFault: 0, dmgSaid: { fl: 0, fr: 0, rw: 0 },
         knockT: { fl: -9, fr: -9, rw: -9 }, knockA: { fl: 0, fr: 0, rw: 0 },
       };
       c.dPrev = c.d;
@@ -1078,7 +1084,14 @@ export class Race {
     c.repair = this.needsRepair(c);
     // 정지 시간 2~4초: 타이어 교체만 2.0초, 파손 수리는 손상도에 따라 2.4~4.0초.
     const hurt = Math.max(0, ...(["fl", "fr", "rw"] as Part[]).map((k) => (c.broken[k] ? 1 : Math.min(1, c.dmg[k]))));
-    c.stopTime = c.repair.length ? Math.min(4, 2.4 + 1.6 * hurt) : 2.0;
+    // A stop is a group of people under time pressure, so it is not always clean. Now and then a
+    // wheel gun binds or a wing will not sit first time, and the car loses a second or two. The
+    // crew's animation runs long with the timer, so the mistake is seen as well as heard.
+    const fumble = Math.random() < (c.repair.length ? 0.2 : c.player ? 0.18 : 0.12)
+      ? (c.repair.length ? 0.7 : 0.8) + Math.random() * (c.repair.length ? 0.9 : 1.2)
+      : 0;
+    c.pitFault = fumble;
+    c.stopTime = (c.repair.length ? Math.min(4, 2.4 + 1.6 * hurt) : 2.0) + fumble;
     if (c.player) { this.pitRequest = false; this.say(`${TEAMS[c.team].name} · ${c.team + 1}번 박스로 진입`); }
   }
 
@@ -1125,16 +1138,21 @@ export class Race {
       c.v = 0;
       c.pitT += dt;
       if (c.pitT >= c.stopTime) {
+        const wasRepair = c.repair.length > 0;
+        const late = c.pitFault > 0.05 ? c.pitFault : 0;
         c.compound = c.pitNext; c.wear = 0; c.temp = 78; c.stops++; c.pitWant = false;
         c.rig.band.color.set(TIRES[c.compound].color);
         for (const k of c.repair) { c.dmg[k] = 0; c.broken[k] = false; c.dmgSaid[k] = 0; }
         if (c.player) {
-          this.say(`${TIRES[c.compound].name}${c.repair.length ? " · 수리" : ""} 완료 · 출발!`);
-          this.radio(c.repair.length ? "새 윙 달았어요. 가, 가, 가!" : "타이어 끝, 가, 가!", 0);
+          this.say(`${TIRES[c.compound].name}${wasRepair ? " · 수리" : ""} 완료${late ? ` · 실수 +${late.toFixed(1)}초` : ""} · 출발!`);
+          this.radio(late
+            ? `죄송해요, ${wasRepair ? "프론트 윙이" : "휠건이"} 걸려서 ${late.toFixed(1)}초 잃었어요. 가세요!`
+            : wasRepair ? "새 윙 달았어요. 가, 가, 가!" : "타이어 끝, 가, 가!", 0);
           this.wearSaid = false;
           this.dmgBoxSaid = false;
         }
         c.repair = [];
+        c.pitFault = 0;
         c.pit = "out"; c.pitT = 0;
       }
     } else {
@@ -1202,6 +1220,12 @@ export class Race {
     const need = Math.abs(P.side * dGoal - c.d) / Math.max(0.3, mergeLeft / Math.max(c.v, 6));
     const rate = Math.max(1.5 + c.v * 0.12, Math.min(c.pit === "out" ? 6 : 14, need));
     if (!blockedOut) c.d += Math.max(-rate * dt, Math.min(rate * dt, P.side * dGoal - c.d));
+    // A car in the pit lane is on rails: whatever the call was and however hard the merge had to
+    // be, it can never reach the pit wall on one side or the garage shutters on the other. This is
+    // what makes a stop collision-free even when the driver swerves at the last metre.
+    const laneIn = P.dWall + 1.0, laneOut = P.dOuter - 1.8;
+    if (P.side > 0) c.d = Math.min(laneOut, Math.max(laneIn, c.d));
+    else c.d = Math.max(-laneOut, Math.min(-laneIn, c.d));
     const travel = c.pit === "in" ? Math.min(c.v * dt, Math.max(0, toBox)) : c.v * dt;
     c.s += travel;
     if (c.pit === "in" && toBox <= travel + 1e-6) {
@@ -1620,6 +1644,9 @@ export class Race {
       const A = cars[a], B = cars[b];
       // cars in the pit lane only meet each other
       if ((A.pit !== "none") !== (B.pit !== "none")) continue;
+      // and a car stopped in its box is untouchable: the crew is around it, and a shove there
+      // would push it through the garage instead of onto the track
+      if (A.pit === "box" || B.pit === "box") continue;
       // 합류를 막 마친 차는 잠깐 접촉 판정에서 빠진다: 레인을 벗어나는 순간 뒤에서 오던 차가
       // 그대로 받아 버려 차가 돌고 꿈틀거리던 문제. 벽·트랙 이탈 판정은 그대로다.
       if (A.outGrace > 0 || B.outGrace > 0) continue;
@@ -1829,6 +1856,14 @@ export class Race {
       c.roll = Math.max(-0.08, Math.min(0.08, c.roll));
       c.pitch = Math.max(-0.06, Math.min(0.06, c.pitch));
       const b = c.rig.body;
+      // the jacks lift the car off its wheels during a stop, and set it back down as it leaves
+      const stopProgress = c.pit === "box" ? Math.min(1, c.pitT / Math.max(0.6, c.stopTime)) : 0;
+      const stopLift = c.pit === "box"
+        ? Math.min(0.10, Math.max(0, c.pitT - 0.16) * 0.8) * Math.min(1, Math.max(0, (c.stopTime - c.pitT) * 3))
+        : 0;
+      // for the middle of the stop the wheels are off the hubs, exactly as the tyre men lift the
+      // old set away and bring the new one in; the crew animation uses the same progress window
+      const wheelsOff = c.pit === "box" && stopProgress > 0.2 && stopProgress < 0.5;
       b.rotation.x = c.pitch;
       b.rotation.z = c.roll;
       // kerb rumble: only while actually moving, and as a slow soft rock instead of the old
@@ -1836,9 +1871,9 @@ export class Race {
       // Suspension: the sprung body rides on its own spring, so a kerb or a hit makes it heave
       // and settle instead of snapping to a new height.
       c.heave = Math.max(-0.035, Math.min(0.035, c.heave));
-      b.position.y = c.heave;
+      b.position.y = c.heave + stopLift;
       c.wheelRot += (c.v * dt) / 0.36;
-      for (const w of c.rig.wheels) w.rotation.x = c.wheelRot;
+      for (const w of c.rig.wheels) { w.visible = !wheelsOff; w.rotation.x = c.wheelRot; }
       for (const s of c.rig.steer) s.rotation.y = -c.steer * 0.3;
       // bent wings droop toward the road; a broken one is gone
       const R = c.rig;
@@ -1874,10 +1909,13 @@ export class Race {
       // A steady lamp, not a 2 Hz strobe: the pulse read as the whole screen blinking, and a
       // brake light that never rests is easier to judge behind a car in the rain anyway.
       const warning = this.sky.dark > 0.5 || this.sky.rain > 0.001;
-      lm.emissiveIntensity = warning ? 4 + this.sky.dark * 3 : 0;
+      lm.emissiveIntensity = warning ? 6 + this.sky.dark * 4 : 0;
       const glow = c.rig.lightGlow.material as THREE.MeshBasicMaterial;
-      c.rig.lightGlow.scale.set(0.48 + this.sky.dark * 0.06, 0.55, 1);
-      glow.opacity = warning ? 0.14 + 0.06 * this.sky.dark : 0;
+      // The red rain light is the only thing that tells you where a car is on a dark, wet straight,
+      // so give it a wider halo in the dark and a little more in the rain. The plane is the same
+      // draw call as before; only its scale and opacity change.
+      c.rig.lightGlow.scale.set(0.92 + this.sky.dark * 0.30, 1.15, 1);
+      glow.opacity = warning ? 0.24 + 0.20 * this.sky.dark : 0;
       c.rig.lightGlow.visible = glow.opacity > 0.02;
     }
   }
@@ -1885,6 +1923,35 @@ export class Race {
   // The mirror is not a picture of the car: it is the road behind, drawn through a narrow lens
   // into the top centre of the canvas. Scissoring keeps it to that one rectangle and costs no
   // extra texture or read-back — the scene is simply drawn a second time, clipped.
+  // The tail lights that could land in the road under the camera: the player and the three
+  // nearest rivals. The wet-road shader mirrors them as red highlights, which is what makes a
+  // night race look wet instead of merely dark.
+  private updateTailLights() {
+    const ref = this.player.rig.root.position;
+    for (let i = 0; i < 4; i++) { this.tailDist[i] = Infinity; this.tailCars[i] = null; }
+    for (const c of this.cars) {
+      const d = c.rig.root.position.distanceToSquared(ref);
+      for (let i = 0; i < 4; i++) {
+        if (d >= this.tailDist[i]) continue;
+        for (let j = 3; j > i; j--) {
+          this.tailDist[j] = this.tailDist[j - 1];
+          this.tailCars[j] = this.tailCars[j - 1];
+        }
+        this.tailDist[i] = d;
+        this.tailCars[i] = c;
+        break;
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      const c = this.tailCars[i];
+      if (c) c.rig.lightGlow.getWorldPosition(this.tailPts[i]);
+      else this.tailPts[i].set(0, -999, 0);
+    }
+    // Off on a dry day, full on a wet night; part-lit in the rain during the day.
+    const on = Math.max(0, Math.min(1, this.sky.dark * 0.9 + this.wetness * 0.65));
+    setTailLights(this.tailPts, on);
+  }
+
   private renderMirror(root: THREE.Object3D, fwd: THREE.Vector3, refresh: boolean, now: number) {
     const r = this.renderer, cv = r.domElement;
     // A renderer viewport is given in CSS pixels and multiplied by the pixel ratio by three
@@ -1932,6 +1999,7 @@ export class Race {
     const tr = this.track, p = this.player;
     this.updateThunder(dt);
     this.placeCars(dt);
+    this.updateTailLights();
     this.ghosts.update(dt);
     for (let k = 0; k < 5; k++) this.world.startLights[k].emissiveIntensity = this.phase === "lights" && k < this.lightsOn ? 6 : 0;
     const root = p.rig.root;
@@ -1962,6 +2030,7 @@ export class Race {
       fix.length > 0,
       this.player.pit === "box" ? Math.min(1, this.player.pitT / Math.max(0.6, this.player.stopTime)) : 0,
       fix.some((k) => k !== "rw"),
+      this.player.pitFault,
     );
     const mode = this.cameraMode;
     // The look follows a head turn within a couple of frames, at a fixed time constant that reads the
@@ -2012,7 +2081,7 @@ export class Race {
     this.spray.update(dt, this.canvas.height / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2)));
     // rain landing on the tarmac around the car
     this.splash.update(dt, root.position.x, root.position.y, root.position.z, this.sky.rain);
-    this.world.update(root.position, dt);
+    this.world.update(root.position, dt, p.rig.root.position);
     // 피트 박스 셔터: 내 박스에 서 있는 동안 차고 문이 열린다
     if (this.pitBay < 0) {
       const boxes = this.track.pit.boxes;

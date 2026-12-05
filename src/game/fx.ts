@@ -239,7 +239,7 @@ export class Crew {
   // stop (the engine's stop timer). The order is the real one: run in, guns on and wheels off,
   // new tyres on, wing fitted, then arms up and the car away. frontRepair says the broken wing is
   // at the front, so the old nose wing is pulled off and dragged aside.
-  update(dt: number, working: boolean, repair = false, progress = 0, frontRepair = repair) {
+  update(dt: number, working: boolean, repair = false, progress = 0, frontRepair = repair, fault = 0) {
     this.clock += dt;
     const prev = this.t;
     // in a little slower than out, so the guns are on the wheels before the car has settled
@@ -257,7 +257,10 @@ export class Crew {
     // wheels come off first, then go on: the gun works the nut for the first half of the stop,
     // and the new tyre only reaches the hub after that. That order is what the eye reads.
     const prog = Math.max(0, Math.min(1, progress));
-    const onGun = working ? 1 - Math.min(1, Math.max(0, (prog - 0.55) / 0.16)) : 0;
+    // A bound wheel gun keeps its gunner working past the point a clean stop releases the wheel:
+    // the extra stop time is visible on the car, not only in the pit timer.
+    const gunStop = 0.55 + (fault > 0.05 ? 0.22 : 0);
+    const onGun = working ? 1 - Math.min(1, Math.max(0, (prog - gunStop) / 0.16)) : 0;
     const tyreOn = working ? Math.min(1, Math.max(0, (prog - 0.38) / 0.28)) : 0;
 
     for (const [k, p] of this.people.entries()) {
@@ -275,7 +278,8 @@ export class Crew {
       p.m.scale.y = 1 - crouch * this.w;
       const idle = -0.12 + Math.sin(this.clock * 1.6 + k) * 0.04;
       const reach = p.kind === "wheel" ? -0.98 : p.kind === "jack" ? -0.86 : -1.32;
-      const jig = Math.sin(this.clock * (p.kind === "wheel" ? 9 : 6.5) + k * 1.7) * (p.kind === "wheel" ? 0.1 : 0.06);
+      const jig = Math.sin(this.clock * (p.kind === "wheel" ? 9 : 6.5) + k * 1.7) * (p.kind === "wheel" ? 0.1 : 0.06)
+        * (fault > 0.05 && p.kind === "wheel" ? 1.9 : 1);
       p.arms.forEach((a, j) => {
         const base = idle + (reach + jig - idle) * this.w;
         // a stop is over: hands in the air, waving the car out

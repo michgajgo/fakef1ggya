@@ -11,6 +11,30 @@ type SceneryCfg = {
   trees: number; buildings: number; lampGap: number;
 };
 
+// The time-trial line belongs to the road ahead, not to the road under the nose: it fades out
+// where the car is (so it never paints the tarmac right in front of the camera) and fades back in
+// a car length or two ahead, with a slow pulse running along it like the official game's guide.
+// The uniforms are shared by every guide strip, so one write a frame moves the fade with the car.
+type GuideUniform = { value: THREE.Vector3 };
+type GuideClock = { value: number };
+function fadeGuide(mat: THREE.MeshBasicMaterial, focus: GuideUniform, clock: GuideClock) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGuideFocus = focus;
+    shader.uniforms.uGuideTime = clock;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vGuideP;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGuideP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 uGuideFocus;\nuniform float uGuideTime;\nvarying vec3 vGuideP;")
+      .replace("#include <dithering_fragment>", `#include <dithering_fragment>
+        float guideD = length( vGuideP.xz - uGuideFocus.xz );
+        gl_FragColor.a *= smoothstep( 5.5, 21.0, guideD ) * ( 0.84 + 0.16 * sin( guideD * 0.55 - uGuideTime * 5.0 ) );`);
+  };
+  mat.customProgramCacheKey = () => "guide-fade-v1";
+  mat.needsUpdate = true;
+  return mat;
+}
+
 const SCENERY: Record<Scenery, SceneryCfg> = {
   city: { grass: ["#2c4a26", "#294427"], ground: "city", hills: "#3d4656", leaf: 0x2f5a2c, gravel: 0xa8926a, trees: 380, buildings: 520, lampGap: 28 },
   park: { grass: ["#3a6d28", "#346225"], ground: "grass", hills: "#53704a", leaf: 0x2f5e26, gravel: 0x9c8455, trees: 1500, buildings: 200, lampGap: 40 },
@@ -24,7 +48,7 @@ export type World = {
   startLights: THREE.MeshStandardMaterial[];
   // time trial only: the yellow line on the tarmac that shows the racing line
   guide: THREE.Mesh;
-  update(focus: THREE.Vector3, dt?: number): void;
+  update(focus: THREE.Vector3, dt?: number, guideAt?: THREE.Vector3): void;
   setSky(sky: SkyState, wetness: number): void;
   // 0 none .. 1 a full lightning strike: lights the sky dome and the cloud deck
   setFlash(flash: number): void;
@@ -50,6 +74,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   scene.fog = fog;
   // materials whose glow follows the time of day: [material, glow at night]
   const glows: [THREE.MeshStandardMaterial, number, number][] = [];
+  // where the time-trial guide's fade is centred (the player's car), and its pulse clock
+  const guideFocus: GuideUniform = { value: new THREE.Vector3() };
+  const guideClock: GuideClock = { value: 0 };
+  // volumetric cones under the floodlights, built with the procedural circuit
+  let lampShafts: THREE.Mesh | null = null;
+  let lampShaftMat: THREE.MeshBasicMaterial | null = null;
   const glow = <M extends THREE.MeshStandardMaterial>(m: M, night: number, day = 0) => (glows.push([m, night, day]), m);
   // surfaces that turn darker when it rains: [material, dry roughness, dry colour]
   const wets: [THREE.MeshStandardMaterial, number, THREE.Color][] = [];
@@ -286,8 +316,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // generator leaves all of that to it and adds only what the race needs: the start gantry and its
   // lights, the grid and finish line, the pit boxes, the pit board and the time-trial guide.
   if (track.meta.model) {
-    const guideMat = offsetMat(new THREE.MeshBasicMaterial({ color: 0xffcf24, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false }), 5);
-    const guideCoreMat = offsetMat(new THREE.MeshBasicMaterial({ color: 0xffe04a, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }), 6);
+    const guideMat = fadeGuide(offsetMat(new THREE.MeshBasicMaterial({ color: 0xffcf24, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false }), 5) as THREE.MeshBasicMaterial, guideFocus, guideClock);
+    const guideCoreMat = fadeGuide(offsetMat(new THREE.MeshBasicMaterial({ color: 0xffe04a, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }), 6) as THREE.MeshBasicMaterial, guideFocus, guideClock);
     const guideWide: Strip = { pos: [], uv: [] }, guideCore: Strip = { pos: [], uv: [] };
     for (let i = 0; i < n; i += 2) {
       const j = (i + 2) % n;
@@ -459,10 +489,14 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       },
       setPitDoor() {},
       setFlash(f) { skyMat.uniforms.flash.value = f; },
-      update(focus) {
+      update(focus, dt = 0, guideAt = focus) {
         sun.position.copy(focus).add(sunOffset);
         sun.target.position.copy(focus);
         sky.position.copy(focus);
+        // the guide fades around the car itself, not the camera: in the cockpit the camera sits
+        // ahead of the nose, and centring the fade on it would leave the line painted under the car
+        guideFocus.value.copy(guideAt);
+        guideClock.value += dt;
       },
       dispose() {
         dead = true;
@@ -605,10 +639,11 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // the official game. It follows the same racing line the AI and the assists use (a wide entry,
   // the apex, a wide exit), is wider and softer round the edge, and stays hidden until a time
   // trial turns it on. One flat strip: no extra light, no extra pass.
-  const guideMat = keep(new THREE.MeshBasicMaterial({ color: 0xffcf24, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false }));
+  const guideMat = fadeGuide(new THREE.MeshBasicMaterial({ color: 0xffcf24, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false }), guideFocus, guideClock);
   guideMat.polygonOffset = true; guideMat.polygonOffsetFactor = -5; guideMat.polygonOffsetUnits = -20;
-  const guideCoreMat = keep(new THREE.MeshBasicMaterial({ color: 0xffe04a, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }));
+  const guideCoreMat = fadeGuide(new THREE.MeshBasicMaterial({ color: 0xffe04a, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }), guideFocus, guideClock);
   guideCoreMat.polygonOffset = true; guideCoreMat.polygonOffsetFactor = -6; guideCoreMat.polygonOffsetUnits = -24;
+  keep(guideMat); keep(guideCoreMat);
   const guideWide: Strip = { pos: [], uv: [] }, guideCore: Strip = { pos: [], uv: [] };
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
@@ -1209,7 +1244,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     }
     const poleM = new THREE.InstancedMesh(keep(new THREE.CylinderGeometry(0.12, 0.18, 14, 6)), steel, poles.length);
     poles.forEach((m, k) => poleM.setMatrixAt(k, m));
-    const headM = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1.78, 0.32, 1.22)), glow(keep(new THREE.MeshStandardMaterial({ color: 0xd8dade, emissive: 0xfff4dd, emissiveIntensity: 0 })), 10.5), heads.length);
+    const headM = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1.78, 0.32, 1.22)), glow(keep(new THREE.MeshStandardMaterial({ color: 0xd8dade, emissive: 0xfff4dd, emissiveIntensity: 0 })), 13.5), heads.length);
     heads.forEach((m, k) => headM.setMatrixAt(k, m));
     batchBoxes("Floodlight brackets", circuitMetal, brackets);
     // Store the two neighbouring real fixtures per road vertex. Offsets interpolate in track
@@ -1228,6 +1263,37 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     roadGeo.setAttribute("lampA", new THREE.BufferAttribute(previous, 3));
     roadGeo.setAttribute("lampB", new THREE.BufferAttribute(next, 3));
     scene.add(poleM, headM);
+
+    // The air under a floodlight is not clear: dust and drizzle scatter the beam into a visible
+    // cone, and that cone is what makes a night race read as floodlit rather than merely bright.
+    // One merged, additive mesh for every lamp on the circuit (one draw call), with the alpha
+    // fading from the lamp head down to the ground. Only shown after dark.
+    {
+      const pos: number[] = [], col: number[] = [];
+      const seg = 9, radius = 6.4;
+      for (const L of lamps) {
+        const yTop = L.y - 0.25, yBase = L.y - 13.9;
+        for (let k = 0; k < seg; k++) {
+          const a0 = (k / seg) * Math.PI * 2, a1 = ((k + 1) / seg) * Math.PI * 2;
+          const x0 = L.x + Math.cos(a0) * radius, z0 = L.z + Math.sin(a0) * radius;
+          const x1 = L.x + Math.cos(a1) * radius, z1 = L.z + Math.sin(a1) * radius;
+          pos.push(L.x, yTop, L.z, x0, yBase, z0, x1, yBase, z1);
+          col.push(1, 0.95, 0.83, 0.22, 1, 0.95, 0.83, 0, 1, 0.95, 0.83, 0);
+        }
+      }
+      const geo = keep(new THREE.BufferGeometry());
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(col), 4));
+      lampShaftMat = keep(new THREE.MeshBasicMaterial({
+        vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
+        depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false,
+      }));
+      lampShafts = new THREE.Mesh(geo, lampShaftMat);
+      lampShafts.name = "Floodlight beams";
+      lampShafts.renderOrder = 2;
+      lampShafts.visible = false;
+      scene.add(lampShafts);
+    }
   }
 
   splitStrip(roadMesh, "Road section", stripSamples * lanes * 6);
@@ -1785,6 +1851,10 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       sun.color.copy(k.sun); sun.intensity = k.sunI;
       sunOffset.copy(k.lightDir).multiplyScalar(220);
       for (const [m, night, day] of glows) m.emissiveIntensity = day + (night - day) * k.lamps;
+      if (lampShafts && lampShaftMat) {
+        lampShaftMat.opacity = 0.18 + 0.24 * k.lamps;
+        lampShafts.visible = k.lamps > 0.03;
+      }
       // The far mountains and the cloud deck are drawn without fog, so a thick rain mist has to
       // swallow them as well: both are tinted into the fog colour as visibility closes down,
       // otherwise they would hang sharp and bright above a greyed-out circuit.
@@ -1836,8 +1906,10 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // a strike lights the cloud deck from inside; the sprites are tone-mapped, the sky is not
       for (const m of cmats) m.color.copy(cloudBase).lerp(FLASH_C, Math.min(1, f * 1.2));
     },
-    update(focus, dt = 0.016) {
+    update(focus, dt = 0.016, guideAt = focus) {
       advanceWetSurface(dt);
+      guideFocus.value.copy(guideAt);
+      guideClock.value += dt;
       sun.position.copy(focus).add(sunOffset);
       sun.target.position.copy(focus);
       sky.position.copy(focus);

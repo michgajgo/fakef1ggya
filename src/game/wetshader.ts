@@ -17,6 +17,11 @@ const shared = {
   uWet: { value: 0 },
   uRain: { value: 0 },
   uWetTime: { value: 0 },
+  // The four nearest red rain lights, so a wet road carries their reflection. Four points is a
+  // good trade: the player's car and the three closest rivals are the only ones whose light could
+  // land in the road under the camera.
+  uTail: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
+  uTailOn: { value: 0 },
 };
 
 export type WetState = { wet: number; rain: number };
@@ -32,6 +37,17 @@ export function setWetSurface(wetness: number, rain: number, lamps: number): Wet
 
 // The ripple clock runs only while it rains, and is brought back to zero the moment it stops: the
 // rings' phase is time x a per-drop rate, so a wrap would jump every ring at once.
+// Called once a frame with the rear-light positions of the nearest cars: the road shader turns
+// them into a red, elongated highlight under each one, which is what a wet night race looks like
+// from behind the field. `on` is 0 in daylight on a dry track.
+export function setTailLights(points: THREE.Vector3[], on: number): void {
+  for (let i = 0; i < 4; i++) {
+    const p = points[i] ?? points[0];
+    if (p) shared.uTail.value[i].copy(p);
+  }
+  shared.uTailOn.value = Math.max(0, Math.min(1, on));
+}
+
 export function advanceWetSurface(dt: number): void {
   if (!(Number.isFinite(dt) && dt > 0)) return;
   if (shared.uRain.value > 0.001) {
@@ -105,6 +121,8 @@ uniform float uCircuitLights;
 uniform float uWet;
 uniform float uRain;
 uniform float uWetTime;
+uniform vec3 uTail[4];
+uniform float uTailOn;
 ${NOISE_GLSL}
 vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, float wet, float rough) {
   vec3 ray = fixture - vWetP;
@@ -161,6 +179,20 @@ if (uCircuitLights > 0.001) {
   vec3 lampColor = uCircuitLights * vec3(1.0, 0.94, 0.83);
   reflectedLight.directDiffuse += lit.x * lampColor * diffuseColor.rgb;
   reflectedLight.directSpecular += lit.y * fresnel * lampColor;
+}
+if (uTailOn > 0.001) {
+  vec3 sight = normalize(cameraPosition - vWetP);
+  vec3 surface = normalize(transpose(mat3(viewMatrix)) * normal);
+  for (int i = 0; i < 4; i++) {
+    vec3 ray = uTail[i] - vWetP;
+    float d2 = max(dot(ray, ray), 0.8);
+    vec3 L = ray * inversesqrt(d2);
+    vec3 H = normalize(L + sight);
+    float glossy = pow(max(dot(surface, H), 0.0), 90.0);
+    float pool = 1.0 / (1.0 + d2 * 0.45);
+    reflectedLight.directSpecular += vec3(1.0, 0.05, 0.02) * glossy * pool * uTailOn * 5.0;
+    reflectedLight.directDiffuse += vec3(0.55, 0.02, 0.01) * pool * 0.10 * uTailOn;
+  }
 }`)
       .replace(
         "#include <normal_fragment_maps>",
@@ -196,6 +228,6 @@ if (uCircuitLights > 0.001) {
 }`,
       );
   };
-  material.customProgramCacheKey = () => "wet-road-rubber-v3";
+  material.customProgramCacheKey = () => "wet-road-rubber-v4";
   material.needsUpdate = true;
 }

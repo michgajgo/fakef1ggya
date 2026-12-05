@@ -225,12 +225,15 @@ export class Track {
     const side: 1 | -1 = ov?.side ?? (room(1) >= room(-1) ? 1 : -1);
     // 피트 차고를 트랙에서 더 뒤로 물린다: 박스와 차고 사이가 넓어져 차가 박스를 나설 때
     // 건물에 붙지 않고, 레인 자체도 조금 넓어진다. 다른 구간과 겹치지 않게 남는 공간까지만.
-    const dOuter = ov?.outer ?? hw + Math.min(15, Math.max(11, room(side) - 1.5));
+    // 차고 앞면과 정지 박스 사이에 최소 4 m의 작업 공간을 둔다: 예전에는 좁은 서킷에서
+    // 2.2 m뿐이라 차가 박스에 들어가고 나올 때 정비사·차고 벽에 닿는 것처럼 보였다.
+    const dOuter = ov?.outer ?? hw + Math.min(16.6, Math.max(13.6, room(side) - 1.2));
+    const dBox = ov?.box ?? Math.min(dOuter - 4, hw + 10.6);
     // A longer pit entry (70 m of open lane before the wall starts) gives the car room to merge
     // off the racing line smoothly instead of reaching the wall while it is still moving over.
     const pit = {
       side, sIn, sOut, wallA: sIn + 70, wallB: sOut - 50,
-      dWall: ov?.wall ?? hw + 2.5, dFast: ov?.fast ?? hw + 5.5, dBox: ov?.box ?? hw + 8.8, dOuter,
+      dWall: ov?.wall ?? hw + 2.5, dFast: ov?.fast ?? hw + 5.5, dBox, dOuter,
       boxes: [] as number[],
     };
     // 박스 줄을 입구 쪽으로 당겨 출구까지의 여유를 넓혔다: 마지막 박스에서도 출구 선까지
