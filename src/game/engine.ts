@@ -41,7 +41,7 @@ const chaseMounts = {
 const onboardMounts = {
   // local left, height, forward, aim height, aim distance, vertical FOV
   tcam: [0, 1.42, -0.50, 0.40, 6.8, 66],
-  dash: [0, 1.16, 0.16, 0.84, 9, 72],
+  dash: [0, 1.11, 0.10, 0.94, 9, 67],
 } as const;
 export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts;
 export const CAM_NAMES: Record<CamMode, string> = {
@@ -1929,7 +1929,7 @@ export class Race {
     for (const part of p.rig.driver) part.visible = !insideHead || this.orbit;
     p.rig.halo.visible = !insideHead || this.orbit;
     p.rig.wheel.visible = true;
-    p.rig.wheel.scale.setScalar(insideHead && !this.orbit ? 0.76 : 1);
+    p.rig.wheel.scale.setScalar(insideHead && !this.orbit ? 0.85 : 1);
     if (this.orbit) {
       const qa = this.orbitAng;
       this.orbitA = qa !== null && Number.isFinite(Number(qa)) ? Number(qa) : this.orbitA + dt * 0.25;

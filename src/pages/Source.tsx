@@ -46,6 +46,8 @@ const FOLDER_NOTE: Record<string, string> = {
   "public/models": "서킷 3D 지도 모델",
   "public/models/imola.glb": "이몰라 서킷 3D 지도 (제작자 제공 Sketchfab 모델, Draco 압축)",
   "public/models/f1/slick.glb": "플레이어 차량용 슬릭 타이어 형상",
+  "public/models/f1/steering.glb": "첨부된 포뮬러 핸들 3D 모델",
+  "public/models/f1/STEERING-CREDITS.txt": "포뮬러 핸들 원작자와 라이선스",
   "public/models/f1/CREDITS.txt": "차량과 타이어 원작자 및 라이선스",
   "public/draco": "3D 모델 압축 해제기 (Google Draco, Apache License 2.0)",
   "public/audio/f1-intro.mp3": "첫 화면부터 나오는 F1 배경 음악 (레이스를 시작하면 꺼져요)",

@@ -967,8 +967,8 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   wheel.rotation.x = 0.26;
   const spin = new THREE.Group();
   wheel.add(spin);
-  add(spin, g.steering.body, m.carbon, false);
-  add(spin, g.steering.grips, m.grip, false);
+  const originalFace = add(spin, g.steering.body, m.carbon, false);
+  const originalGrips = add(spin, g.steering.grips, m.grip, false);
   let display: CarRig["display"] = null;
   if (player) {
     const canvas = document.createElement("canvas");
@@ -1005,6 +1005,17 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     }
     add(spin, merge(encoders), m.grip, false);
     add(spin, merge(hardware), m.metal, false);
+    void import("three/examples/jsm/loaders/GLTFLoader.js").then(async ({ GLTFLoader }) => {
+      const { scene } = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + "models/f1/steering.glb");
+      const source = scene.getObjectByName("Object_2");
+      if (!root.parent || !(source instanceof THREE.Mesh)) return;
+      scene.updateMatrixWorld(true);
+      const geometry = source.geometry.clone().applyMatrix4(source.matrixWorld);
+      geometry.center().scale(0.0085, 0.0085, 0.0085).translate(0, 0.006, 0.004);
+      add(spin, geometry, m.carbon, false);
+      originalFace.visible = false;
+      originalGrips.visible = false;
+    }).catch(error => console.warn("Steering model load failed", error));
     display = { canvas, tex };
     add(spin, g.steering.screen, new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), false);
   } else add(spin, g.steering.screen, m.screenOff, false);

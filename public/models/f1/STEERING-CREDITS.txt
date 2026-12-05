@@ -1,0 +1,11 @@
+Model Information:
+* title:	Formula 1 Steering Wheel - Prototype
+* source:	https://sketchfab.com/3d-models/formula-1-steering-wheel-prototype-58df5074371f4472a76aa2264e543063
+* author:	chladomj (https://sketchfab.com/chladomj)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Formula 1 Steering Wheel - Prototype" (https://sketchfab.com/3d-models/formula-1-steering-wheel-prototype-58df5074371f4472a76aa2264e543063) by chladomj (https://sketchfab.com/chladomj) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
