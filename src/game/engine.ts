@@ -221,6 +221,10 @@ export class Race {
   // the game opens on the broadcast T-cam: mounted on the airbox, nose and front tyres in frame.
   // C cycles to the chase, near chase and cockpit views from there.
   cameraMode: CamMode = "tcam";
+  headLookYaw = 0;
+  headLookPitch = 0;
+  private cameraHeadYaw = 0;
+  private cameraHeadPitch = 0;
   audio: EngineAudio | null = null;
 
   private renderer: THREE.WebGLRenderer;
@@ -1930,6 +1934,9 @@ export class Race {
       fix.some((k) => k !== "rw"),
     );
     const mode = this.cameraMode;
+    const headBlend = 1 - Math.exp(-dt * 13);
+    this.cameraHeadYaw += ((mode === "dash" ? this.headLookYaw : 0) - this.cameraHeadYaw) * headBlend;
+    this.cameraHeadPitch += ((mode === "dash" ? this.headLookPitch : 0) - this.cameraHeadPitch) * headBlend;
     const speedRatio = Math.min(1, Math.abs(p.v) / 90);
     const insideHead = mode === "dash";
     for (const part of p.rig.driver) part.visible = !insideHead || this.orbit;
@@ -1958,7 +1965,11 @@ export class Race {
     } else {
       const [x, y, z, aimHeight, ahead, fov] = onboardMounts[mode as keyof typeof onboardMounts];
       cam.position.copy(root.localToWorld(this.tmpEye.set(x, y, z)));
-      cam.lookAt(root.localToWorld(this.tmpLook.set(0, aimHeight, ahead)));
+      // Change only the gaze direction; the cockpit mount and steering remain independent.
+      const yawLook = insideHead ? this.cameraHeadYaw : 0;
+      const pitchLook = insideHead ? this.cameraHeadPitch : 0;
+      const distance = ahead - z;
+      cam.lookAt(root.localToWorld(this.tmpLook.set(x + Math.sin(yawLook) * distance, aimHeight + Math.tan(pitchLook) * distance, z + Math.cos(yawLook) * distance)));
       cam.near = 0.025;
       // Preserve horizontal cockpit framing on narrow screens without affecting T-cam.
       const dashFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.max(1, 1.35 / Math.max(0.1, cam.aspect))));
