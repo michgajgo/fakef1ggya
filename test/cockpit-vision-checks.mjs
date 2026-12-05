@@ -43,3 +43,10 @@ assert.ok(vision.includes("this.recenterHead();"), "existing grip calibration al
 assert.ok(engine.includes('mode === "dash" ? this.headLookYaw : 0'), "head tracking limited to dashboard");
 assert.ok(racePage.includes('control === "camera" && r.cameraMode === "dash"'), "head tracking independent of keyboard");
 console.log("head tracking static regression passed");
+
+assert.ok(worker.includes("if (m.head) out.head"), "worker exports head landmarks only on request");
+assert.ok(vision.includes("const wantHead = wantPose && this.headEnabled"), "head extraction only while enabled");
+assert.ok(vision.includes("f.t >= this.headEnabledAt"), "reject stale head samples across view changes");
+assert.ok(vision.includes("if (wantHead) head = L ?"), "main fallback also gates head extraction");
+assert.ok(engine.includes("this.cameraHeadYaw = this.cameraHeadPitch = 0;"), "reset view smoothing when camera changes");
+console.log("dashboard-only head tracking checks passed");

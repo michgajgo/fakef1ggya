@@ -114,7 +114,17 @@ export class Vision {
   pumps = 0;
   private frame = 0;
   private lastPoseRequest = -Infinity;
-  headEnabled = true;
+  private headActive = false;
+  private headEnabledAt = Infinity;
+  get headEnabled() { return this.headActive; }
+  set headEnabled(enabled: boolean) {
+    if (enabled === this.headActive) return;
+    this.headActive = enabled;
+    this.headEnabledAt = enabled ? performance.now() : Infinity;
+    this.headAt = -Infinity;
+    this.headBase = this.headRaw = null;
+    this.headLook.yaw = this.headLook.pitch = 0;
+  }
   private headRaw: { yaw: number; pitch: number } | null = null;
   private headBase: { yaw: number; pitch: number } | null = null;
   private headAt = -Infinity;
@@ -122,6 +132,7 @@ export class Vision {
   private readonly headLook = { yaw: 0, pitch: 0 };
 
   recenterHead() {
+    if (!this.headEnabled) return;
     this.headBase = this.headRaw && performance.now() - this.headAt < 450 ? { ...this.headRaw } : null;
     this.headLook.yaw = this.headLook.pitch = 0;
   }
@@ -297,6 +308,7 @@ export class Vision {
       // Keep the faster recovery cadence when tracking is lost or only one hand is visible.
       const poseInterval = this.state.hands < 2 ? 60 : this.headEnabled && this.state.latency < 25 ? 100 : this.zoomed ? 120 : 180;
       const wantPose = now - this.lastPoseRequest >= poseInterval;
+      const wantHead = wantPose && this.headEnabled;
       if (wantPose) this.lastPoseRequest = now;
       if (now - this.lumT > 500) { this.lumT = now; this.measureLight(); }
       // zoomed in but the hands are gone: every other frame looks at the whole picture again
@@ -317,7 +329,7 @@ export class Vision {
           : createImageBitmap(src);
         void bitmapPromise.then((bitmap) => {
           if (!this.running || this.worker !== worker || this.sentAt !== now) { bitmap.close(); return; }
-          try { worker.postMessage({ type: "frame", bitmap, t: now, pose: wantPose, roi }, [bitmap]); }
+          try { worker.postMessage({ type: "frame", bitmap, t: now, pose: wantPose, head: wantHead && this.headEnabled && now >= this.headEnabledAt, roi }, [bitmap]); }
           catch { bitmap.close(); if (this.sentAt === now && this.worker === worker) this.busy = false; }
         }, () => { if (this.sentAt === now && this.worker === worker) this.busy = false; });
       } else if (this.hand) {
@@ -338,7 +350,7 @@ export class Vision {
         if (wantPose && this.pose) {
           const L = this.pose.detectForVideo(v, now).landmarks[0];
           if (L) pose = [11, 12, 13, 14, 15, 16].map((i) => [L[i].x, L[i].y, L[i].visibility ?? 0]);
-          head = L ? [0, 2, 5, 7, 8].map(i => [L[i].x, L[i].y, L[i].visibility ?? 0]) : null;
+          if (wantHead) head = L ? [0, 2, 5, 7, 8].map(i => [L[i].x, L[i].y, L[i].visibility ?? 0]) : null;
         }
         const hands = (hr.landmarks ?? []).map((l) => l.map((q) => [roi.x + q.x * roi.w, roi.y + q.y * roi.h]));
         this.process({ hands, pose, head, t: now, ms: performance.now() - t0 });
@@ -442,7 +454,7 @@ export class Vision {
     const s = this.state, now = performance.now();
     const dt = clamp((now - (this.lastT || now)) / 1000, 0.001, 0.2);
     this.lastT = now;
-    if (f.head !== undefined) this.updateHead(f.head, now);
+    if (this.headEnabled && f.t >= this.headEnabledAt && f.head !== undefined) this.updateHead(f.head, now);
     this.fpsN++;
     if (now - this.fpsT > 1000) { s.fps = Math.round((this.fpsN * 1000) / (now - this.fpsT)); this.fpsN = 0; this.fpsT = now; }
     s.latency = s.latency * 0.8 + f.ms * 0.2;
@@ -708,6 +720,7 @@ export class Vision {
 
   stop() {
     this.running = false;
+    this.headEnabled = false;
     this.headAt = -Infinity;
     this.headBase = this.headRaw = null;
     this.busy = false;

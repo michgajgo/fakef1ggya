@@ -670,6 +670,10 @@ export class Race {
   setCamera(mode: CamMode) {
     if (!CAM_ORDER.includes(mode)) return;
     this.camInit = false;
+    if (mode !== this.cameraMode) {
+      this.headLookYaw = this.headLookPitch = 0;
+      this.cameraHeadYaw = this.cameraHeadPitch = 0;
+    }
     this.cameraMode = mode;
     this.emitHud();
   }

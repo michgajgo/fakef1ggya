@@ -229,7 +229,7 @@ export default function RacePage() {
       keys.current[e.code] = true;
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
       if (e.code === "KeyC") raceRef.current?.toggleCamera();
-      if (e.code === "KeyH" && !e.repeat) visionRef.current?.recenterHead();
+      if (e.code === "KeyH" && !e.repeat && raceRef.current?.cameraMode === "dash") visionRef.current?.recenterHead();
       if (e.code === "KeyR") raceRef.current?.resetCar();
       if (e.code === "KeyM") setMuted((m) => !m);
       if (e.code === "KeyP") { const reply = raceRef.current?.requestPit(); if (reply && radioOnRef.current) radioRef.current?.say(reply, mutedRef.current); }
