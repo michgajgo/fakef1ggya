@@ -117,7 +117,7 @@ export class Vision {
   private lastVideoTime = -1;
   // a fast filter: a real turn reaches the car within a frame or two, while the
   // frame-to-frame tremble of a still hand is still taken out
-  private angleF = new OneEuro(5.5, 0.40, 2.2);
+      private angleF = new OneEuro(6.5, 0.55, 1.9);
   // last raw angles: a median of three drops single-frame tracking spikes
   private rawHist: number[] = [];
   // when the angle source changes (two hands <-> one hand) the new estimate is blended in, not jumped to
@@ -516,7 +516,7 @@ export class Vision {
       this.srcOff *= Math.exp(-dt * 4);
       angle += this.srcOff;
       // a tracking glitch can jump tens of degrees in one frame; real hands cannot turn that fast
-      if (this.prevRaw !== null && now - this.prevRawT < 400) angle = this.prevRaw + clamp(angle - this.prevRaw, -700 * dt, 700 * dt);
+      if (this.prevRaw !== null && now - this.prevRawT < 400) angle = this.prevRaw + clamp(angle - this.prevRaw, -700 * dt, 700 * dt); // keep fast carried input on a drop
       this.prevRaw = angle;
       this.prevRawT = now;
       this.lastSeen = now;
@@ -527,14 +527,14 @@ export class Vision {
       // the median only steps in for a lone spike; a real turn passes through without a frame of delay
       let med = this.rawHist.length === 3 ? [...this.rawHist].sort((a, b) => a - b)[1] : angle;
       if (Math.abs(angle - med) < 10) med = angle;
-      // small or distant hands, or one hand alone, jitter more: smooth harder then
-      this.angleF.minCut = (size && size < 0.06) || s.source !== "hands" ? 3.4 : 5.5;
       const af = this.angleF.filter(med, now);
+      // backlash: the output only follows once the hands move more than about a degree,
+      // so a wheel held still reads still; up to 3.5 degrees when the tracker is shaky
       // auto-centre: a steady, nearly level grip is straight ahead
       if (s.source === "hands") {
         const dev = wrapDeg(af - this.center);
         const lim = this.centering === "fast" ? 22 : 6;
-        if (Math.abs(dev) < lim && this.angleF.speed < 25) this.center = clamp(this.center + dev * Math.min(1, dt * (this.centering === "fast" ? 2.5 : 0.12)), -15, 15);
+        if (Math.abs(dev) < lim && this.angleF.speed < 30) this.center = clamp(this.center + dev * Math.min(1, dt * (this.centering === "fast" ? 3.0 : 0.18)), -15, 15);
       }
       s.center = this.center;
       let a = wrapDeg(af - this.center);
@@ -542,9 +542,9 @@ export class Vision {
       // learn the posture the driver holds while the wheel is straight: sitting at a slight angle
       // is not a turn, but a lean away from that posture is. Slowly, and only while the wheel is
       // near the middle, so a long corner never teaches the car to lean as "straight ahead".
-      if (s.source === "hands" && Math.abs(a) < 12 && this.angleF.speed < 20) {
+      if (s.source === "hands" && Math.abs(a) < 12 && this.angleF.speed < 25) {
         const dl = wrapDeg(s.lean - this.leanBase);
-        if (Math.abs(dl) < 30) this.leanBase = wrapDeg(this.leanBase + dl * Math.min(1, dt * 0.9));
+        if (Math.abs(dl) < 30) this.leanBase = wrapDeg(this.leanBase + dl * Math.min(1, dt * 1.2));
       }
       // Lean into the corner: the body angle is learned continuously (see below), and past a small
       // dead zone a lean turns the wheel further than the hands alone would — about a quarter of
@@ -559,26 +559,24 @@ export class Vision {
         this.jit += (Math.min(12, wob) - this.jit) * Math.min(1, dt * 1.5);
       }
       this.af2 = this.af1; this.af1 = af;
-      // backlash: the output only follows once the hands move more than about a degree,
-      // so a wheel held still reads still; up to 3.5 degrees when the tracker is shaky
-      const play = clamp(this.jit * 1.1, 1.2, 3.5);
       s.jitter = this.jit;
-      if (a > this.held + play) this.held = a - play; else if (a < this.held - play) this.held = a + play;
+      const PLAY = clamp(this.jit * 1.1, 1.2, 3.5);
+      if (a > this.held + PLAY) this.held = a - PLAY; else if (a < this.held - PLAY) this.held = a + PLAY;
       a = this.held;
-      const dead = clamp(2.2 + this.jit * 0.7, 2.2, 4.5);
+      const dead = clamp(1.8 + this.jit * 0.6, 1.8, 4.0);
       // A slightly wider exit threshold keeps noisy hands from alternating between
       // straight ahead and tiny turns at the edge of the neutral zone.
       this.wheelCentered = Math.abs(a) <= dead + (this.wheelCentered ? 0.8 : 0);
       a = this.wheelCentered ? 0 : Math.sign(a) * Math.max(0, Math.abs(a) - dead);
       s.turn = Math.abs(s.angle);
-      const turn = clamp(Math.abs(a) / (this.maxAngle - dead - play), 0, 1);
+      const turn = clamp(Math.abs(a) / (this.maxAngle - dead - PLAY), 0, 1);
       // Fine corrections near centre, with the same calibrated range throughout the race.
       s.steer = Math.sign(a) * turn * (0.48 + 0.52 * turn + 0.08 * turn * (1 - turn));
     } else {
       s.lostFor = now - this.lastSeen;
       // hold the wheel for a moment (a missed frame), then let it return to centre
-      if (s.lostFor > 300) s.steer *= Math.exp(-dt * 5);
-      if (s.lostFor > 400) { this.angleF.reset(); this.af1 = this.af2 = null; this.prevRaw = null; this.rawHist.length = 0; this.srcOff = 0; this.srcPrev = "none"; }
+      if (s.lostFor > 300) s.steer *= Math.exp(-dt * 5); // quicker return to centre on a drop than 3
+              if (s.lostFor > 400) { this.angleF.reset(); this.af1 = this.af2 = null; this.prevRaw = null; this.rawHist.length = 0; this.srcOff = 0; this.srcPrev = "none"; this.held = 0; }
     }
   }
 

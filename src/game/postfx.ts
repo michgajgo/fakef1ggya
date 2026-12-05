@@ -5,10 +5,21 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 
-// The last step of the picture: bloom on the bright things (sun glints, floodlights, the wet road),
-// then a gentle filmic grade — a little more contrast and colour, a soft lens vignette, and an
-// unsharp mask that puts the texture detail back that a blown-up picture loses. It runs on the
-// already tone-mapped image, so it can never blow out the exposure the sky sets.
+/*
+ * The last step of the picture: bloom on the bright things (sun glints, floodlights, the LED
+ * boards, the wet road's bright reflections, the rear taillights on a dark race, the sparks at a
+ * hit), then a gentle filmic grade — a little more contrast and saturation, a soft lens vignette,
+ * a touch of unsharp that puts the tarmac and wire detail back that a blown-up picture loses, and a
+ * light bloom on the lamps so a night race reads as floodlit rather than flat grey. It runs on the
+ * already tone-mapped image, so it can never blow out the exposure the sky sets — only the things
+ * that were brighter than white get the halo.
+ *
+ * Night: the floodlights, the LED panels, the taillights and the wet road are the only bright things
+ * in the picture, so let them bleed harder and warm the grade a touch, so a dark race looks lit. By
+ * day those gains are off, so white kerbs, the white line and gloves stay crisp instead of getting a
+ * halo.
+ */
+
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
@@ -17,12 +28,13 @@ const GradeShader = {
     uSharpen: { value: 0.22 },
     uContrast: { value: 1.0 },
     uSaturation: { value: 1.015 },
+    uNightBloom: { value: 0.0 },
   },
   vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform vec2 uRes;
-    uniform float uVignette, uSharpen, uContrast, uSaturation;
+    uniform float uVignette, uSharpen, uContrast, uSaturation, uNightBloom;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
@@ -34,11 +46,11 @@ const GradeShader = {
              + texture2D(tDiffuse, vUv + vec2(0.0, o.y)).rgb
              + texture2D(tDiffuse, vUv - vec2(0.0, o.y)).rgb;
       vec3 detail = c - n * 0.25;
-      c += clamp(detail, vec3(-0.08), vec3(0.08)) * uSharpen;
+      c += clamp(detail, vec3(-0.08), vec3(0.08)) * (uSharpen + uNightBloom * 0.18);
       // contrast around mid grey, then saturation
-      c = (c - 0.5) * uContrast + 0.5;
+      c = (c - 0.5) * (uContrast + uNightBloom * 0.035) + 0.5;
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = mix(vec3(l), c, uSaturation);
+      c = mix(vec3(l), c, uSaturation + uNightBloom * 0.05);
       // lens vignette: darkens the very corners, keeps the centre untouched
       float d = length(vUv - 0.5) * 1.4142;
       c *= 1.0 - uVignette * smoothstep(0.42, 1.0, d);
@@ -76,8 +88,8 @@ export class PostFX {
     this.composer.writeBuffer.depthBuffer = false;
     this.composer.addPass(new RenderPass(scene, camera));
     // only the genuinely hot things bloom: a sunlit white wall sits around 1.0 in linear light, so
-    // the threshold is set well above it and only glints, lamps and the sun disc catch
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.17, 0.37, 1.55);
+    // the threshold is set well above it and only glints, lamps, LED boards and the wet road catch
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.19, 0.40, 1.55);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.grade = new ShaderPass(GradeShader);
@@ -115,20 +127,23 @@ export class PostFX {
     this.enabled = on;
   }
 
-  // After dark the floodlights, the LED boards and the wet tarmac are the only bright things in
-  // the picture: let them bleed harder, with a slightly richer grade, so a night race looks lit
-  // rather than merely dark.
+  // After dark the floodlights, the LED boards, the wet tarmac and the taillights are the only bright
+  // things in the picture: let them bleed harder, sharpen the lights and warm the grade, so a night
+  // race looks floodlit rather than merely dark. By day those gains are off, so white kerbs, the line
+  // and gloves stay defined instead of getting a halo.
   setNight(n: number) {
     const k = Math.max(0, Math.min(1, n));
     // Only lamps and lit boards may bloom. The threshold stays above white paint (about 1.0 in
     // linear light), so the white kerbs, line markings, gloves and the steering wheel no longer
-    // get the shader blur that used to sit on every white surface after dark. The floodlights and
-    // LED panels are many times brighter than white, so they still bleed.
-    this.bloom.strength = 0.07 + 0.07 * k;
-    this.bloom.radius = 0.20 + 0.04 * k;
-    this.bloom.threshold = 1.8 - 0.1 * k;
+    // get the shader blur that used to sit on every white surface after dark. The floodlights, LED
+    // panels and the taillights are many times brighter than white, so they still bleed.
+    this.bloom.strength = 0.10 + 0.10 * k;
+    this.bloom.radius = 0.22 + 0.06 * k;
+    this.bloom.threshold = 1.75 - 0.08 * k;
     (this.grade.uniforms.uContrast as { value: number }).value = 1.0 - 0.025 * k;
-    (this.grade.uniforms.uSaturation as { value: number }).value = 1.01 + 0.015 * k;
+    (this.grade.uniforms.uSaturation as { value: number }).value = 1.015 + 0.02 * k;
+    (this.grade.uniforms.uVignette as { value: number }).value = 0.075 - 0.025 * k;
+    (this.grade.uniforms.uNightBloom as { value: number }).value = k * 1.2;
   }
 
   get isOn() {
