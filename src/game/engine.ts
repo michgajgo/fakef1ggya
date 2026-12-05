@@ -41,7 +41,7 @@ const chaseMounts = {
 const onboardMounts = {
   // local left, height, forward, aim height, aim distance, vertical FOV
   tcam: [0, 1.42, -0.50, 0.40, 6.8, 66],
-  dash: [0, 0.98, 0.10, -0.94, 9, 46],
+  dash: [0, 1.08, 0.16, -0.30, 7.2, 52],
 } as const;
 export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts;
 export const CAM_NAMES: Record<CamMode, string> = {
