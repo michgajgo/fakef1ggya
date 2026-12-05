@@ -20,9 +20,16 @@ export type RawTrack = {
 
 // each circuit's centre line is its own file, fetched only when that race starts
 const files = import.meta.glob<RawTrack>("./tracks/*.json", { import: "default" });
+const trackLoads = new Map<string, Promise<RawTrack>>();
 export function loadTrack(id: string) {
-  const f = files[`./tracks/${id}.json`] ?? files["./tracks/singapore.json"];
-  return f();
+  const key = files[`./tracks/${id}.json`] ? id : "singapore";
+  let pending = trackLoads.get(key);
+  if (!pending) {
+    pending = files[`./tracks/${key}.json`]().catch(error => { trackLoads.delete(key); throw error; });
+    trackLoads.set(key, pending);
+    if (trackLoads.size > 4) { const first = trackLoads.keys().next().value; if (first !== undefined) trackLoads.delete(first); }
+  }
+  return pending;
 }
 
 // Grip and power model shared by the AI speed profile and the player car.

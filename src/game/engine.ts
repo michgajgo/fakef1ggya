@@ -782,7 +782,7 @@ export class Race {
         // only for a machine that is clearly failing, so the dip must last five seconds and the
         // picture cannot climb back for a while after it.
         // Give the cached shadow/mirror budgets time to settle before reducing main resolution.
-        if (this.slowT >= 5) {
+        if (this.slowT >= 2.5) {
           this.slowT = 0;
           this.stableSeconds = 0;
           this.lastQualityDrop = now;
@@ -1930,7 +1930,8 @@ export class Race {
     const speedRatio = Math.min(1, Math.abs(p.v) / 90);
     const insideHead = mode === "dash";
     for (const part of p.rig.driver) part.visible = !insideHead || this.orbit;
-    p.rig.halo.visible = true;
+    p.rig.halo.visible = !insideHead || this.orbit;
+    p.rig.cockpitHalo.visible = insideHead && !this.orbit;
     p.rig.wheel.visible = true;
     if (this.orbit) {
       const qa = this.orbitAng;
@@ -1996,11 +1997,11 @@ export class Race {
     const displayHz = Math.min(120, Math.max(60, 1000 / this.refreshMs));
     const pressured = this.slowT >= 0.75 || this.workMs > 1000 / displayHz * 0.92;
     const severe = this.fps > 0 && this.fps < 52;
-    const shadowHz = severe ? 24 : this.opts.perf || pressured ? 30 : 60;
+    const shadowHz = severe ? 20 : this.opts.perf || pressured ? 30 : 40;
     const shadowNow = performance.now();
     this.renderer.shadowMap.autoUpdate = false;
     const showMirror = hasMirror(mode);
-    const mirrorHz = severe ? 12 : pressured || this.opts.perf ? 20 : 30;
+    const mirrorHz = severe ? 10 : pressured || this.opts.perf ? 15 : 24;
     const refreshMirror = showMirror && shadowNow - this.mirrorTime >= 1000 / mirrorHz - 0.5;
     const shadowAge = shadowNow - this.shadowAt;
     const shadowInterval = 1000 / shadowHz;
@@ -2017,7 +2018,7 @@ export class Race {
     // night: the floodlights, the boards and the wet road bloom harder, which is what makes a
     // dark race read as floodlit instead of flat grey
     // the mini map does not change fast enough to need every frame
-    if ((this.miniT = (this.miniT + 1) % 3) === 0) this.drawMini();
+    if ((this.miniT = (this.miniT + 1) % (this.refreshMs < 12 ? 6 : 3)) === 0) this.drawMini();
     // engine
     const v = Math.abs(p.v);
     let g = 1;

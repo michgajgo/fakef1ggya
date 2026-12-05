@@ -15,7 +15,7 @@ export function CheckPanel({ step, voiceOn, vision, vis, progress, engineer, tes
   progress: number; engineer: string; test: VoiceTest; radioStatus: VoiceStatus; radioMode: RadioMode;
   onStart: () => void; onMic: () => void; onBack: () => void;
 }) {
-  const steps = [["pose", "자세"], ...(voiceOn ? [["voice", "음성"]] : []), ["go", "출발"]] as [string, string][];
+  const steps = [...(voiceOn || step === "voice" ? [["voice", "음성"]] : []), ["pose", "자세"], ["go", "출발"]] as [string, string][];
   const at = steps.findIndex(([k]) => k === step);
   const voiceProblem = radioStatus === "denied" ? "마이크 권한이 막혀 있어요. 주소창의 마이크 아이콘에서 허용하거나 건너뛰고 출발하세요." : radioStatus === "error" || radioStatus === "unsupported" ? "이 브라우저에서는 음성 인식이 멈췄어요. 건너뛰고 출발해도 피트 인은 P 키나 화면 버튼으로 할 수 있어요." : "";
   return (
@@ -53,7 +53,7 @@ export function CheckPanel({ step, voiceOn, vision, vis, progress, engineer, tes
           <div className="mt-4">
             <h2 className="font-display text-xl font-bold sm:text-2xl">팀 라디오를 시험해 볼게요</h2>
             <p className="mt-1 text-sm leading-[1.7] text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
-              엔지니어가 부르면 <b className="text-white">“박스 박스”</b>라고 말해 보세요. 알아들으면 출발 신호가 켜져요. 달리는 중에도 똑같이 말하면 피트로 들어오고, “취소”라고 하면 그대로 달려요.
+              엔지니어가 부르면 <b className="text-white">“박스 박스”</b>라고 말해 보세요. 알아들으면 다음 단계로 넘어가요. 달리는 중에도 똑같이 말하면 피트로 들어오고, “취소”라고 하면 그대로 달려요.
               {radioMode === "push" && " 달리는 중엔 무전 버튼(V)을 누르고 말해요."}
               {" 엔지니어의 답은 목소리 없이 화면 글자로 나와요."}
             </p>
@@ -80,7 +80,7 @@ export function CheckPanel({ step, voiceOn, vision, vis, progress, engineer, tes
             </div>
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <button type="button" onClick={onBack} className="lg-btn px-4 py-2 text-sm">설정으로</button>
-              <button type="button" onClick={onStart} className="lg-btn lg-cta px-5 py-2 text-sm font-semibold">{test.state === "ok" ? "바로 출발" : test.misses >= 3 ? "이대로 출발" : "건너뛰고 출발"}</button>
+              <button type="button" onClick={onStart} className="lg-btn lg-cta px-5 py-2 text-sm font-semibold">{test.state === "ok" ? "다음 단계" : "건너뛰고 계속"}</button>
             </div>
           </div>
         )}

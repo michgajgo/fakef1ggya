@@ -164,7 +164,7 @@ export function RacePanels() {
       {/* pre-race setup */}
       {phase === "grid" && !loading && check && (
         <CheckPanel
-          step={check} voiceOn={!practice && voiceCheck} vision={visionRef.current} vis={vis} progress={poseProgress}
+          step={check} voiceOn={voiceCheck} vision={visionRef.current} vis={vis} progress={poseProgress}
           engineer={engineer} test={voiceTest} radioStatus={radioStatus} radioMode={radioMode}
           onStart={startNow} onMic={micToggle}
           onBack={() => { setCheck(null); radioRef.current?.stop(); }}
@@ -280,7 +280,7 @@ export function RacePanels() {
                   <div className="grid aspect-[16/9] place-items-center rounded bg-black/50 p-6 text-center">
                     <div>
                       <div className="text-sm leading-relaxed text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
-                        {cam === "loading" ? camMsg || "준비하고 있어요" : cam === "error" ? camMsg : `버튼을 누르면 카메라가 켜지고 핸들 잡은 자세를 한 번 확인해요.${voiceCheck ? " 이어서 “박스 박스”라고 말해 팀 라디오를 시험하고" : " 바로"} 출발 신호가 들어와요.`}
+                        {cam === "loading" ? camMsg || "준비하고 있어요" : cam === "error" ? camMsg : `버튼을 누르면 ${voiceCheck ? "먼저 “박스 박스”로 팀 라디오를 시험하고, " : ""}카메라가 켜져 핸들 자세를 확인한 뒤 자동으로 출발해요.`}
                       </div>
                       {cam === "error" && (
                         <div className="mt-4 flex justify-center gap-2">
@@ -377,7 +377,7 @@ export function RacePanels() {
                     </>
                   ) : (
                     <button onClick={go} disabled={control === "camera" && cam === "loading"} className="lg-btn lg-cta px-6 py-3 font-display text-lg font-bold disabled:cursor-wait">
-                      {control === "camera" ? (cam === "loading" ? "카메라 준비 중…" : cam === "on" ? "자세 확인하고 출발" : "카메라 켜고 자세 확인") : !practice && voiceCheck ? "무전 시험하고 출발" : tt ? "타임 트라이얼 시작" : practice ? "연습 시작" : "출발 신호 받기"}
+                      {control === "camera" ? (cam === "loading" ? "카메라 준비 중…" : voiceCheck ? "마이크 시험하고 출발" : "자세 확인하고 출발") : voiceCheck ? "무전 시험하고 출발" : tt ? "타임 트라이얼 시작" : practice ? "연습 시작" : "출발 신호 받기"}
                     </button>
                   )}
                 </div>

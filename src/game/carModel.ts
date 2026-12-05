@@ -765,7 +765,8 @@ export type CarRig = {
   light: THREE.Mesh;
   lightGlow: THREE.Mesh;
   band: THREE.MeshStandardMaterial;
-  halo: THREE.Object3D; // hidden in the cockpit view, where it would sit across the whole screen
+  halo: THREE.Object3D;
+  cockpitHalo: THREE.Group; // eye-relative halo, only visible in dashboard view
   wingL: THREE.Group;
   wingR: THREE.Group;
   rearWing: THREE.Group;
@@ -900,9 +901,20 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   // The supplied 2025 shell has its own halo. The procedural hoop is hidden and the supplied one
   // is parented to this group, so the cockpit view still removes it with one visibility toggle.
   const haloMesh = add(body, g.body.halo, m.carbon, false);
-  haloMesh.visible = false;
   const halo = new THREE.Group();
   body.add(halo);
+  halo.add(haloMesh);
+  const cockpitHalo = new THREE.Group();
+  cockpitHalo.visible = false;
+  if (player) {
+    // The supplied shell halo reaches only y=0.89, below the corrected driver eye.
+    // This dashboard-only rig uses the same chassis footprint with an upper hoop and central pillar.
+    const finish = new THREE.MeshStandardMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.32, metalness: 0.38 });
+    const upper = tube([V(-0.29,0.81,-0.19), V(-0.31,1.06,0.03), V(-0.23,1.16,0.31), V(0,1.20,0.48), V(0.23,1.16,0.31), V(0.31,1.06,0.03), V(0.29,0.81,-0.19)], 0.031, 42, 12);
+    const pillar = tube([V(0,0.68,0.88),V(0,0.83,0.72),V(0,1.19,0.48)],0.034,20,12);
+    add(cockpitHalo, merge([upper,pillar]), finish, false);
+  }
+  body.add(cockpitHalo);
   const driver = [add(body, g.helmet, helmet), add(body, g.visor, m.visor, false), add(body, g.helmetStripe, stripe, false)];
   const tcam = add(body, g.tcam, second ? new THREE.MeshStandardMaterial({ color: 0xf5e400, roughness: 0.4, emissive: 0x2a2600 }) : m.dark, false);
   const detail: THREE.Object3D[] = [...driver, tcam, halo];
@@ -1101,7 +1113,6 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     const accent = get("body_accent"), glass = get("body_glass"), steel = get("body_steel"), led = get("body_led");
     if (!nose || !paint || !carbon) return;
     shell.visible = false;
-    haloMesh.visible = false;
     for (const t of tireMeshes) t.visible = false;
     // the supplied shell carries its own wings; the animated procedural ones are emptied so the
     // engine's damage/DRS code still runs but has nothing to show
@@ -1126,7 +1137,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     addPart(steel, m.metal);
     addPart(led, new THREE.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff1608, emissiveIntensity: 1.4, roughness: 0.4, side: THREE.DoubleSide }));
     const haloPart = get("halo");
-    if (haloPart) halo.add(haloPart.clone());
+    if (haloPart) { haloMesh.visible = false; halo.add(haloPart.clone()); }
     for (const name of ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]) {
       const tyre = get(name + "_tyre"), rim = get(name + "_rim");
       const anchor = tyre ?? rim;
@@ -1155,7 +1166,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     const m = o as THREE.Mesh;
     if (m.isMesh && m.castShadow) casters.push(m);
   });
-  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters };
+  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters, cockpitHalo };
 }
 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.
