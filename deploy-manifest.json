@@ -1,0 +1,1 @@
+{"entrypoint":"worker-bundle.js","modules":[{"name":"worker-bundle.js","type":"esm","path":"./worker-bundle.js"}],"assetsDirectory":"./dist","spa":true,"compatibilityDate":"2025-10-01"}
