@@ -1,0 +1,42 @@
+/*
+  Single-page app: history/refresh/deep links should never hit a real 404 from the edge.
+  Anything that is not an explicit asset falls back to index.html so the client router can render.
+*/
+/index.html
+/index.json
+/robots.txt
+/sw.js
+/app-*.js
+/app-*.css
+/app-*.wasm
+/_next/*
+  Cache-Control: public, max-age=0, must-revalidate
+
+/*
+  Assets: hashed JS/CSS/WASM/images/audio are cacheable and immutable.
+*/
+/assets/*
+  Cache-Control: public, max-age=86400, immutable
+/audio/*
+  Cache-Control: public, max-age=86400, immutable
+/draco/*
+  Cache-Control: public, max-age=86400, immutable
+/mediapipe/*
+  Cache-Control: public, max-age=86400, immutable
+/models/*
+  Cache-Control: public, max-age=86400, immutable
+/licenses/*
+  Cache-Control: public, max-age=86400, immutable
+/wallpaper*.webp
+/wallpaper*.jpg
+/profile.png
+/apple-touch-icon.png
+/favicon.png
+  Cache-Control: public, max-age=86400, immutable
+
+/*
+  Worker bundle and manifest are served by the Worker itself, not as static assets.
+*/
+/worker-bundle.js
+/deploy-manifest.json
+  Cache-Control: no-store
