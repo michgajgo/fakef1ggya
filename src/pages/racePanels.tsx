@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState, type TouchEvent } from "react";
 import { RaceCtx } from "./raceCtx";
 import CameraView from "../components/CameraView";
-import { PART_NAMES, fmtTime } from "../game/engine";
+import { CAM_NAMES, PART_NAMES, fmtTime, type CamMode } from "../game/engine";
 import { TEAMS } from "../game/circuits";
 import { COMPOUNDS, TIRES } from "../game/tires";
 import type { Level } from "../game/settings";
@@ -195,6 +195,12 @@ export function RacePanels() {
                 <span className="text-[#aab2c3]">{WEATHER[weather].note}</span>
                 <button type="button" onClick={rerollWeather} className="lg-btn px-2 py-1 text-xs">다른 날씨</button>
               </span>
+              <label className="flex items-center gap-2">
+                <span className="text-[#8a93a6]">시점 미리 변경</span>
+                <select aria-label="출발 시점" className="lg-btn px-2 py-1 text-xs bg-[#171b24] text-white" value={hud?.camera ?? "tcam"} onChange={(e) => raceRef.current?.setCamera(e.target.value as CamMode)}>
+                  {(Object.keys(CAM_NAMES) as CamMode[]).map(mode => <option key={mode} value={mode}>{CAM_NAMES[mode]}</option>)}
+                </select>
+              </label>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
               <span className="flex items-center gap-1.5">
