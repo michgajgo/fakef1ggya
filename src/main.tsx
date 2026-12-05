@@ -3,8 +3,11 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { routes } from "./routes";
 import { startMusic } from "./game/audio";
+import { installSpecularAa } from "./game/specularAa";
 import { startTheme } from "./lib/theme";
 import "./styles.css";
+
+installSpecularAa();
 
 startTheme();
 const router = createBrowserRouter(routes, { basename: import.meta.env.BASE_URL.replace(/\/$/, "") || "/" });

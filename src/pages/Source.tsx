@@ -62,6 +62,7 @@ const FILE_NOTE: Record<string, string> = {
   "src/game/circuits.ts": "서킷 정보(길이·코너·일정)와 2026 드라이버·팀 색",
   "src/game/world.ts": "관중석·건물·나무·조명 같은 서킷 주변 3D 풍경",
   "src/game/carModel.ts": "F1 차 3D 모형과 팀 색 도색",
+  "src/game/specularAa.ts": "표면 하이라이트가 카메라 움직임에 깜빡이지 않게 하는 빛 번짐 보정 (LibreCorsa 기법)",
   "src/game/sky.ts": "현지 시각, 하늘색, 해·달·별",
   "src/game/audio.ts": "엔진 소리와 충돌음을 직접 합성해요",
   "src/game/voice.ts": "팀 라디오: 음성 인식(박스 박스)과 엔지니어 목소리",
