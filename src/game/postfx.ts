@@ -25,7 +25,7 @@ const GradeShader = {
     tDiffuse: { value: null as THREE.Texture | null },
     uRes: { value: new THREE.Vector2(1, 1) },
     uVignette: { value: 0.075 },
-    uSharpen: { value: 0.22 },
+    uSharpen: { value: 0.34 },
     uContrast: { value: 1.0 },
     uSaturation: { value: 1.015 },
     uNightBloom: { value: 0.0 },
@@ -36,24 +36,31 @@ const GradeShader = {
     uniform vec2 uRes;
     uniform float uVignette, uSharpen, uContrast, uSaturation, uNightBloom;
     varying vec2 vUv;
+    const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
       vec3 c = texture2D(tDiffuse, vUv).rgb;
-      // unsharp mask: four neighbours, texel-accurate, so fine tarmac and fence wire stay crisp
+      // Contrast-adaptive sharpen (FidelityFX CAS style): four texel-accurate neighbours. Where the
+      // neighbourhood is flat the detail is lifted hard, so tarmac, kerbs and fence wire come back
+      // crisp after the picture is stretched; on a strong edge it steps back so nothing rings.
       vec2 o = 1.0 / max(uRes, vec2(1.0));
-      vec3 n = texture2D(tDiffuse, vUv + vec2(o.x, 0.0)).rgb
-             + texture2D(tDiffuse, vUv - vec2(o.x, 0.0)).rgb
-             + texture2D(tDiffuse, vUv + vec2(0.0, o.y)).rgb
-             + texture2D(tDiffuse, vUv - vec2(0.0, o.y)).rgb;
-      vec3 detail = c - n * 0.25;
-      c += clamp(detail, vec3(-0.08), vec3(0.08)) * (uSharpen + uNightBloom * 0.18);
+      vec3 l = texture2D(tDiffuse, vUv + vec2(o.x, 0.0)).rgb;
+      vec3 r = texture2D(tDiffuse, vUv - vec2(o.x, 0.0)).rgb;
+      vec3 u = texture2D(tDiffuse, vUv + vec2(0.0, o.y)).rgb;
+      vec3 d = texture2D(tDiffuse, vUv - vec2(0.0, o.y)).rgb;
+      vec3 n = (l + r + u + d) * 0.25;
+      float y0 = dot(c, LUMA), yn = dot(n, LUMA);
+      float mn = min(y0, yn), mx = max(y0, yn);
+      float amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 0.06), 0.0, 1.0));
+      vec3 edge = clamp(c - n, vec3(-0.05), vec3(0.05));
+      c += edge * (uSharpen * (0.45 + 0.55 * amp) + uNightBloom * 0.16);
       // contrast around mid grey, then saturation
       c = (c - 0.5) * (uContrast + uNightBloom * 0.035) + 0.5;
-      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = mix(vec3(l), c, uSaturation + uNightBloom * 0.05);
+      float l2 = dot(c, LUMA);
+      c = mix(vec3(l2), c, uSaturation + uNightBloom * 0.05);
       // lens vignette: darkens the very corners, keeps the centre untouched
-      float d = length(vUv - 0.5) * 1.4142;
-      c *= 1.0 - uVignette * smoothstep(0.42, 1.0, d);
+      float dv = length(vUv - 0.5) * 1.4142;
+      c *= 1.0 - uVignette * smoothstep(0.42, 1.0, dv);
       // a little dither: stops the sky's smooth gradient showing as bands on an 8-bit screen
       c += (hash(vUv * uRes + 0.5) - 0.5) / 255.0;
       gl_FragColor = vec4(max(c, 0.0), 1.0);

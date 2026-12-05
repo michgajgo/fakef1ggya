@@ -50,3 +50,13 @@ assert.ok(vision.includes("f.t >= this.headEnabledAt"), "reject stale head sampl
 assert.ok(vision.includes("if (wantHead) head = L ?"), "main fallback also gates head extraction");
 assert.ok(engine.includes("this.cameraHeadYaw = this.cameraHeadPitch = 0;"), "reset view smoothing when camera changes");
 console.log("dashboard-only head tracking checks passed");
+
+// Fast, smooth face-direction look: static policy checks, not a camera test.
+assert.ok(vision.includes("this.headYawF.filter(raw.yaw, now)"), "the head yaw passes a one-euro filter");
+assert.ok(vision.includes("squash(yaw, 0.012)"), "the look leaves a softly ramped dead zone");
+assert.ok(vision.includes("this.headBase.yaw + yaw * k"), "the resting head posture drifts to straight ahead");
+assert.ok(engine.includes("1 - Math.exp(-dt * 33)"), "the cockpit look settles within a couple of frames");
+assert.ok(engine.includes("Math.max(1400, Math.min(2600"), "the picture starts at 1400-2600 lines");
+const postfx = readFileSync(new URL("../src/game/postfx.ts", import.meta.url), "utf8");
+assert.ok(postfx.includes("sqrt(clamp(min(mn, 1.0 - mx)"), "the grade sharpens adaptively, not with a fixed unsharp");
+console.log("face-direction smoothing and picture checks passed");

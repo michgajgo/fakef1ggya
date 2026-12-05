@@ -702,8 +702,8 @@ export class Race {
     // picture is drawn one device pixel per pixel. Starting at 960-1080 lines and stretching that
     // over a retina screen is what made the road look grainy, like sand.
     this.lineCap = this.opts.perf
-      ? Math.max(900, Math.min(1440, Math.round(h * dpr)))
-      : Math.max(1200, Math.min(2200, Math.round(h * dpr)));
+      ? Math.max(900, Math.min(1600, Math.round(h * dpr)))
+      : Math.max(1400, Math.min(2600, Math.round(h * dpr)));
     if (!this.linesSet) {
       this.linesSet = true;
       // open sharp at the screen's own resolution; the frame-rate guard below gives lines back in
@@ -802,7 +802,7 @@ export class Race {
           // Sharpness comes back when the frames fit again, but only after a long calm spell and
           // at most once a minute: the old quick raise/lower cycle was itself a slow flicker.
           if (++this.stableSeconds >= (this.touchDisplay ? 160 : 80) && this.lines < this.lineCap && now - this.lastQualityDrop > 45000 && now - this.lastQualityUp > 60000) {
-            this.lines = Math.min(this.lineCap, this.lines + 32);
+            this.lines = Math.min(this.lineCap, this.lines + 48);
             this.stableSeconds = 0;
             this.lastQualityUp = now;
             this.resize();
@@ -1938,9 +1938,11 @@ export class Race {
       fix.some((k) => k !== "rw"),
     );
     const mode = this.cameraMode;
-    const headBlend = 1 - Math.exp(-dt * 13);
-    this.cameraHeadYaw += ((mode === "dash" ? this.headLookYaw : 0) - this.cameraHeadYaw) * headBlend;
-    this.cameraHeadPitch += ((mode === "dash" ? this.headLookPitch : 0) - this.cameraHeadPitch) * headBlend;
+    // The look follows a head turn within a couple of frames, at a fixed time constant that reads the
+    // same at 30 fps and at 144 fps, and it eases back to the middle when the head is lost instead
+    // of snapping there. The pitch is a little calmer than the yaw.
+    this.cameraHeadYaw += ((mode === "dash" ? this.headLookYaw : 0) - this.cameraHeadYaw) * (1 - Math.exp(-dt * 33));
+    this.cameraHeadPitch += ((mode === "dash" ? this.headLookPitch : 0) - this.cameraHeadPitch) * (1 - Math.exp(-dt * 26));
     const speedRatio = Math.min(1, Math.abs(p.v) / 90);
     const insideHead = mode === "dash";
     for (const part of p.rig.driver) part.visible = !insideHead || this.orbit;
