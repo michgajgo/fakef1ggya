@@ -830,8 +830,8 @@ function loadF1Models() {
 function f1BodyMaterial(team: CarLook, second: boolean, apx: boolean, player: boolean) {
   const primary = second ? team.accent : team.primary;
   const m = player
-    ? new THREE.MeshPhysicalMaterial({ color: primary, roughness: 0.24, metalness: 0.34, clearcoat: 1, clearcoatRoughness: 0.05, ior: 1.5, envMapIntensity: 1.12 })
-    : new THREE.MeshStandardMaterial({ color: primary, roughness: 0.26, metalness: 0.34, envMapIntensity: 1.04 });
+    ? new THREE.MeshPhysicalMaterial({ color: primary, roughness: 0.24, metalness: 0.34, clearcoat: 1, clearcoatRoughness: 0.05, ior: 1.5, envMapIntensity: 1.12, side: THREE.DoubleSide })
+    : new THREE.MeshStandardMaterial({ color: primary, roughness: 0.26, metalness: 0.34, envMapIntensity: 1.04, side: THREE.DoubleSide });
   if (!apx) return m;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uSecond = { value: new THREE.Color(team.secondary) };
@@ -1054,8 +1054,8 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     wingL.clear(); wingR.clear(); rearWing.clear(); drsFlap.visible = false;
     for (let i = detail.length - 1; i >= 0; i--) if (tireMeshes.includes(detail[i])) detail.splice(i, 1);
     const bodyMat = f1BodyMaterial(team, second, apx, player);
-    const paintMat = new THREE.MeshStandardMaterial({ color: second ? team.primary : team.secondary, roughness: 0.26, metalness: 0.34, envMapIntensity: 1.04 });
-    const accentMat = new THREE.MeshStandardMaterial({ color: second ? team.secondary : team.accent, roughness: 0.3, metalness: 0.28, envMapIntensity: 1.0 });
+    const paintMat = new THREE.MeshStandardMaterial({ color: second ? team.primary : team.secondary, roughness: 0.26, metalness: 0.34, envMapIntensity: 1.04, side: THREE.DoubleSide });
+    const accentMat = new THREE.MeshStandardMaterial({ color: second ? team.secondary : team.accent, roughness: 0.3, metalness: 0.28, envMapIntensity: 1.0, side: THREE.DoubleSide });
     const addPart = (src: THREE.Mesh | null, mat: THREE.Material) => {
       if (!src) return;
       const mesh = src.clone();
@@ -1070,7 +1070,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     addPart(accent, accentMat);
     addPart(glass, m.glass);
     addPart(steel, m.metal);
-    addPart(led, new THREE.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff1608, emissiveIntensity: 1.4, roughness: 0.4 }));
+    addPart(led, new THREE.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff1608, emissiveIntensity: 1.4, roughness: 0.4, side: THREE.DoubleSide }));
     const haloPart = get("halo");
     if (haloPart) halo.add(haloPart.clone());
     for (const name of ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]) {
