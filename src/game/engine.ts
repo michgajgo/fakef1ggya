@@ -439,7 +439,7 @@ export class Race {
     this.env = supportsHdr ? new SkyEnv(r, this.scene) : null;
     // Bloom plus the colour grade. A touch screen already runs at two device pixels per point,
     // so it gets the grade and a cheaper bloom buffer instead of extra multisamples.
-    this.shadowSize = opts.perf ? 1024 : 1536;
+    this.shadowSize = opts.perf ? 1024 : 2048;
     this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.mirrorRT.texture.minFilter = THREE.LinearFilter;
@@ -665,9 +665,15 @@ export class Race {
     this.phase = "finished";
   }
 
-  toggleCamera() {
+  setCamera(mode: CamMode) {
+    if (!CAM_ORDER.includes(mode)) return;
     this.camInit = false;
-    this.cameraMode = CAM_ORDER[(CAM_ORDER.indexOf(this.cameraMode) + 1) % CAM_ORDER.length];
+    this.cameraMode = mode;
+    this.emitHud();
+  }
+
+  toggleCamera() {
+    this.setCamera(CAM_ORDER[(CAM_ORDER.indexOf(this.cameraMode) + 1) % CAM_ORDER.length]);
   }
 
   resetCar() {
@@ -1720,8 +1726,8 @@ export class Race {
     const hx = Math.sin(yaw), hz = Math.cos(yaw);
     const lx = Math.cos(yaw), lz = -Math.sin(yaw);
     const sx = part === "fl" ? 1 : part === "fr" ? -1 : (Math.random() - 0.5) * 2;
-    const fv = Math.max(0, c.v) * (part === "rw" ? 0.45 : 0.7), sv = sx * (2 + Math.random() * 3);
-    const v = new THREE.Vector3(hx * fv + lx * sv, 2 + Math.random() * 3, hz * fv + lz * sv);
+    const fv = Math.max(0, c.v) * (part === "rw" ? 0.62 : 0.78), sv = sx * (1.5 + Math.min(5, Math.abs(c.v) * 0.065));
+    const v = new THREE.Vector3(hx * fv + lx * sv, 0.8 + Math.min(3.5, Math.abs(c.v) * 0.045), hz * fv + lz * sv);
     this.debris.add(piece, v, c.rig.root.position.y);
     this.sparks.emit(piece.position.x, piece.position.y, piece.position.z, 28, hx, hz, Math.max(4, c.v * 0.5));
   }
@@ -1811,9 +1817,14 @@ export class Race {
       // bent wings droop toward the road; a broken one is gone
       const R = c.rig;
       R.wingL.visible = !c.broken.fl; R.wingR.visible = !c.broken.fr; R.rearWing.visible = !c.broken.rw;
-      R.wingL.rotation.set(c.dmg.fl * 0.09, 0, -c.dmg.fl * 0.075);
-      R.wingR.rotation.set(c.dmg.fr * 0.09, 0, c.dmg.fr * 0.075);
-      R.rearWing.rotation.set(-c.dmg.rw * 0.22, 0, c.dmg.rw * 0.06);
+      const flutter = Math.sin(this.tSec * 26 + c.idx) * Math.min(1, Math.abs(c.v) / 55) * 0.045;
+      const bend = 1 - Math.exp(-dt * 18);
+      R.wingL.rotation.x = THREE.MathUtils.lerp(R.wingL.rotation.x, c.dmg.fl * 0.18 + flutter * c.dmg.fl ** 2, bend);
+      R.wingL.rotation.z = THREE.MathUtils.lerp(R.wingL.rotation.z, -c.dmg.fl * 0.16, bend);
+      R.wingR.rotation.x = THREE.MathUtils.lerp(R.wingR.rotation.x, c.dmg.fr * 0.18 - flutter * c.dmg.fr ** 2, bend);
+      R.wingR.rotation.z = THREE.MathUtils.lerp(R.wingR.rotation.z, c.dmg.fr * 0.16, bend);
+      R.rearWing.rotation.x = THREE.MathUtils.lerp(R.rearWing.rotation.x, -c.dmg.rw * 0.30 + flutter * c.dmg.rw ** 2, bend);
+      R.rearWing.rotation.z = THREE.MathUtils.lerp(R.rearWing.rotation.z, c.dmg.rw * 0.10, bend);
       R.wheel.rotation.z = c.steer * 1.5;
       if (c.v > 18 && Math.random() < dt * 14) {
         // a drooping wing scrapes the tarmac
@@ -1997,7 +2008,7 @@ export class Race {
     const displayHz = Math.min(120, Math.max(60, 1000 / this.refreshMs));
     const pressured = this.slowT >= 0.75 || this.workMs > 1000 / displayHz * 0.92;
     const severe = this.fps > 0 && this.fps < 52;
-    const shadowHz = severe ? 20 : this.opts.perf || pressured ? 30 : 40;
+    const shadowHz = severe ? 20 : this.opts.perf || pressured ? 30 : 45;
     const shadowNow = performance.now();
     this.renderer.shadowMap.autoUpdate = false;
     const showMirror = hasMirror(mode);
