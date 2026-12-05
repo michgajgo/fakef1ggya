@@ -1,0 +1,6 @@
+AM26 steering wheel asset (am26-steering-wheel.glb)
+Original: AM26 - F1 25/F1 2026 DLC by DeX (https://sketchfab.com/davidalan12347), https://skfb.ly/pKNCK
+Source adaptation: LibreCorsa contributors, https://github.com/librecorsa/librecorsa/blob/main/scripts/cars/sources/am26-steering-wheel.glb
+Source blob: aa55f88ec3e0ef58276f6cc4526796499374f571
+License: Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/
+Changes in FakeF1ggya: runtime mounting, 1.14 scale, live LCD material/plane and steering linkage. Binary source is unmodified. No claim of endorsement.
