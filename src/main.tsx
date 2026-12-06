@@ -21,7 +21,7 @@ createRoot(document.getElementById("root")!).render(
 );
 
 // the intro theme starts with the first screen and is stopped when the race begins
-startMusic();
+if (!/\/controller\/?$/.test(location.pathname)) startMusic();
 
 // Pages HTML/JS entry point refresh check: regenerate a fresh build hash so the served
 // index HTML can be compared against the latest local build (dist/index.html).
