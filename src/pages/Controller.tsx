@@ -1,0 +1,96 @@
+import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { PhoneWheel, neutralWheel, normalizeWheelCode, type WheelStatus } from "../lib/phoneWheel";
+
+export default function Controller() {
+  const [code, setCode] = useState(() => normalizeWheelCode(location.hash.slice(1)));
+  const [status, setStatus] = useState<WheelStatus>("offline");
+  const link = useRef<PhoneWheel | null>(null);
+  const state = useRef(neutralWheel());
+  const [steer, setSteer] = useState(0);
+  const [pedals, setPedals] = useState({ throttle: 0, brake: 0 });
+  const [drs, setDrs] = useState(false);
+  const pointer = useRef<{ id: number; x: number; y: number; a: number } | null>(null);
+  const clear = () => {
+    const s = state.current;
+    s.steer = s.throttle = s.brake = 0; s.drs = false;
+    pointer.current = null; setSteer(0); setPedals({ throttle: 0, brake: 0 }); setDrs(false);
+    link.current?.send(s);
+  };
+  function connect() {
+    if (code.length !== 32) return;
+    link.current?.close(); state.current = neutralWheel(); clear();
+    const p = new PhoneWheel(code, false); link.current = p;
+    setStatus(p.status);
+    p.onStatus = s => { setStatus(s); if (s === "offline") clear(); };
+  }
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      if (document.visibilityState === "visible") link.current?.send(state.current);
+    }, 1000 / 60);
+    const hidden = () => { if (document.visibilityState !== "visible") { clear(); link.current?.close(); link.current = null; setStatus("offline"); } };
+    const leave = () => { clear(); link.current?.close(); link.current = null; setStatus("offline"); };
+    document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("blur", clear);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", hidden); window.removeEventListener("pagehide", leave); window.removeEventListener("blur", clear); link.current?.close(); };
+  }, []);
+  const angle = (e: PointerEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2);
+  };
+  const wheelDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (pointer.current || status !== "online") return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointer.current = { id: e.pointerId, x: e.clientX, y: e.clientY, a: angle(e) };
+  };
+  const wheelMove = (e: PointerEvent<HTMLDivElement>) => {
+    const p = pointer.current;
+    if (!p || p.id !== e.pointerId) return;
+    const a = angle(e), d = Math.atan2(Math.sin(a - p.a), Math.cos(a - p.a));
+    state.current.steer = Math.max(-1, Math.min(1, state.current.steer + d / (Math.PI / 2)));
+    p.a = a; setSteer(state.current.steer);
+  };
+  const wheelUp = (e: PointerEvent<HTMLDivElement>) => {
+    if (pointer.current?.id !== e.pointerId) return;
+    pointer.current = null; state.current.steer = 0; setSteer(0); link.current?.send(state.current);
+  };
+  const pedal = (key: "throttle" | "brake", value: number) => {
+    state.current[key] = value;
+    setPedals({ throttle: state.current.throttle, brake: state.current.brake });
+    link.current?.send(state.current);
+  };
+  const online = status === "online";
+  return <main className="fixed inset-0 flex flex-col overflow-auto bg-[#0d1016] p-3 text-white select-none" style={{ touchAction: "none", paddingTop: "max(12px, env(safe-area-inset-top))", paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <div><div className="text-xs tracking-[.3em] text-[#aab2c3]">FAKEF1 / REMOTE</div><h1 className="text-xl font-bold">스마트폰 핸들</h1></div>
+      <span className={online ? "text-green-400" : "text-amber-300"}>{online ? "● 연결됨" : status === "offline" ? "○ 연결 안 됨" : "◌ 연결 대기 중"}</span>
+      {online && <button className="rounded bg-white/10 px-4 py-2" onClick={() => { clear(); link.current?.close(); setStatus("offline"); }}>연결 해제</button>}
+    </header>
+    {!online ? <section className="m-auto w-full max-w-md space-y-4 rounded-xl border border-white/10 bg-white/5 p-5">
+      <p>주행 기기에서 스마트폰 핸들을 선택한 뒤 연결 코드를 입력하세요. 두 기기를 같은 Wi-Fi에 연결하세요.</p>
+      <input aria-label="연결 코드" className="w-full rounded bg-black p-3 font-mono text-sm" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={code} placeholder="32자리 연결 코드" onChange={e => setCode(normalizeWheelCode(e.target.value))} />
+      <button className="w-full rounded bg-[#e10600] py-3 font-bold disabled:opacity-40" disabled={code.length !== 32} onClick={connect}>{status === "offline" ? "핸들 연결" : "다시 연결"}</button>
+      <p className="text-xs text-[#aab2c3]">연결 후 입력은 기기 간 직접 전송됩니다. 연결이 실패하면 같은 공유기인지 확인하고 주행 화면에서 새 코드를 만들어 주세요.</p>
+    </section> : <section className="flex flex-1 flex-col justify-center gap-3 landscape:flex-row landscape:items-center">
+      <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2">
+        <div aria-label="회전식 핸들" className="relative aspect-square w-[min(55vw,34vh,260px)] min-w-[132px] touch-none rounded-full border border-white/10" onPointerDown={wheelDown} onPointerMove={wheelMove} onPointerUp={wheelUp} onPointerCancel={wheelUp} onLostPointerCapture={wheelUp}>
+          <svg viewBox="0 0 220 220" className="h-full w-full" style={{ transform: "rotate(" + (steer * 90) + "deg)" }}>
+            <circle cx="110" cy="110" r="94" fill="#11151b" stroke="#444c58" strokeWidth="19"/>
+            <path d="M26 78 Q110 99 194 78 L182 142 128 160 110 190 92 160 38 142Z" fill="#282f39" stroke="#6b7280" strokeWidth="3"/>
+            <rect x="77" y="100" width="66" height="39" rx="5" fill="#080b10" stroke="#79828d"/>
+            <text x="110" y="125" textAnchor="middle" fill="#e5e7eb" fontSize="15" fontWeight="bold">F1</text>
+            <path d="M101 16H119" stroke="#e10600" strokeWidth="8" strokeLinecap="round"/>
+            <circle cx="55" cy="112" r="7" fill="#f5c518"/><circle cx="165" cy="112" r="7" fill="#22c55e"/>
+          </svg>
+        </div>
+        <div className="text-xs tabular-nums text-[#aab2c3]">조향 {Math.round(steer * 90)}° · 손을 떼면 중앙</div>
+        <div className="flex gap-2">{(["pit", "camera", "reset"] as const).map((k, i) => <button key={k} className="rounded-lg border border-white/20 bg-white/10 px-4 py-3 text-sm font-bold active:bg-white/30" onClick={() => { state.current[k]++; link.current?.send(state.current); }}>{["PIT", "시점", "복귀"][i]}</button>)}</div>
+      </div>
+      <div className="flex flex-1 items-stretch justify-center gap-3 landscape:max-w-[42vw]">
+        {(["brake", "throttle"] as const).map((k) => <button key={k} className={"min-h-24 flex-1 touch-none rounded-xl border text-lg font-bold " + (k === "throttle" ? "border-green-500/60 bg-green-950" : "border-red-500/60 bg-red-950")} style={{ opacity: pedals[k] ? 1 : 0.7 }} onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); pedal(k, 1); }} onPointerUp={() => pedal(k, 0)} onPointerCancel={() => pedal(k, 0)} onLostPointerCapture={() => pedal(k, 0)}>{k === "throttle" ? "가속" : "브레이크"}</button>)}
+        <button className={"rounded-xl border border-yellow-500/50 px-3 font-bold " + (drs ? "bg-yellow-400 text-black" : "bg-white/10")} onClick={() => { state.current.drs = !state.current.drs; setDrs(state.current.drs); link.current?.send(state.current); }}>DRS</button>
+      </div>
+    </section>}
+    <footer className="text-center text-xs text-[#aab2c3]">가로 화면 권장 · 카메라와 마이크를 사용하지 않아요</footer>
+  </main>;
+}
