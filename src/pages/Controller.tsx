@@ -108,10 +108,10 @@ export default function Controller() {
       {online && <button className="rounded bg-white/10 px-4 py-2" onClick={() => { clear(); link.current?.close(); setStatus("offline"); }}>연결 해제</button>}
     </header>
     {!online ? <section className="m-auto w-full max-w-md space-y-4 rounded-xl border border-white/10 bg-white/5 p-5">
-      <p>주행 기기에서 스마트폰 핸들을 선택한 뒤 연결 코드를 입력하세요. 두 기기를 같은 Wi-Fi에 연결하세요.</p>
+      <p>주행 기기에서 스마트폰 핸들을 선택한 뒤 연결 코드를 입력하세요. 두 기기는 같은 Wi-Fi일 필요가 없어요. LTE·5G 또는 다른 Wi-Fi에서도 인터넷 연결이 있으면 사용할 수 있어요.</p>
       <input aria-label="연결 코드" className="w-full rounded bg-black p-3 font-mono text-sm" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={code} placeholder="32자리 연결 코드" onChange={e => setCode(normalizeWheelCode(e.target.value))} />
       <button className="w-full rounded bg-[#e10600] py-3 font-bold disabled:opacity-40" disabled={code.length !== 32} onClick={connect}>{status === "offline" ? "핸들 연결" : "다시 연결"}</button>
-      <p className="text-xs text-[#aab2c3]">연결 후 입력은 기기 간 직접 전송됩니다. 연결이 실패하면 같은 공유기인지 확인하고 주행 화면에서 새 코드를 만들어 주세요.</p>
+      <p className="text-xs text-[#aab2c3]">같은 네트워크에서는 직접 연결을 시도하고, 다른 네트워크에서는 암호화된 인터넷 중계를 사용해요. 연결이 실패하면 인터넷 연결을 확인하고 주행 화면에서 새 코드를 만들어 주세요.</p>
     </section> : <section className="flex flex-1 flex-col justify-center gap-3 landscape:flex-row landscape:items-center">
       <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2">
         <div aria-label="자이로 조향 표시" className="relative aspect-square w-[min(55vw,34vh,260px)] min-w-[132px] rounded-full border border-white/10">
