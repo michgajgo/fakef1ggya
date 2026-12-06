@@ -84,6 +84,13 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   let lampShaftMat: THREE.ShaderMaterial | null = null;
   let lampHalo: THREE.Mesh | null = null;
   let lampHaloMat: THREE.ShaderMaterial | null = null;
+  // A small fixed light pool illuminates real car/body materials near actual fixtures.
+  // No extra shadow maps and no changes to the number of lights during a race.
+  const localLamps: THREE.SpotLight[] = [];
+  const fixturePositions: { x: number; y: number; z: number; tx: number; ty: number; tz: number }[] = [];
+  const nearestFixtures = [-1, -1];
+  const nearestDistances = [Infinity, Infinity];
+  let lampLevel = 0, lampClock = 0;
   const glow = <M extends THREE.MeshStandardMaterial>(m: M, night: number, day = 0) => (glows.push([m, night, day]), m);
   // surfaces that turn darker when it rains: [material, dry roughness, dry colour]
   const wets: [THREE.MeshStandardMaterial, number, THREE.Color][] = [];
@@ -1381,6 +1388,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       tmp.position.set(hx, y + 14, hz); tmp.updateMatrix();
       heads.push(tmp.matrix.clone());
       lamps.push({ sample: i, x: hx, y: y + 14, z: hz });
+      fixturePositions.push({ x: hx, y: y + 14, z: hz, tx: track.px[i], ty: y, tz: track.pz[i] });
       brackets.push(boxAt(i * track.step, side * (w - 1.2), 14.27, 2.75, 0.17, 0.24, 0x515963));
       brackets.push(boxAt(i * track.step, side * (w - 2.4), 14.26, 1.98, 0.19, 1.43, 0x38414b));
     }
@@ -1405,6 +1413,14 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     roadGeo.setAttribute("lampA", new THREE.BufferAttribute(previous, 3));
     roadGeo.setAttribute("lampB", new THREE.BufferAttribute(next, 3));
     scene.add(poleM, headM);
+    // Two reusable spots on desktop; one on touch GPUs to preserve the mobile safety fix.
+    const lightCount = matchMedia("(pointer: coarse)").matches ? 1 : 2;
+    if (fixturePositions.length) for (let j = 0; j < lightCount; j++) {
+      const l = new THREE.SpotLight(0xfff2df, 0, 70, Math.PI * 0.29, 0.72, 2);
+      l.castShadow = false;
+      localLamps.push(l);
+      scene.add(l, l.target);
+    }
 
     // The air under a floodlight is never clear: dust and drizzle scatter each beam into a cone,
     // and on camera that cone is a soft volume, not a glass triangle. Two cones per lamp — a
@@ -1876,6 +1892,22 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     const col = new THREE.Color();
     mats.forEach((m, k) => { im.setMatrixAt(k, m); col.setHSL(0.6 + rand() * 0.1, 0.15, 0.6 + rand() * 0.4); im.setColorAt(k, col); });
     scene.add(im);
+    // Roof plant, parapets and stepped crowns: two batched draws, not hundreds of extra meshes.
+    const roofMat = keep(new THREE.MeshStandardMaterial({ color: 0x69717a, roughness: 0.84, metalness: 0.16 }));
+    const roofs = new THREE.InstancedMesh(bg, roofMat, mats.length);
+    const penthouses = new THREE.InstancedMesh(bg, roofMat, mats.length);
+    const p = new THREE.Vector3(), q = new THREE.Quaternion(), sz = new THREE.Vector3();
+    mats.forEach((matrix, k) => {
+      matrix.decompose(p, q, sz);
+      tmp.quaternion.copy(q);
+      tmp.position.set(p.x, p.y + sz.y / 2 + 0.65, p.z);
+      tmp.scale.set(sz.x * 1.025, 1.3, sz.z * 1.025); tmp.updateMatrix(); roofs.setMatrixAt(k, tmp.matrix);
+      const plantH = 1.6 + (k % 5) * 0.72;
+      tmp.position.y += 0.65 + plantH / 2;
+      tmp.scale.set(sz.x * (0.28 + (k % 3) * 0.09), plantH, sz.z * 0.42); tmp.updateMatrix(); penthouses.setMatrixAt(k, tmp.matrix);
+    });
+    roofs.computeBoundingSphere(); penthouses.computeBoundingSphere();
+    scene.add(roofs, penthouses);
   }
 
   // ---------- the horizon the real circuit actually has: its own city, its own mountains or
@@ -2101,25 +2133,34 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   scene.add(clouds);
 
   // ---------- far mountain silhouettes, tinted toward the horizon (outside the fog)
-  const farMat = keep(new THREE.MeshBasicMaterial({ color: cfg.hills, fog: false }));
+  const farMat = keep(new THREE.MeshBasicMaterial({ color: cfg.hills, fog: false, vertexColors: true, side: THREE.DoubleSide }));
   {
-    const mm = farMat;
-    const mg = keep(new THREE.ConeGeometry(1, 1, 7, 1, true));
-    const count = 70;
-    const im = new THREE.InstancedMesh(mg, mm, count);
-    const tmp = new THREE.Object3D();
-    for (let k = 0; k < count; k++) {
-      const a = (k / count) * Math.PI * 2 + rand() * 0.08;
-      const r = 3900 + rand() * 500;
-      const h = track.meta.scenery === "city" || track.meta.scenery === "desert" ? 90 + rand() * 200 : 180 + rand() * 420;
-      tmp.position.set(Math.cos(a) * r, h / 2 - 30, Math.sin(a) * r);
-      tmp.scale.set(350 + rand() * 450, h, 350 + rand() * 450);
-      tmp.rotation.set(0, rand() * 3, 0);
-      tmp.updateMatrix();
-      im.setMatrixAt(k, tmp.matrix);
+    // Continuous layered ridge silhouettes. Unlike the old cones they remain fixed in world
+    // coordinates, so only clouds drift, not the mountains or the entire horizon.
+    const pos: number[] = [], colors: number[] = [], indices: number[] = [];
+    const segments = 256;
+    const amplitude = track.meta.scenery === "city" ? 85 : track.meta.scenery === "desert" ? 140 : 330;
+    const seed = (track.n % 73) * 0.19;
+    for (let layer = 0; layer < 3; layer++) {
+      const radius = Math.max(2700, span * 0.8 + 950) + layer * 730;
+      for (let i = 0; i <= segments; i++) {
+        const a = i / segments * Math.PI * 2;
+        const f = 0.48 + 0.24 * Math.sin(a * 5 + seed + layer) + 0.15 * Math.sin(a * 11 - layer * 2) + 0.09 * Math.sin(a * 23 + seed * 3) + 0.04 * Math.sin(a * 47);
+        const height = amplitude * (0.36 + Math.max(0, f)) * (0.8 + layer * 0.38);
+        const base = pos.length / 3;
+        pos.push(cx + Math.cos(a) * radius, -60, cz + Math.sin(a) * radius, cx + Math.cos(a) * radius, height, cz + Math.sin(a) * radius);
+        const shade = 0.65 + layer * 0.13;
+        colors.push(shade * 0.73, shade * 0.77, shade * 0.82, shade, shade, Math.min(1, shade * 1.05));
+        if (i < segments) indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+      }
     }
-    im.frustumCulled = false;
-    clouds.add(im);
+    const ridge = keep(new THREE.BufferGeometry());
+    ridge.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    ridge.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    ridge.setIndex(indices);
+    const mesh = new THREE.Mesh(ridge, farMat);
+    mesh.name = "Fixed layered distant terrain";
+    scene.add(mesh);
   }
 
   // ---------- distant hills
@@ -2149,6 +2190,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     guide,
     setSky(k, wetness) {
       renderer.toneMappingExposure = k.exposure;
+      lampLevel = Math.max(0, Math.min(1, k.lamps));
       scene.environmentIntensity = k.env;
       fog.color.copy(k.fog); fog.near = k.fogNear; fog.far = k.fogFar;
       const u = skyMat.uniforms;
@@ -2234,6 +2276,26 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     },
     update(focus, dt = 0.016, guideAt = focus) {
       advanceWetSurface(dt);
+      // Search at 8 Hz, not on each of the 240 possible rendered frames. The actual light
+      // position stays at a fixture and intensity fades with distance rather than following the car.
+      lampClock += dt;
+      if (lampClock >= 0.125 && localLamps.length) {
+        lampClock = 0;
+        nearestFixtures.fill(-1); nearestDistances.fill(Infinity);
+        if (lampLevel > 0.015) for (let j = 0; j < fixturePositions.length; j++) {
+          const l = fixturePositions[j];
+          const dx = l.x - focus.x, dz = l.z - focus.z, d2 = dx * dx + dz * dz;
+          if (d2 < nearestDistances[0]) { nearestDistances[1] = nearestDistances[0]; nearestFixtures[1] = nearestFixtures[0]; nearestDistances[0] = d2; nearestFixtures[0] = j; }
+          else if (d2 < nearestDistances[1]) { nearestDistances[1] = d2; nearestFixtures[1] = j; }
+        }
+        for (let j = 0; j < localLamps.length; j++) {
+          const light = localLamps[j], fixture = fixturePositions[nearestFixtures[j]];
+          if (!fixture) { light.intensity = 0; continue; }
+          light.position.set(fixture.x, fixture.y, fixture.z);
+          light.target.position.set(fixture.tx, fixture.ty, fixture.tz);
+          light.intensity = 1700 * lampLevel * (1 - THREE.MathUtils.smoothstep(Math.sqrt(nearestDistances[j]), 25, 65));
+        }
+      }
       guideFocus.value.copy(guideAt);
       guideClock.value += dt;
       sun.position.copy(focus).add(sunOffset);
@@ -2307,6 +2369,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     },
     dispose() {
       sun.shadow.dispose();
+      for (const light of localLamps) { scene.remove(light, light.target); light.dispose(); }
       for (const d of disposables) d.dispose();
       disposables.length = 0;
     },
