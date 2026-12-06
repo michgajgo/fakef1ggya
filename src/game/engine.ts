@@ -1,19 +1,21 @@
 import * as THREE from "three";
 import { SkyEnv } from "./env";
 import { DRIVERS, TEAMS, findCircuit, findDriver, seatOf, teamIndex, type CircuitMeta } from "./circuits";
-import { RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, type RawTrack } from "./track";
+import { GRAVITY, RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, verticalLoad, type RawTrack } from "./track";
 import { CLOCK_SPEED, WEATHER, applyWeather, fmtClock, makeSky, randomMist, skyAt, type Weather } from "./sky";
 import { buildCar, drawDisplay, type CarRig } from "./carModel";
 import { buildWorld, type World } from "./world";
-import { EngineAudio } from "./audio";
+import { EngineAudio, audioForeground, soundPaused, exitRaceAudio } from "./audio";
 import { TIRES, tireGrip, tireTempGrip, wetBalance, type Compound } from "./tires";
 import { Visor } from "./visor";
 import { LEVELS, type Level } from "./settings";
 import { Crew, Debris, Rain, Smoke, Spray, Sparks, Splash } from "./fx";
-import { setTailLights } from "./wetshader";
+import { setTailLights, setWetReflectionBudget } from "./wetshader";
 import { Ghosts, type RemoteCar } from "./ghosts";
 import { PostFX } from "./postfx";
 import { installVolumetricFog } from "./fog";
+import { RaceMetrics } from "./raceMetrics";
+import { pitService } from "./pitService";
 
 export type RaceOptions = {
   circuit: CircuitMeta["id"];
@@ -28,7 +30,6 @@ export type RaceOptions = {
   practice?: boolean; // alone on track, no lap limit, every lap time kept
   tt?: boolean; // time trial: practice plus the live gap to your own best lap
   solo?: boolean; // a guest room: only the real players are on track, no computer cars
-  physicsHz?: 120 | 500;
   perf?: boolean; // native refresh first: a lower resolution ceiling and a lighter rain field
 };
 
@@ -131,7 +132,18 @@ type Car = {
   prevS: number; prevD: number; prevPsi: number;
   // body heave on its suspension spring: it settles after a kerb or a hit instead of snapping
   heave: number; heaveV: number;
+  // 0 on tarmac .. 1 fully on grass or gravel; roughPh runs the jolts at a rate the eye can read
+  rough: number; roughPh: number;
 };
+
+// smooth 1D value noise in -1..1 for the grass ride: lumps of uneven size, never periodic
+function lumpHash(n: number) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; }
+export function groundLump(x: number) {
+  const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
+  const a = lumpHash(i), b = lumpHash(i + 1);
+  const i2 = Math.floor(x * 2.3), f2 = x * 2.3 - i2, u2 = f2 * f2 * (3 - 2 * f2);
+  return (a + (b - a) * u) * 0.72 + (lumpHash(i2 + 57) + (lumpHash(i2 + 58) - lumpHash(i2 + 57)) * u2) * 0.28;
+}
 
 export type PitHud = { state: Car["pit"]; requested: boolean; next: Compound; timer: number; stop: number; repair: Part[]; limiter: boolean };
 
@@ -219,7 +231,7 @@ const speedCap = (team: number, drs: boolean) =>
   TEAMS[team]?.id === "apex" ? (drs ? TOP_SPEED_DRS : TOP_SPEED) : drs ? RIVAL_TOP_DRS : RIVAL_TOP;
 export class Race {
   track: Track;
-  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: false, drs: false };
+  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: false, drs: false, fastSteer: false };
   phase: Hud["phase"] = "grid";
   onHud?: (h: Hud) => void;
   onLap?: (lap: LapEntry) => void;
@@ -270,11 +282,16 @@ export class Race {
   private readonly maxSteps: number;
   private physicsSteps = 0;
   private droppedPhysicsSeconds = 0;
+  private clampedPhysicsSeconds = 0;
+  private readonly metricsEnabled = new URLSearchParams(location.search).get("metrics") === "1";
+  private metrics: RaceMetrics | null = null;
+  private reflectionBudget = 1;
   private resetFrameClock = () => {
     if (document.hidden) return;
     const now = performance.now();
     this.last = this.previousRaf = this.fpsT = now;
     this.acc = this.renderAcc = this.fpsN = 0;
+    this.metrics?.resetCadence();
     for (const car of this.cars) {
       car.prevS = car.s;
       car.prevD = car.d;
@@ -283,7 +300,14 @@ export class Race {
   };
 
   get simulationTiming() {
-    return { stepHz: 1 / this.stepSeconds, steps: this.physicsSteps, droppedSeconds: this.droppedPhysicsSeconds };
+    return { stepHz: 1 / this.stepSeconds, steps: this.physicsSteps, simulatedSeconds: this.physicsSteps * this.stepSeconds,
+      backlogSeconds: this.acc, droppedSeconds: this.droppedPhysicsSeconds + this.clampedPhysicsSeconds,
+      clampedSeconds: this.clampedPhysicsSeconds };
+  }
+  get performanceTiming() {
+    if (!this.metrics) return null;
+    return { ...this.metrics.snapshot(), physics: this.simulationTiming, output: "SDR/sRGB", internal: this.postOn && this.post ? "half-float HDR" : "direct WebGL2", antialias: this.postOn && this.post ? this.post.antialias : "MSAA",
+      width: this.canvas.width, height: this.canvas.height, reflectionBudget: this.reflectionBudget };
   }
   private previousRaf = 0;
   private refreshMs = 1000 / 60;
@@ -294,6 +318,8 @@ export class Race {
   private lastQualityUp = 0;
   // seconds the frames have been over budget in a row: one slow quarter second is a corner
   private slowT = 0;
+  private rivalLodPressure = false;
+  private rivalLodStable = 0;
   private readonly touchDisplay = matchMedia("(pointer: coarse)").matches;
   private hudT = 0;
   private fpsN = 0;
@@ -304,10 +330,6 @@ export class Race {
   private shake = 0;
   // collision energy for controller force feedback: Race reads it each frame and pulses the pad
   haptic = 0;
-  // the instant of the last lightning strike, so the flash can flicker and fade over the next
-  // second and a half instead of being a single bright frame
-  private boltAt = -1;
-  private boltSeed = 0;
   private slip = 0;
   private tow = 0;
   private message = "";
@@ -357,11 +379,6 @@ export class Race {
   // smoothed milliseconds of work per frame (physics + render), which is what the picture quality
   // is chosen from: it does not care whether the screen runs at 30 or 144 Hz
   private workMs = 8;
-  // soft shadow maps: 1536 lines over the stretch of road around the car. One downgrade to 1024
-  // is allowed if the machine cannot hold its frame rate; the program is never rebuilt for it.
-  private shadowSize = 2048;
-  private shadowAt = -Infinity;
-  private shadowSlowT = 0;
   // the orbit test camera's options are read once, not rebuilt from the query every frame
   private orbitNear = /orbit=near/.test(location.search);
   private orbitAng = new URLSearchParams(location.search).get("ang");
@@ -399,8 +416,6 @@ export class Race {
   private radioMessage = "";
   private radioUntil = 0;
   private rainSaid = false;
-  // a distant storm flickers over a wet circuit now and then, and the thunder follows
-  private nextBolt = 8 + Math.random() * 16;
   private displayT = 0;
   // the player's garage bay, found once: its shutter rolls up while the car is in the box
   private pitBay = -1;
@@ -416,23 +431,44 @@ export class Race {
   // garbage a frame makes is one more small pause in the middle of the picture
   private tmpFwd = new THREE.Vector3();
   private tmpLook = new THREE.Vector3();
+  private tmpListenerUp = new THREE.Vector3();
   private tmpJitter = new THREE.Vector3();
   private tmpEye = new THREE.Vector3();
   // the final picture: HDR bloom and the colour grade. Built after the first resize has measured
   // the screen; `?nopost` or a machine that cannot hold the frame rate falls back to a direct draw
   private post: PostFX | null = null;
-  private postOn = !/nopost/.test(location.search);
+  // Mobile drivers may present a black frame from HDR/MSAA composer targets even when the mirror works.
+  // Keep the main scene on the default framebuffer for touch devices; retain desktop HDR when supported.
+  private postOn = !this.touchDisplay && !/nopost/.test(location.search);
+  private contextLost = false;
+  private onContextLost = (event: Event) => {
+    event.preventDefault();
+    this.contextLost = true;
+    this.postOn = false;
+    this.metrics?.dispose();
+    this.metrics = null;
+  };
+  private onContextRestored = () => {
+    this.contextLost = false;
+    if (this.metricsEnabled) this.metrics = new RaceMetrics(this.renderer);
+    this.mirrorTime = -Infinity;
+    this.resetFrameClock();
+    this.resize();
+  };
   private postDrops = 0;
   // brake-disc temperature for the player's car: rises under braking, cools on the straight
   private brakeHeat = 0;
   // three nearest rivals, reused every frame: the audio placement used to allocate an array, 21
   // small objects and a sort on every rendered frame, and that garbage is a hitch the eye sees
-  private nearBuf: { x: number; y: number; z: number; speed: number; throttle: number; d: number }[] = [
-    { x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
-    { x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
-    { x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
+  private nearBuf: { id: number; x: number; y: number; z: number; speed: number; throttle: number; d: number }[] = [
+    { id: -1, x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
+    { id: -1, x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
+    { id: -1, x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
   ];
-  private nearOut: { x: number; y: number; z: number; speed: number; throttle: number; d: number }[] = [];
+  private nearOut: typeof this.nearBuf = [];
+  private lastAudioSpatial = -Infinity;
+  private projectedFov = NaN;
+  private projectedNear = NaN;
   // the last few frames' CPU time. The quality decision reads the median, not the mean, so one
   // long frame (a texture upload, a shader compile, a garbage collection) cannot be mistaken for
   // a machine that is really too slow, and the picture does not step down and up around it.
@@ -471,21 +507,23 @@ export class Race {
     // MSAA up to a 2x screen: a tablet used to get neither the extra pixels nor the smoothing,
     // which is what made the picture look soft and stepped at the same time
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" }));
+    if (this.metricsEnabled) this.metrics = new RaceMetrics(r);
+    this.reflectionBudget = this.touchDisplay || opts.perf ? 0.74 : 1;
     this.level = LEVELS[opts.difficulty] ?? LEVELS[2];
     this.pitNext = opts.tire === "medium" ? "hard" : "medium";
     r.toneMapping = THREE.AgXToneMapping;
     r.outputColorSpace = THREE.SRGBColorSpace;
-    // Soft PCF shadows: the light covers only the section of road around the player (see world.ts),
-    // so the pass is a fraction of what a whole-circuit shadow camera would cost.
-    r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Performance-first: no dynamic shadow passes, including the rear-view mirror.
+    r.shadowMap.enabled = false;
+    r.shadowMap.autoUpdate = false;
+    r.shadowMap.needsUpdate = false;
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
     const supportsHdr = r.extensions.has("EXT_color_buffer_float") || r.extensions.has("EXT_color_buffer_half_float");
     this.env = supportsHdr ? new SkyEnv(r, this.scene) : null;
     // Bloom plus the colour grade. A touch screen already runs at two device pixels per point,
     // so it gets the grade and a cheaper bloom buffer instead of extra multisamples.
-    this.shadowSize = opts.perf ? 1024 : 3072;
-    this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
+    // A desktop GPU antialiases the small mirror picture too, so the cars behind do not shimmer in it.
+    this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false, samples: this.touchDisplay ? 0 : 4 });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.mirrorRT.texture.minFilter = THREE.LinearFilter;
     this.mirrorRT.texture.magFilter = THREE.LinearFilter;
@@ -498,11 +536,14 @@ export class Race {
     // the fog chunk must be replaced before the first material compiles
     installVolumetricFog();
     this.world = buildWorld(this.scene, this.track, r);
-    this.world.setShadowSize(this.shadowSize);
     // HDR bloom and grade: the bright things in an HDR scene (lamps, glints, the wet road) bleed
     // into their neighbours the way a camera lens does, and the grade puts the contrast back that
     // the tone map flattens. A phone-class GPU gets no extra multisampling here.
-    if (this.postOn) this.post = new PostFX(r, this.scene, this.camera, this.opts.perf ? 0 : 2);
+    this.postOn = this.postOn && supportsHdr;
+    if (this.postOn) {
+      try { this.post = new PostFX(r, this.scene, this.camera, 0); }
+      catch (error) { this.postOn = false; console.warn("PostFX unavailable; using direct rendering", error); }
+    }
     this.weather = opts.weather ?? "clear";
     this.startRain = WEATHER[this.weather].rain;
     this.rainRate = this.surfaceWater = this.startRain;
@@ -528,7 +569,7 @@ export class Race {
     this.skyHeading = (hsh % 628) / 100;
     this.updateSky();
     this.player = this.spawnCars();
-    if (this.autopilot || this.apLog) (window as unknown as { __race: Race }).__race = this;
+    if (this.autopilot || this.apLog || this.metricsEnabled) (window as unknown as { __race: Race }).__race = this;
     this.sparks = new Sparks(this.scene);
     // the crew stands at the player's own box, not the first one on the lane
     this.crew = new Crew(this.scene, this.track, TEAMS[this.player.team].primary, this.player.pitBox);
@@ -541,6 +582,8 @@ export class Race {
     this.visor = new Visor(canvas.parentElement ?? document.body);
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(canvas);
+    canvas.addEventListener("webglcontextlost", this.onContextLost);
+    canvas.addEventListener("webglcontextrestored", this.onContextRestored);
     this.resize();
     // Build every shader program while the loading card is still up. Without this the first
     // corner, the first rain shower or the first damaged wing compiles a new program mid-race and
@@ -578,7 +621,7 @@ export class Race {
       const c: Car = {
         idx: slot, code: drv.code, name: drv.name, team, seat: seatOf(drv), player: isPlayer,
         s: s0, d: d0, v: 0, psi: 0, steer: 0, throttle: 0, brake: 0, drs: false,
-        prevS: s0, prevD: d0, prevPsi: 0, heave: 0, heaveV: 0,
+        prevS: s0, prevD: d0, prevPsi: 0, heave: 0, heaveV: 0, rough: 0, roughPh: 0,
         style: (["attack", "defend", "balanced"] as const)[drv.num % 3], moveUntil: 0, nextDefense: 0,
         pace: isPlayer ? this.track.vProfile : this.track.paceProfile(skills[ai]), laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), targetV: 0, latV: 0, react: 0.15 + Math.random() * 0.35,
         lapStart: 0, lastLap: 0, bestLap: Infinity, laps: 0, sectorStart: 0, sector: 0, sectors: ["none", "none", "none"], bestSectors: [Infinity, Infinity, Infinity], sectorTimes: [0, 0, 0],
@@ -645,6 +688,13 @@ export class Race {
   }
 
   get playerSpeed() { return this.player.v; }
+  get hapticSurface() {
+    if (this.phase !== "racing" || this.player.pit === "box" || Math.abs(this.player.v) < 4) return 0;
+    const p = this.player, speed = Math.abs(p.v);
+    return Math.min(0.5, (p.bump ? 0.21 : this.offTrackNow ? 0.16 + p.rough * 0.08 : 0)
+      + (p.bump || this.offTrackNow ? Math.min(0.18, speed / 350) : 0)
+      + Math.min(0.12, this.slip * 0.36) + (p.brake > 0.82 ? 0.04 : 0));
+  }
 
   // guest rooms: where this car is on the road, for the other browsers in the room
   netState() {
@@ -687,8 +737,10 @@ export class Race {
   }
 
   enableAudio() {
+    if (this.disposed || this.phase === "finished" || !audioForeground() || soundPaused()) return;
     if (!this.audio) {
-      this.audio = new EngineAudio();
+      try { this.audio = new EngineAudio(() => { this.audio = null; }); }
+      catch (error) { console.warn("Game audio unavailable", error); return; }
       this.audio.setRain(this.rainRate);
       // the grid used to be silent until the lights: start the car as soon as sound is unlocked
       this.audio.startup();
@@ -696,9 +748,6 @@ export class Race {
     // Browsers may leave the context suspended until a real user gesture. Resume here so a race
     // that opens while the context is locked still wakes up instead of staying silent.
     this.audio.resume();
-    if (this.audio.ctx.state === "suspended") {
-      this.audio.ctx.resume().catch(() => {});
-    }
   }
 
   startLights(fixed = false) {
@@ -721,6 +770,7 @@ export class Race {
     if (!this.practice || this.phase !== "racing") return;
     this.player.finished = this.raceTime || 0.01;
     this.phase = "finished";
+    exitRaceAudio();
   }
 
   setCamera(mode: CamMode) {
@@ -741,13 +791,15 @@ export class Race {
     p.d = Math.max(-this.track.hw + 1.5, Math.min(this.track.hw - 1.5, p.d));
   }
 
+  private tmpSize = new THREE.Vector2();
   private resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
     // The scene is drawn at `lines` scanlines and the browser stretches it to the window. The
     // ceiling is the screen's own resolution, so a high-density panel is drawn at close to one
     // device pixel per pixel instead of being blown up from 900 lines (which looked soft).
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Allow dense desktop and ultrawide panels while retaining the existing UHD pixel cap.
+    const dpr = Math.min(window.devicePixelRatio || 1, this.touchDisplay ? 2 : 2.5);
     // "프레임 우선" trades the top of the resolution range for headroom: the picture is still
     // sharp, but a weaker GPU cannot be pushed to the lines it will never hold.
     // The ceiling is the panel's own pixels: on an iPad Air that is 1640-2048 lines, so the
@@ -763,19 +815,35 @@ export class Race {
       this.lines = this.opts.perf ? Math.min(this.lineCap, 1000) : this.lineCap;
     }
     this.lines = Math.min(this.lines, this.lineCap);
-    this.renderer.setDrawingBufferSize(w, h, Math.min(dpr, this.lines / h));
+    // Respect GPU texture limits and UHD pixel budget while preserving adaptive native refresh.
+    const maxTexture = this.renderer.capabilities.maxTextureSize;
+    const maxPixels = this.touchDisplay ? 3_686_400 : 8_294_400;
+    const ratio = Math.min(dpr, this.lines / h, maxTexture / w, maxTexture / h, Math.sqrt(maxPixels / (w * h)));
+    const size = this.renderer.getSize(this.tmpSize);
+    if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio) {
+      this.renderer.setDrawingBufferSize(w, h, ratio);
+    }
     // the composer's buffers follow the drawing buffer, not the CSS size: one pixel per drawn
     // pixel, so bloom never softens the picture it is added to
-    this.post?.setSize(w, h, this.renderer.getPixelRatio());
+    if (this.postOn && this.post) {
+      try { this.post.setSize(w, h, this.renderer.getPixelRatio()); }
+      catch (error) { this.postOn = false; console.warn("PostFX resize failed", error); }
+    }
     this.visor.resize(w, h);
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
     if (this.mirrorRT) {
       const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = Math.min(1.5, this.renderer.getPixelRatio());
-      this.mirrorRT.setSize(Math.max(64, Math.round(mw * pr)), Math.max(16, Math.round(mh * pr)));
+      const rw = Math.max(64, Math.round(mw * pr)), rh = Math.max(16, Math.round(mh * pr));
+      if (this.mirrorRT.width !== rw || this.mirrorRT.height !== rh) {
+        this.mirrorRT.setSize(rw, rh);
+        this.mirrorTime = -Infinity;
+      }
     }
 
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.projectedFov = this.camera.fov;
+    this.projectedNear = this.camera.near;
   }
 
   // Compile the programs the scene will need before the first frame. three compiles lazily the
@@ -796,6 +864,8 @@ export class Race {
   private frame = (now: number) => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.frame);
+    if (!audioForeground()) { this.last = this.previousRaf = now; return; }
+    if (this.contextLost || this.renderer.getContext().isContextLost() || !this.canvas.clientWidth || !this.canvas.clientHeight) { this.last = this.previousRaf = now; return; }
     const interval = now - this.previousRaf;
     this.previousRaf = now;
     if (interval >= 3 && interval < 40) {
@@ -808,9 +878,12 @@ export class Race {
     }
     // Render every native animation frame, including 240 Hz displays. No deliberate frame skipping.
     const work0 = performance.now();
-    let dt = (now - this.last) / 1000;
+    let dt = Math.max(0, (now - this.last) / 1000);
     this.last = now;
-    if (dt > this.maxDt) dt = this.maxDt;
+    if (dt > this.maxDt) {
+      this.clampedPhysicsSeconds += (dt - this.maxDt) * this.timeScale;
+      dt = this.maxDt;
+    }
     dt *= this.timeScale;
     // The picture quality is judged four times a second instead of once: a corner that costs a few
     // frames used to go on dropping frames for up to a second before the resolution answered it, and
@@ -826,14 +899,6 @@ export class Race {
       // Adapt to native refresh up to 240 Hz (4.17 ms budget) without synthesizing frames.
       const budget = Math.max(1000 / 240, Math.min(1000 / 60, this.refreshMs));
       const target = 1000 / budget;
-      // A machine that stays under its frame rate gives up shadow resolution before it gives up
-      // shadows: the map is reallocated once at 1024 and every material keeps its program.
-      if (this.phase !== "grid" && this.fps < target * 0.82) {
-        if ((this.shadowSlowT += 0.25) > 1.5 && this.shadowSize > 1024) {
-          this.shadowSize = 1024;
-          this.world.setShadowSize(this.shadowSize);
-        }
-      } else this.shadowSlowT = Math.max(0, this.shadowSlowT - 0.25);
       if (this.phase !== "grid") {
         // A dip has to last to count: one slow quarter second is a corner, a shader compile or a
         // texture upload, not a machine that cannot hold the frame rate. The reading is the
@@ -845,11 +910,18 @@ export class Race {
         }
         const slowNow = med > budget * 0.92 || this.fps < target * 0.9;
         this.slowT = slowNow ? this.slowT + 0.25 : 0;
+        // Hysteresis: never swap rival geometry back and forth as quality counters reset.
+        if (slowNow) {
+          this.rivalLodStable = 0;
+          if (this.slowT >= 0.5) this.rivalLodPressure = true;
+        } else if (this.rivalLodPressure && this.fps >= target * 0.97 && med < budget * 0.7) {
+          if ((this.rivalLodStable += 0.25) >= 12) this.rivalLodPressure = false;
+        } else this.rivalLodStable = 0;
         // A drop reallocates the whole drawing buffer, which is a visible flash. It is worth it
         // only for a machine that is clearly failing, so the dip must last five seconds and the
         // picture cannot climb back for a while after it.
         // Give the cached shadow/mirror budgets time to settle before reducing main resolution.
-        if (this.slowT >= 2.5) {
+        if (this.slowT >= (this.fps < target * 0.65 ? 0.75 : 1.5) && now - this.lastQualityDrop > 1500) {
           this.slowT = 0;
           this.stableSeconds = 0;
           this.lastQualityDrop = now;
@@ -858,21 +930,25 @@ export class Race {
           const step = this.fps < target * 0.6 ? 320 : this.fps < target * 0.8 ? 192 : 96;
           // The floor stays high enough that the picture never turns grainy: the frame rate is
           // bought with fewer lines, not by dropping to a blurry 540-line image.
-          const floor = this.opts.perf ? 720 : 960;
-          if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
-          // Bloom is the most expensive full-screen pass. A machine that is already failing gives
-          // it up (a smaller blur buffer first, then the whole post chain) before it loses the
-          // resolution the road's detail lives in.
-          this.post?.reduceBloomCost();
-          if (++this.postDrops >= 4) { this.postOn = false; this.post?.setEnabled(false); }
+          const floor = this.touchDisplay ? 720 : this.opts.perf ? 720 : 960;
+          // Reduce only distant analytic rays first in wet scenes. Leave near reflections and the
+          // environment fallback intact. Then reduce bloom before resizing the main framebuffer.
+          if (this.wetness > 0.15 && this.reflectionBudget > 0.5) this.reflectionBudget = 0.5;
+          else if (this.postOn && this.postDrops < 2) {
+            this.postDrops++;
+            this.post?.reduceBloomCost(this.postDrops === 2);
+          } else if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
+          else if (this.postOn && this.postDrops === 2) { this.postDrops++; this.post?.dropAntialias(); }
+          else if (this.postOn && ++this.postDrops >= 4) { this.postOn = false; this.post?.setEnabled(false); }
         } else if (!slowNow && this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
           // Sharpness comes back when the frames fit again, but only after a long calm spell and
           // at most once a minute: the old quick raise/lower cycle was itself a slow flicker.
-          if (++this.stableSeconds >= (this.touchDisplay ? 160 : 80) && this.lines < this.lineCap && now - this.lastQualityDrop > 45000 && now - this.lastQualityUp > 60000) {
-            this.lines = Math.min(this.lineCap, this.lines + 48);
+          const reflectionCap = this.touchDisplay || this.opts.perf ? 0.74 : 1;
+          if (++this.stableSeconds >= (this.touchDisplay ? 160 : 80) && (this.lines < this.lineCap || this.reflectionBudget < reflectionCap) && now - this.lastQualityDrop > 45000 && now - this.lastQualityUp > 60000) {
             this.stableSeconds = 0;
             this.lastQualityUp = now;
-            this.resize();
+            if (this.lines < this.lineCap) { this.lines = Math.min(this.lineCap, this.lines + 48); this.resize(); }
+            else this.reflectionBudget = reflectionCap;
           }
         } else this.stableSeconds = 0;
       }
@@ -881,18 +957,21 @@ export class Race {
     // local time keeps moving once the lights come on
     if (this.phase !== "grid") this.hour = (this.hour + (dt * CLOCK_SPEED) / 3600) % 24;
     if (Math.abs(this.hour - this.skyT) > 0.004) this.updateSky();
+    const physicsStart = this.metrics?.begin("physics");
     this.advancePhysics(dt);
+    this.metrics?.end("physics", physicsStart);
     this.haptic *= Math.exp(-dt * 5);
-    this.updateFlash();
     // The page is redrawn ten times a second: every React pass is a few milliseconds of main
     // thread, and at 144 fps that alone is a visible hiccup ten times a second.
     if (now - this.hudT > 125) { this.hudT = now; this.emitHud(); }
     this.renderAcc += dt;
     if (this.phase === "grid" && now - this.lastRender < 66) return;
     this.lastRender = now;
+    this.metrics?.startFrame();
     this.render(this.renderAcc);
     this.fpsN++; // Count rendered frames, not animation callbacks.
     const work = performance.now() - work0;
+    this.metrics?.finishFrame(now, work);
     this.workMs += (work - this.workMs) * 0.08;
     this.workHist.push(work);
     if (this.workHist.length > 24) this.workHist.shift();
@@ -953,34 +1032,6 @@ export class Race {
       car.rig.band.color.set(TIRES[car.compound].color);
     }
     this.updateSky(true);
-  }
-
-  private updateThunder(dt: number) {
-    if (this.sky.rain <= 0.05 || this.phase === "grid") return;
-    this.nextBolt -= dt;
-    if (this.nextBolt > 0) return;
-    this.nextBolt = 12 + Math.random() * 22;
-    this.boltAt = this.tSec;
-    this.boltSeed = Math.random() * 12;
-    this.audio?.thunder(0.45 + Math.random() * 0.5, 0.7 + Math.random() * 1.4);
-  }
-
-  // A strike is not one frame of white: it is two or three flickers and a slow afterglow. The
-  // sky dome and the cloud deck take the light, the post grade brightens the whole picture a
-  // little, and thunder arrives with its delay from the audio side.
-  private updateFlash() {
-    if (this.boltAt < 0) return;
-    const age = this.tSec - this.boltAt;
-    if (age > 2.2) { this.boltAt = -1; this.world.setFlash(0); return; }
-    const marks = [0, 0.085, 0.19, 0.36, 0.62];
-    const gains = [1, 0.55, 0.9, 0.42, 0.2];
-    let f = 0;
-    for (let i = 0; i < marks.length; i++) {
-      if (age >= marks[i]) f = Math.max(f, gains[i] * Math.exp(-(age - marks[i]) * 7.5));
-    }
-    // a fast strobing wobble inside the flash: a real bolt's channel is not steady
-    f *= 0.8 + 0.2 * Math.sin(age * 78 + this.boltSeed);
-    this.world.setFlash(Math.max(0, f));
   }
 
   get offTrackNow() { const p = this.player; return Math.abs(p.d) > this.track.roadWidth(p.s, p.d) + 1.4; }
@@ -1296,7 +1347,7 @@ export class Race {
         c.steer = 0;
         c.kYaw = 0;
         c.vd = 0;
-        c.bump = 0;
+        c.bump = 0; c.rough = 0;
         c.d = Math.max(-hw + 1.5, Math.min(hw - 1.5, c.d));
         c.laneOff = c.d - tr.sample(tr.raceD, c.s);
         c.prevS = c.s;
@@ -1350,7 +1401,7 @@ export class Race {
       c.psi = 0;
       c.steer = 0;
       c.vd = 0;
-      c.bump = 0;
+      c.bump = 0; c.rough = 0;
     } else {
       const dDot = dt > 1e-6 ? (c.d - c.dPrev) / dt : 0;
       const wantPsi = Math.atan2(dDot, Math.max(c.v, 16));
@@ -1361,7 +1412,7 @@ export class Race {
       c.psi = Math.max(-0.16, Math.min(0.16, c.psi)) * taper;
       c.steer = Math.max(-0.2, Math.min(0.2, -tr.sample(tr.raceK, c.s + 8) * 9 - c.psi * 1.05));
       c.vd = 0;
-      c.bump = 0;
+      c.bump = 0; c.rough = 0;
     }
   }
 
@@ -1447,6 +1498,8 @@ export class Race {
     }
     const kT = tr.sample(tr.kappa, c.s);
     const { i } = tr.idx(c.s);
+    const grade = tr.slope[i] / Math.sqrt(1 + tr.slope[i] * tr.slope[i]);
+    const load = verticalLoad(c.v, tr.vcurv[i]);
     let wallL = tr.wallL[i] - 1.0, wallR = tr.wallR[i] - 1.0;
     const P = tr.pit, rel = tr.rel(c.s);
     if (rel > P.wallA && rel < P.wallB) { if (P.side > 0) wallL = Math.min(wallL, P.dWall - 1); else wallR = Math.min(wallR, P.dWall - 1); }
@@ -1477,7 +1530,7 @@ export class Race {
       const dGoal = tr.sample(tr.raceD, c.s + look);
       const kWant = tr.sample(tr.raceK, c.s + look * 0.5) + ((dGoal - c.d) * 2) / (look * look) - (c.psi * 2) / look;
       const v2a = Math.max(c.v * c.v, 1);
-      const kMaxA = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v)) / v2a);
+      const kMaxA = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v) * load) / v2a);
       steer = Math.max(-1, Math.min(1, -kWant / kMaxA));
     } else if (this.human && this.phase === "racing") steer = this.humanSteer(c, dt);
     if (this.input.auto) {
@@ -1508,6 +1561,8 @@ export class Race {
       // DRS: with the flap open the same power pushes the car through less air
       let a = c.throttle * accelLimit(c.v, this.drsOn ? 0.9 : 1) * teamBoost(c.team) * (offRoad ? 0.74 : 1) * (1 + this.tow * 0.06) + this.tow * 0.5 - c.brake * brakeLimit(c.v) * (1 - 0.14 * this.wetness) - offDrag;
       if (c.throttle < 0.05 && c.brake < 0.05) a -= 0.0012 * c.v * c.v + 0.6;
+      // the hill itself: gravity along the road slows the car up a climb and runs it on downhill
+      a -= GRAVITY * grade;
       c.v = Math.max(0, c.v + a * dt);
     }
     // 손상된 차체는 직선에서도 조금 느리다: 앞·뒤 윙이 상하면 최고 속도가 내려간다.
@@ -1518,7 +1573,7 @@ export class Race {
     const v2 = Math.max(c.v * c.v, 1);
     // Full lock asks for a tighter arc and the tyres below allow more of it, so turning the
     // hands in a corner actually turns the car instead of running wide.
-    const lateralLimit = playerLateralLimit(c.v);
+    const lateralLimit = playerLateralLimit(c.v) * load;
     const kMax = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * lateralLimit) / v2);
     const turnIn = Math.min(1, Math.abs(steer) / 0.55);
     // The lane-keeping term that used to sit here fed the car's own yaw back into the steering.
@@ -1526,12 +1581,16 @@ export class Race {
     // in a straight line. Nothing steers the car now but the driver.
     // The wheel answers the hands a little quicker, so a corner is caught with one clean input
     // instead of the car taking half a second to build its turn-in.
-    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (21 + 9 * turnIn)));
+    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (this.input.fastSteer ? 105 : 21 + 9 * turnIn)));
     const kCmd = -c.steer * kMax;
     // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a
     // little. Only real braking pressure takes front grip away now, so a light trail of brake
     // through the apex keeps the nose planted instead of pushing the car wide.
-    const longUse = Math.min(1, (c.brake * brakeLimit(c.v)) / Math.max(1, brakeLimit(c.v) * 1.45));
+    // Combined-slip approximation: the available longitudinal/lateral grip changes with tyre
+    // temperature, wear and wetness. Retain the existing brake assist and bounded response.
+    const brakeDemand = c.brake / Math.max(0.55, Math.min(1.35, gripMul));
+    const driveDemand = c.throttle * (1 - Math.min(1, Math.max(0, c.v) / 90));
+    const longUse = Math.min(0.92, Math.hypot(brakeDemand / 1.45, driveDemand * 0.22));
     // Tyre load sensitivity: the outside tyre carries more load than it can use, so the pair loses
     // a few per cent of total grip at the limit. It is what makes a corner feel like it has an
     // edge instead of a hard switch, and it is deliberately small enough not to change lap pace.
@@ -1541,7 +1600,7 @@ export class Race {
     this.slip = 0;
     if (Math.abs(kCmd) > kGrip && c.v > 0) {
       kAct = Math.sign(kCmd) * kGrip;
-      this.slip = Math.min(1, (Math.abs(kCmd) - kGrip) / kGrip);
+      this.slip = Math.min(1, (Math.abs(kCmd) - kGrip) / Math.max(1e-6, kGrip));
       // asking for more than the tyres have slides the car a little instead of scrubbing it to
       // a halt: the old 6 m/s² penalty made a slightly wide corner feel like hitting the brakes
       c.v -= this.slip * 3.2 * dt;
@@ -1598,6 +1657,10 @@ export class Race {
     // gets a small shake from it (see render)
     const rimEdge = Math.abs(c.d) - edge;
     c.bump = rimEdge > -0.15 && rimEdge < 1.5 ? 1 : 0;
+    // grass and gravel: the wheels come off the kerb onto uneven ground. Eased in over the
+    // first metre past the strip so a wheel dropping off reads as one jolt, not a switch.
+    const roughT = tr.meta.street ? 0 : Math.max(0, Math.min(1, (rimEdge - 0.6) / 1.0));
+    c.rough += (roughT - c.rough) * Math.min(1, dt * 12);
   }
 
   private humanSteer(c: Car, dt: number) {
@@ -1641,27 +1704,34 @@ export class Race {
     const rainStrong = Math.min(1, Math.max(0, this.rainRate));
     const surfaceStrong = Math.min(1, this.surfaceWater);
     const wetSlow = 1 - rainStrong * 0.03 - surfaceStrong * 0.04;
-    // the car in front's tow adds a little top speed
-    if (c.v > 30) for (const o of this.cars) {
-      if (o === c || o.pit !== "none") continue;
-      const ds = tr.rel(o.s - c.s);
-      if (ds > 4 && ds < 35 && Math.abs(o.d - c.d) < 1.8) { target *= 1 + 0.012 * (1 - ds / 35); break; }
-    }
-    target *= wetSlow;
-    // look for the car ahead in our lane
+    // One ordered neighbour pass replaces three full-field scans per car per 2 ms step.
+    // Keep the original first eligible tow, nearest gaps and side-clearance rules unchanged.
+    let tow = 1;
     let ahead: Car | null = null, gap = Infinity;
     let behind: Car | null = null, rearGap = Infinity;
+    let dLo = -tr.hw + 1.1, dHi = tr.hw - 1.1;
+    const ownSoon = this.dSoon(c, dt);
     for (const o of this.cars) {
       if (o === c || o.pit !== "none") continue;
       const ds = tr.rel(o.s - c.s);
-      if (ds < -8 && ds > -32 && -ds < rearGap && o.v > c.v + 1 && Math.abs(o.d - c.d) < 3) {
-        behind = o;
-        rearGap = -ds;
+      if (ds < -32 || ds > 40) continue;
+      const dd = o.d - c.d, ad = Math.abs(dd);
+      if (tow === 1 && c.v > 30 && ds > 4 && ds < 35 && ad < 1.8)
+        tow = 1 + 0.012 * (1 - ds / 35);
+      if (ds < -8 && ds > -32 && -ds < rearGap && o.v > c.v + 1 && ad < 3) {
+        behind = o; rearGap = -ds;
       }
-      if (ds <= 0 || ds > 40) continue;
-      // also a car that is about to be in our lane, judged 0.4 s ahead
-      if ((Math.abs(o.d - c.d) < 2.3 || (ds < 15 && Math.abs(this.dSoon(o, dt) - this.dSoon(c, dt)) < 2.1)) && ds < gap) { gap = ds; ahead = o; }
+      if (ds > 0 && ds <= 40 && ds < gap &&
+          (ad < 2.3 || (ds < 15 && Math.abs(this.dSoon(o, dt) - ownSoon) < 2.1))) {
+        gap = ds; ahead = o;
+      }
+      if (ds >= -5.5 && ds <= 6.5 && ad >= 1.7) {
+        const need = o.player ? 2.5 : 2.15;
+        if (dd > 0) dHi = Math.min(dHi, o.d - need); else dLo = Math.max(dLo, o.d + need);
+      }
     }
+    target *= tow;
+    target *= wetSlow;
     const raceD = tr.sample(tr.raceD, c.s);
     if (ahead) {
       const closing = c.v - ahead.v;
@@ -1692,24 +1762,15 @@ export class Race {
       c.laneOff *= 1 - Math.min(1, dt * 0.65);
     }
     c.laneOff = Math.max(-tr.hw, Math.min(tr.hw, c.laneOff));
-    // a car alongside is respected: no moving across into it, and the player gets a bit more room
-    let dLo = -tr.hw + 1.1, dHi = tr.hw - 1.1;
-    for (const o of this.cars) {
-      if (o === c || (o.pit !== "none") !== (c.pit !== "none")) continue;
-      const ds = tr.rel(o.s - c.s);
-      if (ds < -5.5 || ds > 6.5) continue;
-      const dd = o.d - c.d, need = o.player ? 2.5 : 2.15;
-      if (Math.abs(dd) < 1.7) continue; // already nose to tail: the gap logic above handles it
-      if (dd > 0) dHi = Math.min(dHi, o.d - need); else dLo = Math.max(dLo, o.d + need);
-    }
     if (c.targetV <= 0.1) c.targetV = target;
     // Ease the speed the driver asks for instead of snapping it to every fresh gap reading. Without
     // this, a car drifting in and out of the lane next door flipped the throttle and brake on
     // alternate frames, and that flap is what made rivals judder while driving.
     const ease = target < c.targetV ? 5 : 2.2;
     c.targetV += (target - c.targetV) * (1 - Math.exp(-dt * ease));
-    if (c.v < c.targetV) c.v += Math.min(accelLimit(c.v, c.drs ? 0.9 : 1), (c.targetV - c.v) / dt) * dt;
-    else c.v -= Math.min(brakeLimit(c.v), (c.v - c.targetV) / dt) * dt;
+    const g = GRAVITY * this.track.sample(this.track.slope, c.s);
+    if (c.v < c.targetV) c.v += Math.min(Math.max(0.3, accelLimit(c.v, c.drs ? 0.9 : 1) - g), (c.targetV - c.v) / dt) * dt;
+    else c.v -= Math.min(Math.max(2, brakeLimit(c.v) + g), (c.v - c.targetV) / dt) * dt;
     c.v = Math.max(0, c.v);
     const hurtDmg = Math.min(1, (c.dmg.fl + c.dmg.fr + c.dmg.rw) / 2.5);
     c.v = Math.min(c.v, speedCap(c.team, c.drs) * (1 - 0.045 * hurtDmg));
@@ -1753,10 +1814,11 @@ export class Race {
       // 합류를 막 마친 차는 잠깐 접촉 판정에서 빠진다: 레인을 벗어나는 순간 뒤에서 오던 차가
       // 그대로 받아 버려 차가 돌고 꿈틀거리던 문제. 벽·트랙 이탈 판정은 그대로다.
       if (A.outGrace > 0 || B.outGrace > 0) continue;
-      const ds = tr.rel(B.s - A.s);
-      if (Math.abs(ds) > 5.4) continue;
+      // The inexpensive lateral rejection avoids a lap-wrap calculation for separated lanes.
       const dd = B.d - A.d;
       if (Math.abs(dd) > 1.95) continue;
+      const ds = tr.rel(B.s - A.s);
+      if (Math.abs(ds) > 5.4) continue;
       const penS = 5.4 - Math.abs(ds), penD = 1.95 - Math.abs(dd);
       const withPlayer = A.player || B.player;
       // rivals bump each other more than real drivers would; let those touches cost less
@@ -1907,6 +1969,7 @@ export class Race {
 
   private finish() {
     this.phase = "finished";
+    exitRaceAudio();
     this.say("체커기!");
   }
 
@@ -1926,10 +1989,14 @@ export class Race {
     const sub = Math.max(1, Math.ceil(dt / 0.008)), h = dt / sub;
     const decay = Math.exp(-dt * 2.5);
     const wet = this.wetness > 0.13;
+    const lodPressure = this.opts.perf || this.rivalLodPressure;
+    // Lower geometry detail only on small projected rivals when under sustained pressure.
+    // Preserve the player, all close rivals and the original high-quality path otherwise.
+    const lodScale = lodPressure ? Math.max(0.55, Math.min(0.85, this.canvas.height / 2400)) : 1;
     // Render interpolation: the screen and the fixed physics loop have independent rates.
     // Drawing the latest state directly made the car step by a whole physics slice on some frames
     // and not at all on others. Placing it between the last two states gives every screen one
-    // evenly spaced picture, and one physics step of latency (8 ms) is below what a driver feels.
+    // evenly spaced picture, with one physics step (2 ms) of interpolation latency.
     const alpha = Math.min(1, this.acc / this.stepSeconds);
     for (const c of this.cars) {
       let dp = c.psi - c.prevPsi;
@@ -1939,7 +2006,7 @@ export class Race {
       const psiR = c.prevPsi + dp * alpha;
       tr.pos(sR, dR, p);
       const r = c.rig.root;
-      r.position.set(p.x, p.y + (c.pit === "box" && c.pitT > 0.25 ? Math.min(0.07, (c.pitT - 0.25) * 0.5) : 0), p.z);
+      r.position.set(p.x, p.y, p.z);
       c.yawKick *= decay;
       const yaw = Math.atan2(p.hx, p.hz) + psiR + c.yawKick;
       r.rotation.order = "YXZ";
@@ -1949,17 +2016,18 @@ export class Race {
       // Level of detail for the computer cars: the halo, helmet, T-cam, wheel deflectors and
       // the wheel's rim and sidewall band are a few pixels at 55 m, but a dozen draw calls on
       // every rival. The player's car always keeps its detail because the camera sits on it.
+      const camDistance2 = c.player ? 0 : r.position.distanceToSquared(this.camera.position);
       if (!c.player) {
-        const detailRadius = c.rig.detail[0].visible ? 62 : 52;
-        const near = r.position.distanceToSquared(this.camera.position) < detailRadius ** 2;
+        const detailRadius = (c.rig.detail[0].visible ? 62 : 52) * lodScale;
+        const near = camDistance2 < detailRadius ** 2;
         if (c.rig.detail[0].visible !== near) for (const o of c.rig.detail) o.visible = near;
-      }
-      // Real shadows for the cars around the camera, contact shadows for the rest: a rival
-      // forty metres back is a few pixels in the map and a full set of draws every frame.
-      {
-        const casts = c.player || r.position.distanceToSquared(this.camera.position) < 40 * 40;
-        const first = c.rig.casters[0];
-        if (first && first.castShadow !== casts) for (const o of c.rig.casters) o.castShadow = casts;
+        // past ~70 m the shell swaps to its light copy (once it has loaded)
+        const lod = c.rig.lod;
+        if (lod.far.children.length) {
+          const farR = (lod.far.visible ? 64 : 72) * lodScale;
+          const far = camDistance2 > farR * farR;
+          if (lod.far.visible !== far) { lod.far.visible = far; lod.near.visible = !far; }
+        }
       }
       // body on springs: dives under braking, squats on power, leans in corners, rocks after a hit
       const tRoll = c.steer * Math.min(1, c.v / 50) * 0.016;
@@ -1967,7 +2035,22 @@ export class Race {
       // the body heave follows the kerb rumble on the same substeps as the other springs: an
       // explicit spring integrated with a whole long frame would ring, not settle
       const rumble = c.bump ? Math.min(1, Math.abs(c.v) / 45) : 0;
-      const tHeave = rumble ? Math.sin(this.tSec * 21 + c.idx * 1.7) * 0.008 : 0;
+      let tHeave = rumble ? Math.sin(this.tSec * 21 + c.idx * 1.7) * 0.008 : 0;
+      // Grass: uneven ground under the tyres. The jolt rate rises with speed but stays below
+      // ~14 Hz so it reads as a ride over lumps at 60 fps, not as a shimmer, and a lump every
+      // so often kicks the body spring so it bounces and settles.
+      const roughAmp = c.rough * Math.min(1, Math.abs(c.v) / 26);
+      let roughY = 0, roughRoll = 0, roughPitch = 0;
+      if (roughAmp > 0.01) {
+        c.roughPh += dt * (3.5 + 9 * Math.min(1, Math.abs(c.v) / 60));
+        const ph = c.roughPh + c.idx * 13.1;
+        roughY = groundLump(ph) * 0.016 * roughAmp;
+        roughRoll = groundLump(ph * 0.83 + 41.7) * 0.014 * roughAmp;
+        roughPitch = groundLump(ph * 0.61 + 7.3) * 0.006 * roughAmp;
+        tHeave += roughY * 0.6;
+        const lump = groundLump(ph * 0.37 + 91.2);
+        if (lump > 0.72) c.heaveV += (lump - 0.72) * 2.4 * roughAmp * dt * 60;
+      }
       for (let k = 0; k < sub; k++) {
         c.rollV += (150 * (tRoll - c.roll) - 34 * c.rollV) * h; c.roll += c.rollV * h;
         c.pitchV += (190 * (tPitch - c.pitch) - 26 * c.pitchV) * h; c.pitch += c.pitchV * h;
@@ -1977,33 +2060,40 @@ export class Race {
       c.pitch = Math.max(-0.06, Math.min(0.06, c.pitch));
       const b = c.rig.body;
       // the jacks lift the car off its wheels during a stop, and set it back down as it leaves
-      const stopProgress = c.pit === "box" ? Math.min(1, c.pitT / Math.max(0.6, c.stopTime)) : 0;
-      const stopLift = c.pit === "box"
-        ? Math.min(0.10, Math.max(0, c.pitT - 0.16) * 0.8) * Math.min(1, Math.max(0, (c.stopTime - c.pitT) * 3))
-        : 0;
+      const service = c.pit === "box" ? pitService(c.pitT, c.stopTime, c.pitFault) : null;
+      const stopLift = (service?.lift ?? 0) * 0.10;
       // for the middle of the stop the wheels are off the hubs, exactly as the tyre men lift the
       // old set away and bring the new one in; the crew animation uses the same progress window
-      const wheelsOff = c.pit === "box" && stopProgress > 0.2 && stopProgress < 0.5;
-      b.rotation.x = c.pitch;
-      b.rotation.z = c.roll;
+      const wheelsOff = service?.wheelsOff ?? false;
+      b.rotation.x = c.pitch + roughPitch;
+      b.rotation.z = c.roll + roughRoll;
       // kerb rumble: only while actually moving, and as a slow soft rock instead of the old
       // 52 rad/s buzz that made every car twitch even when it was standing still
       // Suspension: the sprung body rides on its own spring, so a kerb or a hit makes it heave
       // and settle instead of snapping to a new height.
       c.heave = Math.max(-0.035, Math.min(0.035, c.heave));
-      b.position.y = c.heave + stopLift;
+      b.position.y = c.heave + roughY + stopLift;
       c.wheelRot += (c.v * dt) / 0.36;
       for (const w of c.rig.wheels) { w.visible = !wheelsOff; w.rotation.x = c.wheelRot; }
       for (const s of c.rig.steer) s.rotation.y = -c.steer * 0.3;
       // bent wings droop toward the road; a broken one is gone
       const R = c.rig;
       R.wingL.visible = !c.broken.fl; R.wingR.visible = !c.broken.fr; R.rearWing.visible = !c.broken.rw;
+      // Front wing is serviced as one assembly. The stand-in in the crew's hands is replaced
+      // by the mounted mesh at the same instant; damage state commits only on service completion.
+      const frontService = service && (c.repair.includes("fl") || c.repair.includes("fr")) ? service : null;
+      if (frontService?.wingOff) {
+        R.wingL.visible = frontService.wingInstalled && (!c.broken.fl || c.repair.includes("fl"));
+        R.wingR.visible = frontService.wingInstalled && (!c.broken.fr || c.repair.includes("fr"));
+      }
+      const fl = frontService?.wingInstalled && c.repair.includes("fl") ? 0 : c.dmg.fl;
+      const fr = frontService?.wingInstalled && c.repair.includes("fr") ? 0 : c.dmg.fr;
       const flutter = Math.sin(this.tSec * 26 + c.idx) * Math.min(1, Math.abs(c.v) / 55) * 0.045;
       const bend = 1 - Math.exp(-dt * 18);
-      R.wingL.rotation.x = THREE.MathUtils.lerp(R.wingL.rotation.x, c.dmg.fl * 0.18 + flutter * c.dmg.fl ** 2, bend);
-      R.wingL.rotation.z = THREE.MathUtils.lerp(R.wingL.rotation.z, -c.dmg.fl * 0.16, bend);
-      R.wingR.rotation.x = THREE.MathUtils.lerp(R.wingR.rotation.x, c.dmg.fr * 0.18 - flutter * c.dmg.fr ** 2, bend);
-      R.wingR.rotation.z = THREE.MathUtils.lerp(R.wingR.rotation.z, c.dmg.fr * 0.16, bend);
+      R.wingL.rotation.x = THREE.MathUtils.lerp(R.wingL.rotation.x, fl * 0.18 + flutter * fl ** 2, bend);
+      R.wingL.rotation.z = THREE.MathUtils.lerp(R.wingL.rotation.z, -fl * 0.16, bend);
+      R.wingR.rotation.x = THREE.MathUtils.lerp(R.wingR.rotation.x, fr * 0.18 - flutter * fr ** 2, bend);
+      R.wingR.rotation.z = THREE.MathUtils.lerp(R.wingR.rotation.z, fr * 0.16, bend);
       R.rearWing.rotation.x = THREE.MathUtils.lerp(R.rearWing.rotation.x, -c.dmg.rw * 0.30 + flutter * c.dmg.rw ** 2, bend);
       R.rearWing.rotation.z = THREE.MathUtils.lerp(R.rearWing.rotation.z, c.dmg.rw * 0.10, bend);
       R.wheel.rotation.z = c.steer * 1.5;
@@ -2097,49 +2187,42 @@ export class Race {
       const target = r.getRenderTarget();
       const scissor = r.getScissorTest();
       // Adapted from LibreCorsa virtual-mirror.ts @ 0b3dbd9 (public/licenses/LibreCorsa-MIT.txt).
-      const prevAutoUpdate = r.shadowMap.autoUpdate;
-      const shadowUpdate = r.shadowMap.needsUpdate;
-      r.shadowMap.autoUpdate = false;
-      r.shadowMap.needsUpdate = false;
+      const start = this.metrics?.begin("mirror");
       try {
         r.setScissorTest(false);
         r.setRenderTarget(this.mirrorRT);
         r.render(this.scene, m);
       } finally {
+        this.metrics?.end("mirror", start);
         r.setRenderTarget(target);
-        r.shadowMap.autoUpdate = prevAutoUpdate;
-        r.shadowMap.needsUpdate = shadowUpdate;
         r.setScissorTest(scissor);
       }
     }
-    const scissor = r.getScissorTest();
-    r.setScissorTest(true);
-    r.setScissor(x, y, mw, mh);
-    r.setViewport(x, y, mw, mh);
-    r.render(this.mirrorScene, this.mirrorOrtho);
-    // Leave the canvas in the same primary-render-ready state the main frame expects.
-    r.setScissorTest(scissor);
-    r.setViewport(0, 0, W, H);
-    const afterTarget = r.getRenderTarget();
-    const afterScissor = r.getScissorTest();
-    const afterViewport = r.getViewport(new THREE.Vector4());
-    if (afterTarget || afterScissor || afterViewport.x !== 0 || afterViewport.y !== 0 || afterViewport.z !== W || afterViewport.w !== H) {
-      console.log("[airgrid] mirror end state:", !!afterTarget, afterScissor, "vp", afterViewport.x, afterViewport.y, afterViewport.z, afterViewport.w);
+    // The opaque mirror quad needs no clear or depth test. Never let its overlay clear the primary frame.
+    const autoClear = r.autoClear;
+    const overlayStart = this.metrics?.begin("mirrorOverlay");
+    try {
+      r.setRenderTarget(null);
+      r.autoClear = false;
+      r.setScissorTest(true);
+      r.setScissor(x, y, mw, mh);
+      r.setViewport(x, y, mw, mh);
+      r.render(this.mirrorScene, this.mirrorOrtho);
+    } finally {
+      this.metrics?.end("mirrorOverlay", overlayStart);
+      r.autoClear = autoClear;
+      r.setRenderTarget(null);
+      r.setScissorTest(false);
+      r.setScissor(0, 0, W, H);
+      r.setViewport(0, 0, W, H);
     }
   }
 
   private render(dt: number) {
     const tr = this.track, p = this.player;
-    this.updateThunder(dt);
     this.placeCars(dt);
-    this.updateTailLights();
-    // brake discs glow: they heat under a stop and fade over the next few seconds. Only the
-    // player's car carries the four discs, so this is one material write for the whole field.
-    if (p.rig.brakeMat) {
-      const want = Math.min(1, p.brake) * Math.min(1, Math.abs(p.v) / 40);
-      this.brakeHeat += (want - this.brakeHeat) * (1 - Math.exp(-dt * (want > this.brakeHeat ? 2.4 : 0.9)));
-      p.rig.brakeMat.emissiveIntensity = this.brakeHeat * (0.25 + 3.2 * this.sky.dark);
-    }
+    if (this.wetness > 0.001) this.updateTailLights();
+    else setTailLights(this.tailPts, 0);
     this.ghosts.update(dt);
     for (let k = 0; k < 5; k++) this.world.startLights[k].emissiveIntensity = this.phase === "lights" && k < this.lightsOn ? 6 : 0;
     const root = p.rig.root;
@@ -2152,7 +2235,8 @@ export class Race {
     const cam = this.camera;
     this.shake *= Math.exp(-dt * 4);
     // the old constant speed term kept the whole view buzzing; it is now a fraction of that
-    const sh = this.shake + (p.bump && Math.abs(p.v) > 2 ? 0.008 : 0);
+    const roughCam = p.rough * Math.min(1, Math.abs(p.v) / 26);
+    const sh = this.shake + (p.bump && Math.abs(p.v) > 2 ? 0.008 : 0) + roughCam * 0.05;
     // smooth shake (layered sines) instead of per-frame random jumps
     const t = this.tSec;
     const jitter = this.tmpJitter.set(
@@ -2161,14 +2245,11 @@ export class Race {
     this.smoke.update(dt);
     this.sparks.update(dt);
     this.debris.update(dt);
-    // 피트 크루: 정지 시간 진행도(0~1)를 넘겨 타이어가 빠지고 새 타이어가 들어가는 순서,
-    // 앞날개를 떼어 내고 새 날개를 끼우는 순서를 실제 스톱처럼 나눈다.
+    // The service clock is the same one that drives wheel and wing visibility on the car.
     const fix = this.player.repair;
     this.crew.update(
       dt,
-      this.player.pit === "box",
-      fix.length > 0,
-      this.player.pit === "box" ? Math.min(1, this.player.pitT / Math.max(0.6, this.player.stopTime)) : 0,
+      this.player.pit === "box" ? pitService(this.player.pitT, this.player.stopTime, this.player.pitFault) : null,
       fix.some((k) => k !== "rw"),
       this.player.pitFault,
     );
@@ -2177,6 +2258,13 @@ export class Race {
     // same at 30 fps and at 144 fps, and it eases back to the middle when the head is lost instead
     // of snapping there. The pitch is a little calmer than the yaw.
     const speedRatio = Math.min(1, Math.abs(p.v) / 90);
+    // brake discs glow: they heat under a stop and fade over the next few seconds. Only the
+    // player's car carries the four discs, so this is one material write for the whole field.
+    if (p.rig.brakeMat) {
+      const want = Math.min(1, p.brake) * Math.min(1, Math.abs(p.v) / 40);
+      this.brakeHeat += (want - this.brakeHeat) * (1 - Math.exp(-dt * (want > this.brakeHeat ? 2.4 : 0.9)));
+      p.rig.brakeMat.emissiveIntensity = this.brakeHeat * (0.25 + 3.2 * this.sky.dark);
+    }
     const insideHead = mode === "dash";
     for (const part of p.rig.driver) part.visible = !insideHead || this.orbit;
     p.rig.halo.visible = !insideHead || this.orbit;
@@ -2205,6 +2293,14 @@ export class Race {
       const [x, y, z, aimHeight, ahead, fov] = onboardMounts[mode as keyof typeof onboardMounts];
       cam.position.copy(root.localToWorld(this.tmpEye.set(x, y, z)));
       cam.lookAt(root.localToWorld(this.tmpLook.set(x, aimHeight, ahead)));
+      // onboard cameras ride on the chassis, not the sprung body, so the grass lumps are
+      // passed to them directly: a small vertical jolt and a nod, never a sideways whip
+      if (roughCam > 0.01) {
+        const ph = p.roughPh + p.idx * 13.1;
+        cam.position.y += groundLump(ph) * 0.022 * roughCam;
+        cam.rotateX(groundLump(ph * 0.61 + 7.3) * 0.006 * roughCam);
+        cam.rotateZ(groundLump(ph * 0.83 + 41.7) * 0.005 * roughCam);
+      }
       cam.near = 0.025;
       // Preserve horizontal cockpit framing on narrow screens without affecting T-cam.
       const dashFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.max(1, 1.35 / Math.max(0.1, cam.aspect))));
@@ -2216,7 +2312,9 @@ export class Race {
         drawDisplay(p.rig.display, gear, Math.round(Math.abs(p.v) * 3.6), Math.max(0, Math.min(1, (this.rpm - 6000) / 6000)), p.dmg.fl + p.dmg.fr + p.dmg.rw > 0.3, p.laps + 1, p.lastLap, p.bestLap, p.wear);
       }
     }
-    cam.updateProjectionMatrix();
+    if (Math.abs(cam.fov - this.projectedFov) >= 0.03 || cam.near !== this.projectedNear || !Number.isFinite(this.projectedFov)) {
+      cam.updateProjectionMatrix(); this.projectedFov = cam.fov; this.projectedNear = cam.near;
+    }
     this.rain.update(dt, root.position, cam, fwd.x * p.v, fwd.z * p.v);
     this.spray.update(dt, this.canvas.height / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2)));
     // rain landing on the tarmac around the car
@@ -2236,10 +2334,7 @@ export class Race {
     this.world.setPitDoor(this.pitBay, 1);
     // the yellow racing line on the tarmac belongs to the time trial: one visibility flag, no cost
     this.world.guide.visible = this.tt;
-    // a strike lifts the exposure for a few frames, so the light reaches the car, the barriers
-    // and the rear-view mirror too, not only the sky
     this.renderer.toneMappingExposure = this.sky.exposure;
-    // The mirror uses the main view's shadow map. Only the primary render refreshes it.
     // Count scheduled renders rather than raw RAF callbacks (which may be skipped at 144 Hz).
     // Spend the frame budget on the primary view first; cached auxiliary passes do not lower
     // main-view resolution, remove lighting, or change simulation/input timing.
@@ -2247,18 +2342,10 @@ export class Race {
     const pressured = this.slowT >= 0.75 || this.workMs > 1000 / displayHz * 0.92;
     const severe = this.phase !== "grid" && this.fps > 0 && this.fps < displayHz * 0.65;
     const highRefresh = displayHz >= 165;
-    const shadowHz = severe ? 20 : highRefresh && pressured ? 24 : this.opts.perf || pressured ? 30 : 45;
     const shadowNow = performance.now();
-    this.renderer.shadowMap.autoUpdate = false;
     const showMirror = hasMirror(mode);
-    const mirrorHz = severe ? 10 : highRefresh && pressured ? 12 : pressured || this.opts.perf ? 15 : 24;
+    const mirrorHz = severe ? 10 : highRefresh && pressured ? 12 : pressured || this.opts.perf ? 15 : this.touchDisplay ? 18 : 24;
     const refreshMirror = showMirror && shadowNow - this.mirrorTime >= 1000 / mirrorHz - 0.5;
-    const shadowAge = shadowNow - this.shadowAt;
-    const shadowInterval = 1000 / shadowHz;
-    if (shadowAge >= shadowInterval - 0.5 && (!refreshMirror || shadowAge >= shadowInterval * 2)) {
-      this.renderer.shadowMap.needsUpdate = true;
-      this.shadowAt = shadowNow;
-    }
     // Start every frame from a known, primary-render-ready canvas state. Mirror and post passes
     // borrow the viewport/scissor/render-target during the frame; if the previous frame ended with
     // a borrowed state still in place the next primary draw can paint only a small rectangle or a
@@ -2267,32 +2354,45 @@ export class Race {
     // Surface work: make sure every frame begins from the same canvas state the primary draw
     // expects. The flicker/black field reported on the road is addressed by resetting the
     // render-target, scissor test and viewport here before the post or scene pass.
-    const beforeTarget = this.renderer.getRenderTarget();
-    const beforeScissor = this.renderer.getScissorTest();
-    const beforeViewport = this.renderer.getViewport(new THREE.Vector4());
     this.renderer.setRenderTarget(null);
     this.renderer.setScissorTest(false);
+    this.renderer.setScissor(0, 0, W, H);
     this.renderer.setViewport(0, 0, W, H);
-    if (beforeTarget || beforeScissor || beforeViewport.x !== 0 || beforeViewport.y !== 0 || beforeViewport.z !== W || beforeViewport.w !== H) {
-      console.log("[airgrid] frame start state reset:", !!beforeTarget, beforeScissor, "vp", beforeViewport.x, beforeViewport.y, beforeViewport.z, beforeViewport.w);
-    }
+    this.renderer.autoClear = true;
+    setWetReflectionBudget(this.reflectionBudget);
     // Bloom + grade. The night gain follows the sky's darkness, so the floodlights and the wet
     // road bleed a little after dark and white paint stays crisp in daylight instead of haloed.
     if (this.post && this.postOn) {
-      this.post.setNight(this.sky.dark);
-      // lens layer: speed trail, sun flare and a hint of edge split, measured from the camera
-      this.post.setCinematic(cam, speedRatio, this.sky.sunDir, this.sky.dark, this.sky.rain, this.postDrops === 0 && !this.opts.perf);
-      this.post.render(this.scene, cam);
-      this.renderer.setRenderTarget(null);
-      this.renderer.setScissorTest(false);
-      this.renderer.setViewport(0, 0, W, H);
-    } else {
-      this.renderer.render(this.scene, cam);
+      try {
+        this.post.setNight(this.sky.dark);
+        // lens layer: speed trail, sun flare and a hint of edge split, measured from the camera
+        this.post.setCinematic(cam, speedRatio, this.sky.sunDir, this.sky.dark, this.sky.rain, this.postDrops === 0 && !this.opts.perf);
+        this.post.render(this.scene, cam, this.metrics);
+      } catch (error) {
+        this.postOn = false;
+        console.warn("PostFX failed; using direct rendering", error);
+      } finally {
+        this.renderer.setRenderTarget(null);
+        this.renderer.setScissorTest(false);
+        this.renderer.setScissor(0, 0, W, H);
+        this.renderer.setViewport(0, 0, W, H);
+        this.renderer.autoClear = true;
+      }
+    }
+    if (!this.post || !this.postOn) {
+      const pass = "scene";
+      const start = this.metrics?.begin(pass);
+      try { this.renderer.render(this.scene, cam); }
+      finally { this.metrics?.end(pass, start); }
     }
     // The visor is ahead of the lens: it is drawn over the finished frame, never into the scene.
+    const visorStart = this.metrics?.begin("visorSubmit");
     this.visor.draw(mode === "dash", dt, this.rainRate, Math.abs(this.player.v));
-    if (this.audio) {
+    this.metrics?.end("visorSubmit", visorStart);
+    if (this.audio && shadowNow - this.lastAudioSpatial >= 1000 / 60 - 0.5) {
+      this.lastAudioSpatial = shadowNow;
       cam.getWorldDirection(this.tmpLook);
+      const up = this.tmpListenerUp.set(0, 1, 0).applyQuaternion(cam.quaternion);
       // The three nearest rivals, selected in place: no filter/map/sort allocation per frame.
       const buf = this.nearBuf;
       let n = 0;
@@ -2310,12 +2410,13 @@ export class Race {
           if (d >= buf[worst].d) continue;
           slot = buf[worst];
         }
-        slot.x = o.x; slot.y = o.y; slot.z = o.z;
-        slot.speed = Math.abs(c.v); slot.throttle = Math.min(1, Math.abs(c.v) / 60); slot.d = d;
+        slot.id = c.idx; slot.x = o.x; slot.y = o.y; slot.z = o.z;
+        slot.speed = Math.abs(c.v); slot.throttle = c.throttle; slot.d = d;
       }
       this.nearOut.length = n;
       for (let k = 0; k < n; k++) this.nearOut[k] = buf[k];
-      this.audio.placeRivals(this.nearOut, cam.position.x, cam.position.y, cam.position.z, this.tmpLook.x, this.tmpLook.z);
+      this.audio.placeRivals(this.nearOut, cam.position.x, cam.position.y, cam.position.z,
+        this.tmpLook.x, this.tmpLook.y, this.tmpLook.z, up.x, up.y, up.z);
     }
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
     if (showMirror) this.renderMirror(root, fwd, refreshMirror, shadowNow);
@@ -2334,7 +2435,7 @@ export class Race {
     if (this.phase !== "racing" && this.phase !== "finished") this.rpm = 4200 + this.input.throttle * 6000;
     if (this.reversing) this.rpm = 4200 + (v / 5.5) * 4000;
     const crowd = Math.max(0, 1 - Math.abs(((p.s % tr.length) + tr.length) % tr.length - tr.length) / 400);
-    this.audio?.update(this.rpm, this.phase === "racing" ? p.throttle : this.input.throttle * 0.6, v, this.slip + (p.bump ? 0.15 : 0), crowd, p.brake, this.wetness);
+    this.audio?.update(this.rpm, this.phase === "racing" ? p.throttle : this.input.throttle * 0.6, v, this.slip + (p.bump ? 0.15 : 0) + p.rough * Math.min(1, Math.abs(p.v) / 30) * 0.22, crowd, p.brake, this.wetness);
   }
 
   private drawMini() {
@@ -2484,9 +2585,15 @@ export class Race {
 
   dispose() {
     this.disposed = true;
+    const debug = window as unknown as { __race?: Race };
+    if (debug.__race === this) delete debug.__race;
+    this.metrics?.dispose();
+    this.metrics = null;
     cancelAnimationFrame(this.raf);
     document.removeEventListener("visibilitychange", this.resetFrameClock);
     this.resizeObs.disconnect();
+    this.canvas.removeEventListener("webglcontextlost", this.onContextLost);
+    this.canvas.removeEventListener("webglcontextrestored", this.onContextRestored);
     this.visor.dispose();
     this.post?.dispose();
     this.post = null;
@@ -2511,6 +2618,6 @@ export class Race {
     (this.mirrorQuad?.material as THREE.Material | undefined)?.dispose();
     this.mirrorQuad?.geometry.dispose();
     this.renderer.dispose();
-    this.audio?.close();
+    exitRaceAudio();
   }
 }

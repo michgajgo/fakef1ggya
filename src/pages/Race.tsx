@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { GRID_SIZE, TEAMS, findCircuit, findDriver } from "../game/circuits";
 import { loadTrack } from "../game/track";
@@ -6,13 +6,14 @@ import { WEATHER, fmtClock, parseHour, parseWeather, partOfDay, randomStartHour,
 import { Race, type Hud } from "../game/engine";
 import { Vision, type Sensitivity, type VisionState } from "../game/vision";
 import { TeamRadio, type RadioMode, type VoiceStatus } from "../game/voice";
-import { playBoxBox, prepareRadioAudio, startMusic, stopMusic } from "../game/audio";
+import { playBoxBox, prepareRadioAudio, startMusic, stopMusic, stopRadioAudio, audioForeground, onAudioForeground, observeSound, soundPaused, setSoundPaused, restoreWantedTheme } from "../game/audio";
 import { COMPOUNDS, type Compound } from "../game/tires";
 import { LEVELS, parseLevel, parseRaceLaps, type Level } from "../game/settings";
 import { Room, normalizeCode, validCode, type RoomPlayer, type RoomStatus } from "../lib/multiplayer";
 import { VOICE_TEST0, speakTime, type VoiceTest } from "./raceHud";
 import { RaceCtx } from "./raceCtx";
 import { RaceView } from "./raceView";
+import { PhoneWheel, makeWheelCode, wheelLink, type WheelStatus } from "../lib/phoneWheel";
 
 type CamStatus = "off" | "loading" | "on" | "error";
 // the short check before the lights: radio first, then grip calibration
@@ -50,7 +51,28 @@ export default function RacePage() {
   const [engineer, setEngineer] = useState("");
   const [diff, setDiff] = useState<Level>(parseLevel(sp.get("diff")));
   const [tire, setTireState] = useState<Compound>((COMPOUNDS as string[]).includes(sp.get("tire") ?? "") ? (sp.get("tire") as Compound) : "medium");
-  const [control, setControl] = useState<"camera" | "keyboard">(sp.get("control") === "keyboard" ? "keyboard" : "camera");
+  const [control, setControl] = useState<"camera" | "keyboard" | "phone">(sp.get("control") === "phone" ? "phone" : sp.get("control") === "keyboard" ? "keyboard" : "camera");
+  const [wheelCode, setWheelCode] = useState("");
+  const [phoneStatus, setPhoneStatus] = useState<WheelStatus>("offline");
+  const [phoneReady, setPhoneReady] = useState(false);
+  const [phoneVerify, setPhoneVerify] = useState("");
+  const phoneRef = useRef<PhoneWheel | null>(null);
+  const [phoneVersion, setPhoneVersion] = useState(0);
+  const [phoneCopied, setPhoneCopied] = useState(false);
+  useEffect(() => {
+    setPhoneReady(false); setPhoneVerify("");
+    if (control !== "phone") { setPhoneStatus("offline"); setWheelCode(""); return; }
+    const code = makeWheelCode();
+    const peer = new PhoneWheel(code, true);
+    phoneRef.current = peer; setWheelCode(code); setPhoneStatus(peer.status); setPhoneCopied(false);
+    peer.onStatus = setPhoneStatus;
+    peer.onVerify = setPhoneVerify;
+    const health = window.setInterval(() => setPhoneReady(!!peer.read()), 150);
+    return () => { clearInterval(health); peer.close(); if (phoneRef.current === peer) phoneRef.current = null; };
+  }, [control, phoneVersion]);
+  function approvePhone() { phoneRef.current?.approve(); setPhoneVerify(""); }
+  function reconnectPhone() { setPhoneVersion(v => v + 1); }
+  async function copyPhoneLink() { try { await navigator.clipboard.writeText(wheelLink(wheelCode)); setPhoneCopied(true); } catch { setPhoneCopied(false); } }
   const [sens, setSens] = useState<Sensitivity>("normal");
   // guest room: ?room=ABC123 puts everyone with that code on this track
   const roomCode = normalizeCode(sp.get("room"));
@@ -78,7 +100,16 @@ export default function RacePage() {
   const [cam, setCam] = useState<CamStatus>("off");
   const [camMsg, setCamMsg] = useState("");
   const [loading, setLoading] = useState(true);
-  const [muted, setMuted] = useState(false);
+  useEffect(() => {
+    if (control !== "phone") return;
+    visionRef.current?.stop(); visionRef.current = null;
+    setCam("off"); setCamMsg("");
+  }, [control]);
+  const muted = useSyncExternalStore(observeSound, soundPaused);
+  function setMuted(update: boolean | ((previous: boolean) => boolean)) {
+    const next = typeof update === "boolean" ? update : update(soundPaused()); setSoundPaused(next);
+    if (!next) { raceRef.current?.enableAudio(); restoreWantedTheme(); }
+  }
   const [vis, setVis] = useState<Pick<VisionState, "hands" | "source" | "gesture" | "drs" | "fps" | "lostFor" | "turn" | "quality">>({ hands: 0, source: "none", gesture: "none", drs: false, fps: 0, lostFor: 0, turn: 0, quality: { light: "ok", distance: null, twoHands: 0 } });
   const [runKey, setRunKey] = useState(0);
   // team radio: say "박스 박스" to pit, "취소" to stay out; the engineer answers out loud
@@ -108,8 +139,9 @@ export default function RacePage() {
   }
 
   // personal best on this circuit, kept in this browser; any clean lap counts, race or practice
-  const physicsHz = practice && !tt && !inRoom && sp.get("physics") === "500" ? 500 : 120;
-  const pbKey = physicsHz === 500 ? `airgrid.pb.500hz.${meta.id}` : `airgrid.pb.${meta.id}`;
+  // Keep old opt-in practice records addressable; every race now already uses the same 500 Hz clock.
+  const legacyPracticeRecord = practice && !tt && !inRoom && sp.get("physics") === "500";
+  const pbKey = legacyPracticeRecord ? `airgrid.pb.500hz.${meta.id}` : `airgrid.pb.${meta.id}`;
   const [pb, setPb] = useState(() => Number(localStorage.getItem(pbKey)) || 0);
   const pbRef = useRef(pb);
   pbRef.current = pb;
@@ -130,7 +162,7 @@ export default function RacePage() {
     let race: Race | null = null, gone = false;
     loadTrack(meta.id).then((raw) => {
       if (gone) return;
-      race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, mist: mistRef.current, practice, tt, perf, solo: inRoom, physicsHz }, raw, miniRef.current!);
+      race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, mist: mistRef.current, practice, tt, perf, solo: inRoom }, raw, miniRef.current!);
       // the race opens on the broadcast T-cam: airbox height behind the halo, nose and both front
       // tyres in frame, with the rear-view mirror at the top. C still cycles the other views.
       race.cameraMode = "tcam";
@@ -155,7 +187,7 @@ export default function RacePage() {
     });
     return () => { gone = true; race?.dispose(); raceRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meta.id, laps, grid, diff, me.code, runKey, practice, inRoom, physicsHz]);
+  }, [meta.id, laps, grid, diff, me.code, runKey, practice, inRoom]);
 
   // guest room: a socket ticket from /api/multiplayer/ticket, then presence carries our car
   useEffect(() => {
@@ -201,14 +233,20 @@ export default function RacePage() {
       const reply = raceRef.current?.requestPit(cmd === "box") ?? "";
       if (reply) radio.say(reply, mutedRef.current);
     };
-    return () => radio.stop();
+    const unsubscribe = onAudioForeground(active => {
+      if (!active) {
+        radio.stop();
+        keys.current = {};
+      }
+    });
+    return () => { unsubscribe(); radio.stop(); stopRadioAudio(); };
   }, []);
 
   useEffect(() => {
     const radio = radioRef.current!;
     // 계속 듣기 opens the microphone once and keeps it open; 무전 버튼 opens it only from the
     // button. Turning on the lights no longer closes a microphone that was already on.
-    if (!radioOn) radio.stop();
+    if (!radioOn || hud?.phase === "finished") radio.stop();
     else if (radioMode === "always") radio.start();
   }, [radioOn, radioMode, hud?.phase]);
 
@@ -223,6 +261,7 @@ export default function RacePage() {
   useEffect(() => {
     let raf = 0, last = performance.now(), kSteer = 0, visT = 0, visKey = "";
     const down = (e: KeyboardEvent) => {
+      if (!audioForeground()) return;
       keys.current[e.code] = true;
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
       if (e.code === "KeyC") raceRef.current?.toggleCamera();
@@ -236,10 +275,32 @@ export default function RacePage() {
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     let revHold = 0;
+    let remotePeer: PhoneWheel | null = null;
+    let remotePit = 0, remoteCamera = 0, remoteReset = 0;
+    let phoneRumble = -Infinity, lastImpact = 0;
     // A plugged-in or paired gamepad drives the same inputs as the keyboard: left stick steers,
     // RT / A accelerates, LT / B brakes, Y opens DRS, LB asks for the pits, X changes the view.
     const padPrev = { pit: false, camera: false, reset: false };
     let padRumble = 0;
+    type Rumble = { playEffect?: (type: string, effect: Record<string, number>) => Promise<unknown>; reset?: () => Promise<unknown> };
+    let vibrating: { id: number; actuator: Rumble } | null = null;
+    const stopRumble = () => {
+      const actuator = vibrating?.actuator;
+      vibrating = null;
+      if (actuator?.reset) void actuator.reset().catch(() => {});
+      else if (actuator?.playEffect) void actuator.playEffect("dual-rumble", { duration: 0, startDelay: 0, weakMagnitude: 0, strongMagnitude: 0 }).catch(() => {});
+    };
+    const padDisconnected = (e: GamepadEvent) => { if (e.gamepad.index === vibrating?.id) stopRumble(); };
+    window.addEventListener("gamepaddisconnected", padDisconnected);
+    const stopOnHide = onAudioForeground((active) => {
+      if (active) return;
+      stopRumble();
+      kSteer = revHold = 0;
+      const input = raceRef.current?.input;
+      if (input) { input.steer = input.throttle = input.brake = 0; input.drs = input.reverse = input.auto = false; }
+    });
+    const strength = new URLSearchParams(location.search).get("rumble");
+    const intensity = strength === "off" ? 0 : strength === "low" ? 0.45 : 1;
     const padRead = () => {
       let pads: (Gamepad | null)[] = [];
       try { pads = navigator.getGamepads ? navigator.getGamepads() : []; } catch { return null; }
@@ -269,7 +330,40 @@ export default function RacePage() {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       const r = raceRef.current;
-      if (!r) return;
+      if (!r || !audioForeground()) return;
+      r.input.fastSteer = control === "phone";
+      if (control === "phone") {
+        const peer = phoneRef.current;
+        if (peer !== remotePeer) { remotePeer = peer; remotePit = remoteCamera = remoteReset = 0; revHold = 0; phoneRumble = -Infinity; lastImpact = 0; }
+        const p = peer?.read(now);
+        if (!p) {
+          r.input.steer = 0; r.input.throttle = 0; r.input.brake = 0.55;
+          r.input.auto = r.input.reverse = r.input.drs = false; revHold = 0;
+          return;
+        }
+        r.input.steer = p.steer;
+        r.input.throttle = p.brake > 0 ? 0 : p.throttle;
+        r.input.brake = p.brake;
+        r.input.auto = p.brake < 0.05 && p.throttle < 0.05;
+        revHold = p.brake > 0.5 && p.throttle < 0.05 && (r.playerSpeed < 0.4 || revHold > 0.45) ? revHold + dt : 0;
+        r.input.reverse = revHold > 0.45;
+        if (r.input.reverse) r.input.auto = false;
+        const impact = r.haptic;
+        if (r.phase === "racing" && intensity > 0) {
+          if (impact > 0.16 && (impact > lastImpact + 0.06 || lastImpact <= 0.16) && now - phoneRumble >= 65) {
+            peer?.haptic(impact * intensity, true); phoneRumble = now;
+          } else if (impact <= 0.16 && r.hapticSurface > 0.065 && now - phoneRumble >= 140) {
+            peer?.haptic(r.hapticSurface * intensity, false); phoneRumble = now;
+          }
+        }
+        lastImpact = impact;
+        r.input.drs = p.drs && p.brake === 0;
+        if (p.pit > remotePit) { const reply = r.requestPit(); if (reply && radioOnRef.current) radioRef.current?.say(reply, mutedRef.current); }
+        if (p.camera > remoteCamera) r.toggleCamera();
+        if (p.reset > remoteReset) r.resetCar();
+        remotePit = p.pit; remoteCamera = p.camera; remoteReset = p.reset;
+        return;
+      }
       const k = keys.current;
       const left = k.ArrowLeft || k.KeyA, right = k.ArrowRight || k.KeyD;
       const gas = k.ArrowUp || k.KeyW, brk = k.ArrowDown || k.KeyS || k.Space;
@@ -305,6 +399,7 @@ export default function RacePage() {
       // the pad only takes over when it is actually being used, so a resting controller never
       // fights the hands or the keys
       const pad = padRead();
+      if (vibrating && pad?.gp.index !== vibrating.id) stopRumble();
       const padLive = !!pad && (Math.abs(pad.steer) > 0.02 || pad.throttle > 0.02 || pad.brake > 0.02);
       if (v?.ready && !left && !right) {
         steer = Math.max(-1, Math.min(1, wheel.current.s));
@@ -331,14 +426,16 @@ export default function RacePage() {
         padPrev.pit = pad.pit; padPrev.camera = pad.camera; padPrev.reset = pad.reset;
       }
       if (pad) {
-        // Force feedback: collisions and a kerb/off-track rumble through the pad's vibration
-        // motors. Phones and browsers without an actuator simply never call it.
-        const vib = (pad.gp as Gamepad & { vibrationActuator?: { playEffect?: (type: string, effect: Record<string, number>) => Promise<unknown> } }).vibrationActuator;
-        if (vib?.playEffect) {
-          const rough = Math.min(1, (r.haptic > 0.04 ? r.haptic : 0) + (r.offTrackNow && r.playerSpeed > 8 ? 0.16 + Math.min(0.30, r.playerSpeed / 420) : 0));
-          if (rough > 0.05 && now - padRumble > 80) {
+        // Standard pad vibration, not steering-wheel torque. Prioritise impacts; never queue overlapping pulses.
+        const vib = (pad.gp as unknown as { vibrationActuator?: Rumble }).vibrationActuator;
+        if (vib?.playEffect && intensity > 0) {
+          const impact = r.haptic > 0.18;
+          const rough = Math.min(1, Math.max(impact ? r.haptic : 0, r.hapticSurface)) * intensity;
+          if (rough > 0.045 && now - padRumble >= 96) {
             padRumble = now;
-            void vib.playEffect("dual-rumble", { duration: 90, startDelay: 0, weakMagnitude: Math.min(1, rough * 0.85), strongMagnitude: Math.min(1, rough) }).catch(() => {});
+            vibrating = { id: pad.gp.index, actuator: vib };
+            void vib.playEffect("dual-rumble", { duration: impact ? 85 : 65, startDelay: 0,
+              weakMagnitude: rough * (impact ? 0.66 : 1), strongMagnitude: rough * (impact ? 1 : 0.46) }).catch(() => {});
           }
         }
         if (padLive) {
@@ -376,11 +473,14 @@ export default function RacePage() {
       }
     };
     raf = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(raf); window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+    return () => {
+      cancelAnimationFrame(raf); stopOnHide(); stopRumble();
+      window.removeEventListener("gamepaddisconnected", padDisconnected);
+      window.removeEventListener("keydown", down); window.removeEventListener("keyup", up);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [control]);
 
-  useEffect(() => { raceRef.current?.audio?.mute(muted); }, [muted]);
 
   function setTire(c: Compound) {
     setTireState(c);
@@ -390,16 +490,19 @@ export default function RacePage() {
   async function startCamera() {
     if (visionRef.current?.state.ready) return true;
     setCam("loading");
+    const v = new Vision();
     try {
-      const v = new Vision();
       visionRef.current = v;
       await v.start(setCamMsg);
+      if (visionRef.current !== v) { v.stop(); return false; }
       v.setSensitivity(sens);
       setCam("on");
       setCamMsg("");
       return true;
     } catch (e) {
-      visionRef.current = null;
+      v.stop();
+      if (visionRef.current === v) visionRef.current = null;
+      if ((e as DOMException)?.name === "AbortError") return false;
       setCam("error");
       const err = e as DOMException;
       setCamMsg(
@@ -436,7 +539,7 @@ export default function RacePage() {
 
   // Microphone -> camera -> calibrated grip -> start. Keyboard bypasses camera only.
   async function go() {
-    if (check || raceRef.current?.phase !== "grid") return;
+    if (check || raceRef.current?.phase !== "grid" || (control === "phone" && !phoneRef.current?.read())) return;
     raceRef.current?.enableAudio();
     prepareRadioAudio();
     if (voiceCheck) { setCheck("voice"); return; }
@@ -606,6 +709,7 @@ export default function RacePage() {
 
   function toggleReady() {
     const next = !myReady;
+    if (next && control === "phone" && !phoneRef.current?.read()) return;
     if (next) {
       raceRef.current?.enableAudio(); // this click is the one that unlocks race sound
       if (control === "camera" && cam !== "on") void startCamera();
@@ -645,7 +749,7 @@ export default function RacePage() {
   const pit = hud?.pit;
   const listening = radioOn && radioStatus === "listening";
   const player = hud?.tower.findIndex((t) => t.player) ?? -1;
-  const camReady = cam === "on";
+  const camReady = control !== "phone" && cam === "on";
 
   // The HUD is drawn for a big desktop window. On a shorter or smaller browser window it covered
   // the track and the bottom row (map, wheel, camera) fell past the edge, so it is scaled to the
@@ -668,7 +772,7 @@ export default function RacePage() {
   }, []);
   const uiScale = vp.w ? Math.max(0.72, Math.min(1, vp.w / 1700, vp.h / 1000)) : 1;
 
-  const view = { COMPOUNDS, LEVELS, WEATHER, allReady, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, mist, setMistLevel, setRainLevel, vis, visionRef, voiceCheck, voiceTest, vp, weather };
+  const view = { wheelCode, phoneStatus, phoneReady, phoneVerify, approvePhone, reconnectPhone, copyPhoneLink, phoneCopied, COMPOUNDS, LEVELS, WEATHER, allReady, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, mist, setMistLevel, setRainLevel, vis, visionRef, voiceCheck, voiceTest, vp, weather };
   return (
     <RaceCtx.Provider value={view}>
       <RaceView />

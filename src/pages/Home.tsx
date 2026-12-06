@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Braces, Volume2, VolumeX } from "lucide-react";
+import { Braces, Clapperboard, Volume2, VolumeX } from "lucide-react";
 import { findDriver, CIRCUITS, DRIVERS, GRID_SIZE, TEAMS, type Team } from "../game/circuits";
 import { outlinePath } from "../game/outline";
 import { LEVELS, RACE_LAP_OPTIONS } from "../game/settings";
 import { COMPOUNDS, TIRES, type Compound } from "../game/tires";
 import { randomStartHour, randomWeather } from "../game/sky";
 import { Room, makeRoomCode, normalizeCode, validCode, type RoomPlayer, type RoomSettings, type RoomStatus } from "../lib/multiplayer";
-import { musicOn, setMusicOn, startMusic } from "../game/audio";
+import { musicOn, setMusicOn, startMusic, stopMusic, observeSound } from "../game/audio";
 
 // "1:36.123", without pulling the race engine into the home screen
 const fmtLap = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, "0")}`;
@@ -58,10 +58,10 @@ export default function Home() {
   const [grid, setGrid] = useState(11);
   const [diff, setDiff] = useState(2);
   const [tire, setTire] = useState<Compound>("medium");
-  const [control, setControl] = useState<"camera" | "keyboard">("camera");
+  const [control, setControl] = useState<"camera" | "keyboard" | "phone">("camera");
   // the intro theme can be switched off (and back on) from the home screen; the choice is remembered
   const [sound, setSound] = useState(() => musicOn());
-  useEffect(() => { if (musicOn()) startMusic(); }, []);
+  useEffect(() => { if (musicOn()) startMusic(); return observeSound(() => setSound(musicOn())); }, []);
   // guest rooms: a nickname and a 6-character invite code, no account
   const [guest, setGuest] = useState(() => localStorage.getItem("airgrid.guest") ?? "");
   const [joinCode, setJoinCode] = useState("");
@@ -209,6 +209,9 @@ export default function Home() {
               <Link to="/source" className="lg-btn inline-flex h-9 items-center gap-1.5 px-3 text-sm font-semibold">
                 <Braces className="h-4 w-4" aria-hidden="true" /> 소스코드
               </Link>
+              <Link to="/credits" onClick={() => { stopMusic(0); startMusic(0.8, "dragon-fish.mp3"); }} className="lg-btn inline-flex h-9 items-center gap-1.5 px-3 text-sm font-semibold">
+                <Clapperboard className="h-4 w-4" aria-hidden="true" /> 제작과정
+              </Link>
             </div>
           </div>
           <div className="mt-1 text-xs text-[#8a93a6]">
@@ -292,7 +295,8 @@ export default function Home() {
             <Seg label="출발 타이어" value={tire} options={COMPOUNDS.map((c) => [c, TIRES[c].name] as [Compound, string])} onChange={setTire} />
             <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>{TIRES[tire].note}. 레이스 중 피트에서 바꿀 수 있어요.</p>
           </div>
-          <Seg label="조작" value={control} options={[["camera", "카메라 (손)"], ["keyboard", "키보드 · 터치"]]} onChange={setControl} />
+          <Seg label="조작" value={control} options={[["camera", "카메라 (손)"], ["keyboard", "키보드 · 터치"], ["phone", "스마트폰 핸들"]]} onChange={setControl} />
+          <Link to="/controller" onClick={() => stopMusic(0)} className="lg-btn block px-3 py-2 text-center text-sm">이 기기를 스마트폰 핸들로 사용</Link>
           <div>
             <Seg label="화질 · 프레임" value={perf ? "perf" : "auto"} options={[["auto", "고화질 (자동)"], ["perf", "프레임 우선"]]} onChange={(v) => setPerf(v === "perf")} />
             <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>

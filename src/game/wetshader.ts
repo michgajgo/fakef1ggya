@@ -17,6 +17,7 @@ const shared = {
   uWet: { value: 0 },
   uRain: { value: 0 },
   uWetTime: { value: 0 },
+  uRayRange: { value: 170 },
   // The four nearest red rain lights, so a wet road carries their reflection. Four points is a
   // good trade: the player's car and the three closest rivals are the only ones whose light could
   // land in the road under the camera.
@@ -25,6 +26,10 @@ const shared = {
 };
 
 export type WetState = { wet: number; rain: number };
+
+export function setWetReflectionBudget(scale: number) {
+  shared.uRayRange.value = 28 + 142 * scale;
+}
 
 export function setWetSurface(wetness: number, rain: number, lamps: number): WetState {
   const wet = Math.max(0, Math.min(1.15, wetness * 1.34));
@@ -99,7 +104,7 @@ vec2 wsRipples( vec2 p, float t ) {
 // How much light a soaked surface gives back against a dry one, and how smooth it gets
 const WET_ALBEDO = 0.34;
 const DAMP_ROUGHNESS = 0.20;
-const PUDDLE_ROUGHNESS = 0.075;
+const PUDDLE_ROUGHNESS = 0.045;
 
 export function applyWetRoad(material: THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {
@@ -123,10 +128,25 @@ uniform float uCircuitLights;
 uniform float uWet;
 uniform float uRain;
 uniform float uWetTime;
+uniform float uRayRange;
 uniform vec3 uTail[4];
 uniform float uTailOn;
 ${NOISE_GLSL}
-vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, float wet, float rough) {
+// One-bounce analytic ray tracing against finite light-source proxies. No extra render target.
+float wsTraceEmitter(vec3 origin, vec3 dir, vec3 center, float radius, float rough) {
+  vec3 oc = center - origin;
+  float t = dot(oc, dir);
+  if (t <= 0.0 || t > uRayRange) return 0.0;
+  float d2 = max(0.0, dot(oc, oc) - t*t);
+  float footprint = radius + t * (0.009 + rough * 0.10);
+  float discriminant = footprint*footprint - d2;
+  if (discriminant <= 0.0) return 0.0;
+  float hit = t - sqrt(discriminant);
+  if (hit < 0.0) return 0.0;
+  return smoothstep(0.0, footprint*footprint, discriminant) * radius / max(radius, footprint)
+    * (1.0 - smoothstep(uRayRange * 0.65, uRayRange, t));
+}
+vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, float film, float rough, float rayFade) {
   vec3 ray = fixture - vWetP;
   float d2 = max(dot(ray, ray), 1.0);
   vec3 L = ray * inversesqrt(d2);
@@ -137,19 +157,22 @@ vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, float wet, float rou
   float attenuation = (240.0 * downwardBeam + 26.0 * smoothstep(-0.02, 0.5, L.y)) / (72.0 + d2);
   float glossy = max(0.0, dot(reflect(-L, surface), viewDir));
   float specular = pow(glossy, mix(64.0, 11.0, rough));
-  return vec2(max(0.0, dot(L, surface)), specular * wet) * attenuation;
+  float traced = 0.0;
+  if (film * rayFade > 0.02) traced = wsTraceEmitter(vWetP, reflect(-viewDir, surface), fixture, 0.85, rough);
+  // Mix the narrow emitter image into the lobe; don't add the same lamp twice at its peak.
+  return vec2(max(0.0, dot(L, surface)), mix(specular, max(specular, 2.6 * traced), rayFade) * film) * attenuation;
 }`,
       )
       .replace(
         "#include <roughnessmap_fragment>",
         /* glsl */ `#include <roughnessmap_fragment>
-float broadWet = 0.0;
+float wsFilm = 0.0, wsPuddle = 0.0, wsSoak = 0.0;
 {
   float line = 1.0 - smoothstep(0.6, 2.8, abs(vLineOffset));
   roughnessFactor = mix(roughnessFactor, 0.64, line * 0.75);
   if (uWet > 0.001) {
   vec2 wp = vWetP.xz;
-  broadWet = wsNoise( wp / 9.0 );
+  float broadWet = wsNoise( wp / 9.0 );
   float fine = wsNoise( wp / 2.3 );
   // a damp road dries unevenly; a soaked one is evenly wet
   // the racing line is swept clean by every car and drains faster: it dries before the rest of
@@ -160,6 +183,9 @@ float broadWet = 0.0;
   float relief = 0.5 + 0.34 * broadWet + 0.16 * fine;
   float puddle = smoothstep( 0.66, 0.79, relief ) * level * (1.0 - 0.90 * line);
   float soak = smoothstep( 0.0, 0.55, wet );
+  wsFilm = clamp(wet * 0.85 + puddle * 0.45, 0.0, 1.0);
+  wsPuddle = puddle;
+  wsSoak = soak;
   float luma = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
   // water in the pores: darker and a little more saturated, less light scattered back out white
   diffuseColor.rgb = max( mix( vec3( luma ), diffuseColor.rgb, 1.0 + 0.3 * soak ), 0.0 )
@@ -195,28 +221,35 @@ float broadWet = 0.0;
 `,
       )
       .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+float wsCameraDistance = length(cameraPosition - vWetP);
+float wsRayFade = 1.0 - smoothstep(uRayRange * 0.48, uRayRange, wsCameraDistance);
 if (uCircuitLights > 0.001) {
   vec3 sight = normalize(cameraPosition - vWetP);
   vec3 surface = normalize(transpose(mat3(viewMatrix)) * normal);
-  float fresnel = 0.05 + 0.90 * pow(1.0 - clamp(dot(surface, sight), 0.0, 1.0), 5.0);
-  vec2 lit = fixtureLight(vLampA, sight, surface, uWet, roughnessFactor)
-           + fixtureLight(vLampB, sight, surface, uWet, roughnessFactor);
+  float fresnel = 0.025 + 0.975 * pow(1.0 - clamp(dot(surface, sight), 0.0, 1.0), 5.0);
+   vec2 lit = fixtureLight(vLampA, sight, surface, wsFilm, roughnessFactor, wsRayFade)
+            + fixtureLight(vLampB, sight, surface, wsFilm, roughnessFactor, wsRayFade);
   vec3 lampColor = uCircuitLights * vec3(1.0, 0.94, 0.83);
   reflectedLight.directDiffuse += lit.x * lampColor * diffuseColor.rgb;
   reflectedLight.directSpecular += lit.y * fresnel * lampColor;
 }
-if (uTailOn > 0.001) {
+if (uTailOn * wsFilm > 0.002 && wsCameraDistance < uRayRange) {
   vec3 sight = normalize(cameraPosition - vWetP);
   vec3 surface = normalize(transpose(mat3(viewMatrix)) * normal);
+  float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(surface, sight), 0.0, 1.0), 5.0);
   for (int i = 0; i < 4; i++) {
     vec3 ray = uTail[i] - vWetP;
-    float d2 = max(dot(ray, ray), 0.8);
+    float r2 = dot(ray, ray);
+    if (r2 > 52.0 * 52.0 || ray.y < 0.03) continue;
+    float d2 = max(r2, 0.8);
     vec3 L = ray * inversesqrt(d2);
     vec3 H = normalize(L + sight);
     float glossy = pow(max(dot(surface, H), 0.0), 90.0);
     float pool = 1.0 / (1.0 + d2 * 0.45);
-    reflectedLight.directSpecular += vec3(1.0, 0.05, 0.02) * glossy * pool * uTailOn * 7.5;
-    reflectedLight.directDiffuse += vec3(0.55, 0.02, 0.01) * pool * 0.16 * uTailOn;
+    float traced = wsTraceEmitter(vWetP, reflect(-sight, surface), uTail[i], 0.13, roughnessFactor);
+    float falloff = (1.0 - smoothstep(36.0 * 36.0, 52.0 * 52.0, r2)) * wsRayFade;
+    reflectedLight.directSpecular += vec3(1.0, 0.05, 0.02) * max(glossy * pool * 5.0, traced * 2.3)
+      * uTailOn * wsFilm * falloff * (0.25 + 0.75 * fresnel);
   }
 }`)
       .replace(
@@ -227,10 +260,8 @@ if (uTailOn > 0.001) {
   // derivatives taken outside the branches: inside one they are undefined
   float foot = max( fwidth( wp.x ), fwidth( wp.y ) );
   if (uWet > 0.001) {
-  float level = clamp( ( uWet - 0.55 ) / 0.45, 0.0, 1.0 );
-    float relief = 0.5 + 0.34 * broadWet;
-  float puddle = smoothstep(0.64, 0.77, relief) * level;
-  float soak = smoothstep( 0.0, 0.55, uWet );
+  float puddle = wsPuddle;
+  float soak = wsSoak;
   // water fills the tarmac's texture: the stone normal map drowns under a film and goes under standing water
   normal = normalize( mix( normal, nonPerturbedNormal,
     clamp( 0.85 * puddle + 0.9 * soak, 0.0, 1.0 ) ) );
@@ -268,6 +299,6 @@ if (uTailOn > 0.001) {
 }`,
       );
   };
-  material.customProgramCacheKey = () => "wet-road-rubber-v5";
+  material.customProgramCacheKey = () => "wet-road-analytic-ray-v6";
   material.needsUpdate = true;
 }

@@ -1,7 +1,7 @@
 name: Validate racing game
 on:
   push:
-    branches: ["fix/cockpit-vision-frame-stability-20261205"]
+    branches: ["fix/cockpit-vision-frame-stability-20261205", "feat/fakef1-quality-upgrade"]
   pull_request:
     branches: [main]
 permissions:
@@ -18,6 +18,8 @@ jobs:
           cache: npm
       - run: node test/cockpit-vision-checks.mjs
       - run: npm ci
+      - run: node test/gyro-wheel.mjs
+      - run: node test/phone-wheel-pairing.mjs
       - run: npx tsc -b
       - run: npx vite build
         env:

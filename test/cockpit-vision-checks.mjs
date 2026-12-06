@@ -60,3 +60,92 @@ assert.ok(tires.includes("tireTempGrip") && engine.includes("tireTempGrip(c.temp
 assert.ok(audio.includes("createPanner()") && audio.includes("placeRivals("), "rivals are placed in 3D around the driver");
 assert.ok(engine.includes("this.audio.placeRivals("), "the engine feeds the panners every frame");
 console.log("visor, clouds, temperature and spatial audio checks passed");
+
+// Black-frame regression guards: the mirror must never clear the already drawn main image.
+assert.ok(engine.includes('private postOn = !this.touchDisplay'), 'mobile uses direct framebuffer rendering');
+assert.ok(engine.includes('this.postOn = this.postOn && supportsHdr'), 'HDR post requires supported render targets');
+const mirror = engine.slice(engine.indexOf('private renderMirror('), engine.indexOf('private render(dt: number)'));
+assert.ok(mirror.includes('r.autoClear = false;') && mirror.includes('r.autoClear = autoClear;'), 'mirror overlay preserves the main framebuffer');
+assert.ok(mirror.includes('finally {') && mirror.includes('r.setScissor(0, 0, W, H);'), 'mirror restores full viewport/scissor');
+assert.match(engine, /if \(!this\.post \|\| !this\.postOn\) \{[\s\S]*?this\.renderer\.render\(this\.scene, cam\);/, 'direct draw remains available after post failure');
+assert.ok(engine.includes('webglcontextrestored') && engine.includes('isContextLost()'), 'context recovery guards');
+assert.ok(engine.includes('size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio'), 'unchanged canvas buffers are not reset');
+assert.ok(visor.includes('if (!visible) {') && visor.includes('this.canvas.style.visibility = "hidden"'), 'visor hidden outside dashboard');
+assert.ok(visor.includes('matchMedia("(pointer: coarse)").matches) this.fallback2d()'), 'mobile visor avoids second GPU context');
+assert.ok(visor.includes('if (this.disposed) return;'), 'async visor setup cannot revive a disposed race');
+console.log('mobile black-frame and graphics lifecycle checks passed');
+
+// Quality enhancements retain the stable mobile path and 500 Hz clock.
+assert.ok(world.includes("Fixed layered distant terrain"), "distant terrain stays fixed instead of drifting with clouds");
+assert.ok(world.includes("new THREE.SpotLight") && world.includes("lampClock >= 0.125"), "fixed-budget local lighting");
+assert.ok(world.includes("roofs.computeBoundingSphere()"), "batched city roof detail");
+assert.ok(model.includes("canvas.width = 768; canvas.height = 420") && model.includes("g.setTransform(d.canvas.width / W"), "live wheel LCD is supersampled with stable layout");
+assert.ok(visor.includes("this.drawAccum < (this.gpu ? 1 / 60 : 1 / 30)"), "visor independent refresh budget");
+assert.ok(visor.includes("3 + 36 * on + 54 * on * on"), "rain-dependent droplet density");
+assert.ok(engine.includes("8_294_400") && engine.includes("maxTexture / w"), "framebuffer stays within UHD and GPU bounds");
+assert.ok(engine.includes("const brakeDemand = c.brake / Math.max"), "combined tyre grip uses actual conditions");
+console.log("scenery, wheel, lighting, visor and physics regression checks passed");
+
+// Wet-road reflection shader and graphics stability regressions (source checks, not GPU measurements).
+const wetShader = read("../src/game/wetshader.ts");
+const panels = read("../src/pages/racePanels.tsx");
+const postfx = read("../src/game/postfx.ts");
+assert.ok(wetShader.includes("float wsTraceEmitter") && wetShader.includes("sqrt(discriminant)"), "finite emitter ray intersection");
+assert.ok(wetShader.includes("reflect(-viewDir, surface)") && wetShader.includes("reflect(-sight, surface)"), "wet road reflects fixture and rear light rays");
+assert.ok(wetShader.includes("wsFilm * falloff") && wetShader.includes("float puddle = wsPuddle"), "reflection and normals use shared wetness masks");
+assert.ok(panels.includes('pl-[max(4px,env(safe-area-inset-left))]') && !panels.includes("md:pl-44"), "touch steering aligned left");
+assert.ok(audio.includes("ambiencePanners") && audio.includes('pan.panningModel = "HRTF"'), "directional rain ambience");
+assert.ok(engine.includes("shadowNow - this.lastAudioSpatial >= 1000 / 60"), "spatial scene sampling independent of 240 Hz rendering");
+assert.ok(world.includes("City facade cell") && world.includes("City roof cell"), "bounded city scenery chunks");
+assert.ok(engine.includes("r.shadowMap.enabled = false") && engine.includes("r.shadowMap.autoUpdate = false") && !engine.includes("shadowMap.needsUpdate = true"), "dynamic shadows remain disabled");
+assert.ok(world.includes("sun.castShadow = false") && !world.includes("Barrier contact AO") && !world.includes("shadowFocus"), "no sun shadow pass or wall contact shadow");
+assert.ok(world.includes("gridCache.maxWall + margin"), "scenery clearance checks neighboring chunks");
+assert.ok(postfx.includes("pw === this.pixelWidth && ph === this.pixelHeight"), "unchanged HDR buffers not resized");
+assert.ok(postfx.includes("new SMAAPass()") && postfx.indexOf("\"aa\"") < postfx.indexOf("\"grade\");"), "HDR path antialiased before the grade");
+assert.ok(engine.includes("this.touchDisplay ? 2 : 2.5"), "high-density desktop support with mobile budget");
+console.log("wet-road rays, spatial audio, touch controls, chunk and shadow checks passed");
+
+// Foreground-only audio regressions. These guard source policy; iPad hardware verification is separate.
+const voice = read("../src/game/voice.ts");
+assert.ok(audio.includes('document.visibilityState === "visible"') && audio.includes('window.addEventListener("pagehide"'), "audio follows visibility and page lifetime");
+assert.ok(!audio.includes('setSessionType("playback")'), "game does not claim long-form media playback");
+assert.ok(audio.includes("this.master.gain.setValueAtTime(0, t)") && audio.includes("this.ctx.suspend()"), "background immediately silences and suspends engine");
+assert.ok(audio.includes("epoch !== musicEpoch") && audio.includes("ctx !== clipCtx"), "late decode cannot restart a disposed context");
+assert.ok(audio.includes("releaseClips()") && audio.includes("stopRadioAudio();") && !audio.includes("new Audio("), "background stops clips without animation frames");
+assert.ok(audio.includes('s.setPositionState()') && audio.includes('s.metadata = null'), "clear media session on background");
+assert.ok(engine.includes("if (!audioForeground()) { this.last = this.previousRaf = now; return; }") && !engine.includes("this.audio.ctx.resume()"), "background racing cannot resume or create sound events");
+assert.ok(voice.includes("if (!this.want || !audioForeground()) return;"), "background mic cannot reopen itself");
+assert.ok(racePage.includes("onAudioForeground(active =>") && racePage.includes("radio.stop();\n        keys.current = {};"), "race stops mic and held controls on lock");
+console.log("foreground-only iPad audio lifecycle regression checks passed");
+
+// Phone wheel: source guards for transport, camera isolation and stale input.
+const phoneWheel = read("../src/lib/phoneWheel.ts");
+const phonePage = read("../src/pages/Controller.tsx");
+const entry = read("../src/main.tsx");
+assert.ok(phoneWheel.includes("iceServers: []") && phoneWheel.includes('a[7] !== "host"'), "direct fast path uses local candidates");
+assert.ok(phoneWheel.includes("queueQoSZero: false") && phoneWheel.includes("relayBusy") && phoneWheel.includes("1000/60") && phoneWheel.includes("1000/120"), "encrypted relay fallback with bounded newest-only sends");
+assert.ok(phoneWheel.includes("offset-this.clockOffset>250") && phoneWheel.includes("p.seq<=this.received"), "reject delayed and replayed controller input");
+assert.ok(phoneWheel.includes("AES-GCM") && phoneWheel.includes("ECDH") && phoneWheel.includes("HKDF") && phoneWheel.includes("if(!this.approved)return"), "ephemeral key and explicit verification protect short-code pairing");
+assert.ok(phoneWheel.includes("ordered: false, maxRetransmits: 0") && phoneWheel.includes("ch.bufferedAmount < 2048"), "avoid stale input backlog");
+assert.ok(phoneWheel.includes("now - this.lastPacket < 250") && racePage.includes("r.input.brake = 0.55"), "stale controller cuts throttle and slows car");
+assert.ok(racePage.includes('control === "phone"') && racePage.includes("visionRef.current?.stop(); visionRef.current = null;"), "phone mode disables camera tracking");
+assert.ok(phonePage.includes("1000 / 60") && phonePage.includes("onPointerCancel") && phonePage.includes("pagehide"), "bounded input cadence and release on cancel/exit");
+assert.ok(!phonePage.includes("getUserMedia") && !phonePage.includes("startMusic") && entry.includes("controller"), "controller does not request media or launch music");
+console.log("phone wheel direct and relay transport fail-safe source checks passed");
+
+assert.ok(!engine.includes("updateThunder(") && !engine.includes("updateFlash(") && !audio.includes("thunder(power"), "no thunder or lightning scheduling/audio");
+assert.ok(engine.includes("One ordered neighbour pass") && engine.includes("rivalLodPressure"), "reduce race AI scanning and stabilize LOD");
+assert.ok(world.includes("fanClock >= 1 / 15") && world.includes("instanceMatrix.addUpdateRange"), "bounded crowd update traffic");
+assert.ok(engine.includes("this.fps < target * 0.65 ? 0.75 : 1.5"), "earlier adaptive quality response");
+console.log("cross-network wheel, quiet rain, and adaptive race performance checks passed");
+
+assert.ok(model.includes("shadow.visible = false") && !model.includes("contactShadowTexture"), "vehicle contact shadows are not rendered");
+assert.ok(!engine.includes("setShadowSize(") && !engine.includes("shadowHz"), "no adaptive shadow allocation or update scheduler");
+
+assert.ok(phoneWheel.includes('slice(0, 6)') && phonePage.includes("maxLength={6}") && phonePage.includes('inputMode="numeric"'), "six digit pairing code");
+assert.ok(phoneWheel.includes("for(const url of brokers)") && phoneWheel.includes("this.subscribed") && phoneWheel.includes("api.sondahub.com/mqtt"), "parallel discovery with a port-443 relay option");
+assert.ok(racePage.includes("phoneRef.current?.approve()") && phonePage.includes("p.onVerify = setVerify"), "explicit matching verification on the two screens");
+
+assert.ok(phonePage.includes("event-driven, no wait") && phonePage.includes("delta > 0.035 ? 1") && phonePage.includes("now - g.since < 90"), "low latency gyro and stable first calibration");
+assert.ok(racePage.includes("r.input.auto = p.brake < 0.05 && p.throttle < 0.05") && engine.includes("this.input.fastSteer ? 105"), "phone automatic throttle and quicker steering only in phone mode");
+assert.ok(phonePage.includes("navigator.vibrate") && racePage.includes("peer?.haptic(impact * intensity, true)") && phoneWheel.includes("receivedVibration"), "collision feedback reaches phone with replay guard");

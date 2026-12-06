@@ -2,6 +2,85 @@
 // a noise bed for wind and tyre scrub, and a short click on gear changes.
 // The shaper runs oversampled and is fed below full scale: a hard-clipped saw folds back as
 // harsh inharmonic tones, worst when the microphone pulls the device to a lower sample rate.
+// Shared page lifecycle: iPadOS may freeze animation frames while audio keeps running.
+let pageActive = true;
+export function audioForeground() { return pageActive && document.visibilityState === "visible"; }
+const audioLifecycle = new Set<(active: boolean) => void>();
+export function onAudioForeground(fn: (active: boolean) => void) {
+  audioLifecycle.add(fn);
+  return () => { audioLifecycle.delete(fn); };
+}
+const appleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function clearMediaSession() {
+  // This document never owns a Now Playing session on iPadOS. Don't instantiate one
+  // even to clear it. AudioContext/AudioSession interruptions still stop game output.
+  if (appleMobile) return;
+  const s = navigator.mediaSession;
+  if (!s) return;
+  for (const action of ["play", "pause", "stop", "seekbackward", "seekforward", "seekto", "nexttrack", "previoustrack", "skipad", "togglemicrophone", "togglecamera", "hangup"] as const)
+    try { s.setActionHandler(action as MediaSessionAction, null); } catch { /* unsupported action */ }
+  try { s.setPositionState(); } catch { /* optional */ }
+  try { s.metadata = null; } catch { /* optional */ }
+  try { s.playbackState = "none"; } catch { /* optional */ }
+}
+// Ambient game audio mixes with other apps and respects the device's silent setting.
+let micOpen = false;
+function setSessionType(type: "play-and-record" | "ambient") {
+  const s = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+  if (s && s.type !== type) try { s.type = type; } catch { /* not allowed here */ }
+}
+// called by the team radio when the microphone opens and closes
+export function audioSession(type: "play-and-record" | "ambient") {
+  micOpen = type === "play-and-record";
+  setSessionType(type);
+}
+const PREF = "airgrid.audioPaused";
+let paused = false;
+try { paused = localStorage.getItem(PREF) === "1" || sessionStorage.getItem("airgrid.audioHeld") === "1"; } catch { /* restricted storage */ }
+export const soundPaused = () => paused;
+const listeners = new Set<() => void>();
+export function observeSound(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
+const engines = new Set<EngineAudio>();
+const played = new WeakSet<AudioContext>();
+let ownsControls = false;
+function mayPlay() { return !paused && audioForeground(); }
+export function setSoundPaused(value: boolean, persist = true) {
+  paused = value;
+  try { if (persist) localStorage.setItem(PREF, value ? "1" : "0"); sessionStorage.setItem("airgrid.audioHeld", value ? "1" : "0"); } catch { /* private mode */ }
+  if (value) releaseOutput();
+  for (const fn of listeners) fn();
+}
+function releaseOutput() {
+  for (const e of engines) e.close();
+  releaseClips();
+  clearMediaSession(); ownsControls = false;
+}
+function watchContext(ctx: AudioContext) {
+  let ran = ctx.state === "running";
+  const running = () => {
+    ran = true;
+    played.add(ctx);
+    if (appleMobile || ownsControls || !mayPlay()) return;
+    ownsControls = true;
+    // Accept pause/stop if the OS nevertheless exposes controls; never install a play handler.
+    for (const a of ["pause", "stop"] as const) try { navigator.mediaSession?.setActionHandler(a, () => setSoundPaused(true)); } catch { /* optional */ }
+  };
+  ctx.onstatechange = function () {
+    if (ctx.state === "running") running();
+    else if (ran && ctx.state !== "closed" && mayPlay()) setSoundPaused(true, false);
+  };
+  if (ran) running();
+}
+// WebKit updates state before dispatching statechange. An incoming radio cue in
+// that interval must not open a second output or resume the interrupted one.
+function mayStartOutput() {
+  if (!mayPlay()) return false;
+  const interrupted = (c: AudioContext) => String(c.state) === "interrupted" || (played.has(c) && c.state === "suspended");
+  if ((clipCtx && interrupted(clipCtx)) || Array.from(engines).some(e => interrupted(e.ctx))) {
+    setSoundPaused(true, false); return false;
+  }
+  return true;
+}
 export class EngineAudio {
   ctx: AudioContext;
   private o1: OscillatorNode;
@@ -33,17 +112,20 @@ export class EngineAudio {
   private rainLfoGain: GainNode;
   private muted = false;
   private ducked = false;
-  private wantRun = false;
+  private closed = false;
   // while a gear change ducks the exhaust, update() must not schedule the gain back up
   private cutUntil = 0;
   // parameter automation runs at 60 Hz: scheduling every AudioParam at 120 fps was enough
   // main-thread audio work to make phones stutter
   private lastCtl = -1;
+  private lastSpatial = -Infinity;
+  private readonly ambiencePanners: PannerNode[] = [];
+  private readonly ambienceOffsets = [[-7, 3, 2], [7, 3, -2], [0, 7, -8]];
   // The nearest cars are heard in space too. Each has its own HRTF panner, so a car on the left
   // is heard on the left and one fifty metres back arrives quieter and behind the driver.
-  private rivals: { o: OscillatorNode; f: BiquadFilterNode; g: GainNode; p: PannerNode }[] = [];
+  private rivals: { o: OscillatorNode; f: BiquadFilterNode; g: GainNode; p: PannerNode; id: number; distance: number }[] = [];
 
-  constructor() {
+  constructor(private readonly onClose?: () => void) {
     // the browser's default buffer: asking for the smallest one made a busy tablet underrun
     // (the crackle between notes), and the difference in latency is not audible in the car
     const ctx = (this.ctx = new AudioContext({ latencyHint: "playback" }));
@@ -60,7 +142,7 @@ export class EngineAudio {
       p.refDistance = 8; p.maxDistance = 180; p.rolloffFactor = 1.3;
       o.connect(f).connect(g).connect(p).connect(this.master);
       o.start();
-      this.rivals.push({ o, f, g, p });
+      this.rivals.push({ o, f, g, p, id: -1, distance: 0 });
     }
     // A gentle glue, not a wall. The old -12 dB / 8:1 limiter was working on almost every
     // sample, which pumped the mix and took the edge off the exhaust. This catches the peaks
@@ -80,7 +162,8 @@ export class EngineAudio {
     soft.curve = sc; soft.oversample = "2x";
     this.master.connect(lim).connect(hp).connect(soft).connect(ctx.destination);
     // the phone's audio can pause when the microphone opens or closes: pick it up again
-    ctx.onstatechange = () => { if (this.wantRun && ctx.state !== "running" && ctx.state !== "closed") ctx.resume().catch(() => {}); };
+    // Never fight an OS suspension by automatically resuming in onstatechange.
+    engines.add(this); watchContext(ctx);
 
     const shaper = ctx.createWaveShaper();
     const curve = new Float32Array(1024);
@@ -143,13 +226,25 @@ export class EngineAudio {
     const rh = ctx.createBiquadFilter(); rh.type = "highpass"; rh.frequency.value = 900;
     const rl = ctx.createBiquadFilter(); rl.type = "lowpass"; rl.frequency.value = 4200;
     this.rainG = ctx.createGain(); this.rainG.gain.value = 0;
-    noise.connect(rh).connect(rl).connect(this.rainG).connect(this.master);
+    noise.connect(rh).connect(rl).connect(this.rainG);
+    const surround = (input: AudioNode, delay: number) => {
+      const pan = ctx.createPanner();
+      pan.panningModel = "HRTF"; pan.distanceModel = "inverse";
+      pan.refDistance = 10; pan.maxDistance = 45; pan.rolloffFactor = 0.5;
+      const decorrelate = ctx.createDelay(0.1); decorrelate.delayTime.value = delay;
+      input.connect(decorrelate).connect(pan).connect(this.master);
+      this.ambiencePanners.push(pan);
+    };
+    surround(this.rainG, 0.013);
     const rlb = ctx.createBiquadFilter(); rlb.type = "lowpass"; rlb.frequency.value = 420; rlb.Q.value = 0.7;
     this.rainLow = ctx.createGain(); this.rainLow.gain.value = 0;
     noise.connect(rlb).connect(this.rainLow).connect(this.master);
     const rpb = ctx.createBiquadFilter(); rpb.type = "bandpass"; rpb.frequency.value = 2200; rpb.Q.value = 0.6;
     this.rainPatter = ctx.createGain(); this.rainPatter.gain.value = 0;
-    noise.connect(rpb).connect(this.rainPatter).connect(this.master);
+    noise.connect(rpb).connect(this.rainPatter);
+    surround(this.rainPatter, 0.031);
+    const roof = ctx.createGain(); roof.gain.value = 0.32;
+    this.rainPatter.connect(roof); surround(roof, 0.047);
     // slow, shallow movement: rain gets heavier and lighter as squalls pass over
     this.rainLfo = ctx.createOscillator(); this.rainLfo.frequency.value = 0.11;
     this.rainLfoGain = ctx.createGain(); this.rainLfoGain.gain.value = 0;
@@ -163,41 +258,59 @@ export class EngineAudio {
   }
 
   resume() {
-    this.wantRun = true;
-    const before = this.ctx.state;
-    if (this.ctx.state !== "running") this.ctx.resume().catch(() => {});
-    // Help diagnose a silent race: log the context state around the resume so a suspended start
-    // that never wakes up is visible in the console instead of just going quiet.
-    const after = this.ctx.state;
-    if (before !== "running" || after !== "running") {
-      console.log("[airgrid] EngineAudio.resume:", before, "->", after);
-    }
+    if (this.closed || !mayStartOutput()) return;
+    if (!audioForeground()) { this.pauseForBackground(); return; }
+    if (!micOpen) setSessionType("ambient");
+    this.level();
+    if (this.ctx.state !== "running") void this.ctx.resume().then(() => {
+      if (!this.closed && !audioForeground()) this.pauseForBackground();
+    }).catch(() => {});
   }
 
-  // Positions in world metres, the listener at the cockpit camera and its forward direction on
-  // the ground plane. The browser's panner does the direction and the distance law for us.
-  placeRivals(list: { x: number; y: number; z: number; speed: number; throttle: number }[], x: number, y: number, z: number, fx: number, fz: number) {
+  // Listener axes follow the actual lens, including pitch and roll (no planar approximation).
+  placeRivals(list: { id: number; x: number; y: number; z: number; speed: number; throttle: number }[],
+    x: number, y: number, z: number, fx: number, fy: number, fz: number, ux: number, uy: number, uz: number) {
+    if (!audioForeground() || this.ctx.state !== "running") return;
     const t = this.ctx.currentTime;
+    const dt = t - this.lastSpatial;
+    if (dt < 1 / 60) return;
+    this.lastSpatial = t;
     const l = this.ctx.listener;
+    const rx = fy * uz - fz * uy, ry = fz * ux - fx * uz, rz = fx * uy - fy * ux;
+    for (let i = 0; i < this.ambiencePanners.length; i++) {
+      const p = this.ambiencePanners[i], [ox, oy, oz] = this.ambienceOffsets[i];
+      const px = x + rx * ox + ux * oy + fx * oz;
+      const py = y + ry * ox + uy * oy + fy * oz;
+      const pz = z + rz * ox + uz * oy + fz * oz;
+      if (p.positionX) { p.positionX.setTargetAtTime(px, t, 0.045); p.positionY.setTargetAtTime(py, t, 0.045); p.positionZ.setTargetAtTime(pz, t, 0.045); }
+      else p.setPosition(px, py, pz);
+    }
     if (l.positionX) {
       l.positionX.setTargetAtTime(x, t, 0.02); l.positionY.setTargetAtTime(y, t, 0.02); l.positionZ.setTargetAtTime(z, t, 0.02);
-      l.forwardX.setTargetAtTime(fx, t, 0.02); l.forwardY.setTargetAtTime(0, t, 0.02); l.forwardZ.setTargetAtTime(fz, t, 0.02);
-      l.upX.value = 0; l.upY.value = 1; l.upZ.value = 0;
+      l.forwardX.setTargetAtTime(fx, t, 0.02); l.forwardY.setTargetAtTime(fy, t, 0.02); l.forwardZ.setTargetAtTime(fz, t, 0.02);
+      l.upX.setTargetAtTime(ux, t, 0.02); l.upY.setTargetAtTime(uy, t, 0.02); l.upZ.setTargetAtTime(uz, t, 0.02);
     } else {
-      l.setPosition(x, y, z); l.setOrientation(fx, 0, fz, 0, 1, 0);
+      l.setPosition(x, y, z); l.setOrientation(fx, fy, fz, ux, uy, uz);
     }
-    this.rivals.forEach((v, i) => {
-      const c = list[i];
-      if (!c) { v.g.gain.setTargetAtTime(0, t, 0.12); return; }
+    // A rival crossing the top-three selection order must not borrow another car's pitch/position.
+    for (const v of this.rivals) if (!list.some((c) => c.id === v.id)) v.id = -1;
+    for (const v of this.rivals) {
+      const c = v.id < 0 ? list.find((c) => !this.rivals.some((other) => other.id === c.id)) : list.find((c) => c.id === v.id);
+      if (!c) { v.g.gain.setTargetAtTime(0, t, 0.12); continue; }
+      const distance = Math.hypot(c.x - x, c.y - y, c.z - z);
+      const delta = distance - v.distance;
+      const radial = v.id === c.id && dt < 0.12 && Math.abs(delta) < dt * 120 ? Math.max(-45, Math.min(45, delta / dt)) : 0;
+      if (v.id !== c.id) { v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(0, t); }
+      v.id = c.id;
+      v.distance = distance;
       if (v.p.positionX) {
         v.p.positionX.setTargetAtTime(c.x, t, 0.02); v.p.positionY.setTargetAtTime(c.y, t, 0.02); v.p.positionZ.setTargetAtTime(c.z, t, 0.02);
       } else v.p.setPosition(c.x, c.y, c.z);
-      const dx = c.x - x, dy = c.y - y, dz = c.z - z;
-      const d = Math.max(6, Math.hypot(dx, dy, dz));
-      v.o.frequency.setTargetAtTime(52 + c.speed * 2.4 + c.throttle * 46, t, 0.06);
+      const d = Math.max(6, distance);
+      v.o.frequency.setTargetAtTime((52 + c.speed * 2.4 + c.throttle * 46) * 343 / (343 + radial), t, 0.06);
       v.f.frequency.setTargetAtTime(420 + c.throttle * 2100 + c.speed * 7, t, 0.08);
       v.g.gain.setTargetAtTime(0.085 * Math.min(1, 16 / d) * (0.35 + 0.65 * c.throttle), t, 0.09);
-    });
+    }
   }
 
   update(rpm: number, throttle: number, speed: number, slip: number, crowd: number, brake: number, wetness: number) {
@@ -345,49 +458,6 @@ export class EngineAudio {
     this.rainLfoGain.gain.setTargetAtTime(k * 0.008, t, 0.5);
   }
 
-  // Distant thunder: a few low rolls offset from the flash, with the closest strike adding a
-  // sharp crack on top. Everything is built from the shared noise buffer and torn down again.
-  thunder(power = 0.7, delay = 0.9) {
-    const ctx = this.ctx;
-    const t0 = ctx.currentTime + delay;
-    // A close strike gets a sharp crack and a sub-bass boom on top of the rolling noise, so the
-    // thunder that follows the flash has a hit at the front instead of only a distant rumble.
-    if (power > 0.7) {
-      const crack = ctx.createBiquadFilter();
-      crack.type = "highpass"; crack.frequency.value = 850;
-      const cg = ctx.createGain();
-      this.noise.connect(crack).connect(cg).connect(this.master);
-      cg.gain.setValueAtTime(0, t0);
-      cg.gain.linearRampToValueAtTime(0.26 * power, t0 + 0.012);
-      cg.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.36);
-      const sub = ctx.createOscillator(); sub.type = "sine";
-      sub.frequency.setValueAtTime(62, t0);
-      sub.frequency.exponentialRampToValueAtTime(28, t0 + 1.1);
-      const sg = ctx.createGain();
-      sg.gain.setValueAtTime(0.0001, t0);
-      sg.gain.linearRampToValueAtTime(0.20 * power, t0 + 0.07);
-      sg.gain.exponentialRampToValueAtTime(0.0008, t0 + 1.3);
-      sub.connect(sg).connect(this.master);
-      sub.start(t0); sub.stop(t0 + 1.35);
-      setTimeout(() => {
-        try { cg.disconnect(); crack.disconnect(); sg.disconnect(); sub.disconnect(); } catch { /* already gone */ }
-      }, 4200);
-    }
-    const rolls = 2 + Math.floor(Math.random() * 3);
-    for (let k = 0; k < rolls; k++) {
-      const t = t0 + k * (0.16 + Math.random() * 0.3);
-      const f = ctx.createBiquadFilter();
-      f.type = "lowpass"; f.frequency.value = 180 + Math.random() * 220; f.Q.value = 0.7;
-      const g = ctx.createGain();
-      const peak = (0.16 + Math.random() * 0.12) * Math.min(1, power);
-      this.noise.connect(f).connect(g).connect(this.master);
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(peak, t + 0.06);
-      g.gain.exponentialRampToValueAtTime(0.0008, t + 1.4 + Math.random() * 1.6);
-      setTimeout(() => { try { g.disconnect(); f.disconnect(); } catch { /* already gone */ } }, 4200);
-    }
-  }
-
   mute(m: boolean) { this.muted = m; this.level(); }
 
   // quieter while the engineer talks, so the voice stays clear
@@ -404,21 +474,94 @@ export class EngineAudio {
     setTimeout(() => { try { g.disconnect(); f.disconnect(); } catch { /* already gone */ } }, 600);
   }
 
-  private level() { this.master.gain.setTargetAtTime(this.muted ? 0 : this.ducked ? 0.3 : 0.85, this.ctx.currentTime, this.ducked ? 0.08 : 0.25); }
+  private pauseForBackground() {
+    if (this.closed || this.ctx.state === "closed") return;
+    const t = this.ctx.currentTime;
+    this.master.gain.cancelScheduledValues(t);
+    this.master.gain.value = 0; // The OS may suspend before another audio quantum applies automation.
+    this.master.gain.setValueAtTime(0, t);
+    void this.ctx.suspend().catch(() => {});
+  }
 
-  close() { this.wantRun = false; this.ctx.close(); }
+  private level() {
+    if (this.closed) return;
+    if (!audioForeground()) { this.pauseForBackground(); return; }
+    this.master.gain.setTargetAtTime(this.muted ? 0 : this.ducked ? 0.3 : 0.85, this.ctx.currentTime, this.ducked ? 0.08 : 0.25);
+  }
+
+  close() {
+    if (this.closed) return;
+    this.pauseForBackground();
+    this.closed = true;
+    engines.delete(this);
+    for (const src of [this.o1,this.o2,this.o3,this.o4,this.turbo,this.rainLfo,this.noise,...this.rivals.map(r => r.o)]) {
+      try { src.stop(); src.disconnect(); } catch { /* already stopped */ }
+    }
+    this.master.disconnect(); this.onClose?.();
+    this.ctx.onstatechange = null;
+    void this.ctx.close().catch(() => {});
+    stopRadioAudio();
+    clearMediaSession();
+  }
 }
 
-// ---------- recorded clips (public/audio): the intro theme and the "box box" radio call
-// They are plain audio elements rather than WebAudio nodes so they can start before the race
-// (and before the engine sound exists) without building an audio graph for two files.
+// ---------- recorded clips (public/audio): the intro theme and the radio calls
+// Decoded and played through Web Audio, never as <audio> elements. On iPhone/iPad every playing
+// media element registers the page as a "Now Playing" track: the lock screen and Control Centre
+// showed the site as a frozen 0:01 track with a seek bar and skip buttons. Web Audio does not
+// register there, and it is also the only way iOS honours a volume fade (element volume is
+// read-only on iOS).
 const BASE = `${import.meta.env.BASE_URL}audio/`;
-let music: HTMLAudioElement | null = null;
+let clipCtx: AudioContext | null = null;
+function clipContext() {
+  if (!clipCtx) {
+    if (!mayPlay()) return null;
+    try { clipCtx = new AudioContext({ latencyHint: "playback" }); watchContext(clipCtx); } catch { return null; }
+  }
+  return clipCtx;
+}
+const clipBuffers = new Map<string, Promise<AudioBuffer | null>>();
+const files = new Map<string, Promise<ArrayBuffer | null>>();
+function preload(name: string) {
+  let bytes = files.get(name);
+  if (!bytes) {
+    bytes = fetch(BASE + name).then(r => { if (!r.ok) throw Error(); return r.arrayBuffer(); }).catch(() => { if (files.get(name) === bytes) files.delete(name); return null; });
+    files.set(name, bytes);
+  }
+  return bytes;
+}
+function loadClip(name: string) {
+  const ctx = clipContext();
+  if (!ctx) return Promise.resolve(null);
+  let p = clipBuffers.get(name);
+  if (!p) {
+    p = preload(name)
+      // callback form: older WebKit has no promise-returning decodeAudioData
+      .then((data) => { if (!data) throw Error(); return new Promise<AudioBuffer>((res, rej) => ctx.decodeAudioData(data.slice(0), res, rej)); })
+      .catch(() => { if (clipBuffers.get(name) === p) clipBuffers.delete(name); return null; });
+    clipBuffers.set(name, p);
+  }
+  return p;
+}
+function wakeClips() {
+  if (!mayStartOutput()) return null;
+  const ctx = clipContext();
+  if (!ctx || !audioForeground()) return null;
+  if (!micOpen) setSessionType("ambient");
+  if (ctx.state !== "running") void ctx.resume().then(() => {
+    if (!audioForeground()) void ctx.suspend().catch(() => {});
+  }).catch(() => {});
+  return ctx;
+}
+
+let musicGain: GainNode | null = null;
+let musicSrc: AudioBufferSourceNode | null = null;
 let musicWanted = false;
 // the level the theme is being faded to: the race at Silverstone keeps it under the engine
 let musicLevel = 0.8;
-let gestureArmed = false;
-// bumped every time the theme is started or faded, so an older fade/ramp stops touching the volume
+let musicFile = "f1-intro.mp3";
+let disarm: (() => void) | undefined;
+// bumped every time the theme is started or faded, so an older fade stops touching the volume
 let musicEpoch = 0;
 // v2: a stale "off" from an earlier visit kept the theme silent for good, which is exactly what
 // "there is no sound when the game starts" looks like. The key moved so everyone hears it again.
@@ -427,135 +570,196 @@ const GESTURES = ["pointerdown", "touchstart", "keydown"];
 
 // the home screen's speaker button: remembered on this device
 export function musicOn() {
+  if (paused) return false;
   try { return localStorage.getItem(MUSIC_PREF) !== "off"; } catch { return true; }
 }
 
 export function setMusicOn(on: boolean) {
   try { localStorage.setItem(MUSIC_PREF, on ? "on" : "off"); } catch { /* private mode */ }
-  if (on) startMusic();
-  else stopMusic(500);
+  if (on) { setSoundPaused(false); startMusic(); }
+  else { stopMusic(0); releaseIdleClips(); }
 }
 
-export function startMusic(level = 0.8) {
-  if (!musicOn()) return;
+function musicSounding() {
+  return Boolean(musicSrc && clipCtx?.state === "running");
+}
+
+export function startMusic(level = 0.8, file = "f1-intro.mp3") {
+  if (musicFile !== file) { ++musicEpoch; killMusic(); musicFile = file; }
   musicLevel = Math.max(0, Math.min(0.8, level));
-  if (!music) {
-    music = new Audio(`${BASE}f1-intro.mp3`);
-    music.loop = true;
-    music.preload = "auto";
-    music.volume = 0;
-    // some tablet browsers only start a clip whose element is actually on the page
-    music.style.display = "none";
-    document.body.appendChild(music);
-    // a clip that finished downloading while the page was still loading starts at once
-    music.addEventListener("canplay", () => { if (musicWanted && music?.paused) playMusic(); });
-  }
   musicWanted = true;
+  if (!musicOn() || !mayPlay()) return;
   musicEpoch++;
   playMusic();
   // Browsers only allow sound after a tap or a key. Keep listening until the theme is actually
-  // playing: the first gesture often lands while the clip is still downloading, and the old
-  // one-shot listener was then gone for good, which left the site silent for that visit.
-  if (!gestureArmed) {
-    gestureArmed = true;
-    const unlock = () => {
+  // playing: the first gesture often lands while the clip is still downloading.
+  if (!disarm && !musicSounding()) {
+    const unlock = (e: Event) => {
+      if (!e.isTrusted || !mayPlay()) return;
       playMusic();
-      if (music && !music.paused) for (const ev of GESTURES) window.removeEventListener(ev, unlock);
+      if (musicSounding() || !musicWanted) {
+        disarm?.();
+      }
     };
     for (const ev of GESTURES) window.addEventListener(ev, unlock, { passive: true });
-    // coming back to the tab is a chance to start a clip that a policy blocked earlier
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") playMusic(); });
-    window.addEventListener("pageshow", () => playMusic());
+    disarm = () => { for (const ev of GESTURES) window.removeEventListener(ev, unlock); disarm = undefined; };
   }
 }
 
-function playMusic() {
-  const a = music;
-  if (!a || !musicWanted) return;
-  const epoch = musicEpoch;
-  // Already sounding (back from a race, or after a fade that never finished): wind it back up
-  // instead of leaving it at the volume the fade stopped at, which used to mean silence.
-  if (!a.paused) { fadeIn(a, epoch); return; }
-  a.play().then(() => fadeIn(a, epoch)).catch(() => { /* still waiting for a tap */ });
+function rampMusic(ctx: AudioContext, g: GainNode, to: number, seconds: number) {
+  const t = ctx.currentTime;
+  g.gain.cancelScheduledValues(t);
+  g.gain.setValueAtTime(g.gain.value, t);
+  g.gain.linearRampToValueAtTime(to, t + seconds);
 }
 
-function fadeIn(a: HTMLAudioElement, epoch: number) {
-  // ease in over a second instead of a blast, from wherever the volume is now
-  const t0 = performance.now(), v0 = a.volume;
-  const up = () => {
-    if (!a || !musicWanted || epoch !== musicEpoch) return;
-    const k = Math.min(1, (performance.now() - t0) / 1200);
-    a.volume = v0 + (musicLevel - v0) * k;
-    if (k < 1) requestAnimationFrame(up);
-  };
-  up();
+function playMusic() {
+  if (!musicWanted || !audioForeground()) return;
+  const ctx = wakeClips();
+  if (!ctx) return;
+  const epoch = musicEpoch;
+  void loadClip(musicFile).then((buf) => {
+    if (!buf || epoch !== musicEpoch || !musicWanted || !mayPlay() || ctx !== clipCtx) return;
+    if (!musicGain) {
+      musicGain = ctx.createGain();
+      musicGain.gain.value = 0;
+      musicGain.connect(ctx.destination);
+    }
+    if (!musicSrc) {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(musicGain);
+      src.start();
+      musicSrc = src;
+    }
+    // ease in over a second instead of a blast, from wherever the level is now
+    rampMusic(ctx, musicGain, musicLevel, 1.2);
+    if (ctx.state === "running") disarm?.();
+  });
+}
+
+function killMusic() {
+  const src = musicSrc;
+  musicSrc = null;
+  if (src) try { src.stop(); src.disconnect(); } catch { /* already stopped */ }
+  if (musicGain && clipCtx) { musicGain.gain.cancelScheduledValues(clipCtx.currentTime); musicGain.gain.value = 0; }
 }
 
 // the race screen has appeared: the theme eases away under the engine noise and stays off.
 // A long, smooth fade (2.6 s, eased at both ends) so it never cuts out mid-phrase.
 export function stopMusic(fadeMs = 2600) {
-  const a = music;
-  if (!a || a.paused) { musicWanted = false; return; }
+  disarm?.();
+  // The credits track is several minutes long; don't retain its decoded buffer after leaving.
+  if (musicFile === "dragon-fish.mp3") { clipBuffers.delete(musicFile); files.delete(musicFile); }
+  const ctx = clipCtx, g = musicGain, src = musicSrc;
   // a second call while the fade runs keeps the first one going
-  if (!musicWanted) return;
+  if (!musicWanted && src && fadeMs > 0) return;
   musicWanted = false;
   const epoch = ++musicEpoch;
-  const v0 = a.volume, t0 = performance.now();
-  const down = () => {
-    if (!a || a.paused || epoch !== musicEpoch) return;
-    const x = Math.min(1, (performance.now() - t0) / fadeMs);
-    const k = 1 - x * x * (3 - 2 * x); // smoothstep: no click at either end
-    a.volume = v0 * k;
-    if (k > 0) requestAnimationFrame(down);
-    else { a.pause(); a.currentTime = 0; }
-  };
-  down();
+  if (!ctx || !g || !src) { releaseIdleClips(); return; }
+  if (!audioForeground() || fadeMs <= 0 || ctx.state !== "running") { killMusic(); releaseIdleClips(); return; }
+  const t = ctx.currentTime, v0 = g.gain.value, n = 48, curve = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const x = i / (n - 1); curve[i] = v0 * (1 - x * x * (3 - 2 * x)); }
+  g.gain.cancelScheduledValues(t);
+  try { g.gain.setValueCurveAtTime(curve, t, fadeMs / 1000); }
+  catch { g.gain.setValueAtTime(v0, t); g.gain.linearRampToValueAtTime(0, t + fadeMs / 1000); }
+  setTimeout(() => { if (epoch === musicEpoch && musicSrc === src) { killMusic(); releaseIdleClips(); } }, fadeMs + 60);
 }
 
-let boxClip: HTMLAudioElement | null = null;
-let weatherClip: HTMLAudioElement | null = null;
-let radioContext: AudioContext | null = null;
-const radioConnected = new WeakSet<HTMLAudioElement>();
-
-function radioElement(name: string) {
-  const a = new Audio(BASE + name);
-  a.preload = "auto";
-  a.volume = 1;
-  return a;
+// The radio calls get their own compressed mix: louder and clearer than the engine.
+let radioIn: AudioNode | null = null;
+const radioPlaying = new Set<AudioBufferSourceNode>();
+function radioBus(ctx: AudioContext) {
+  if (!radioIn) {
+    const eq = ctx.createBiquadFilter();
+    eq.type = "peaking"; eq.frequency.value = 1800; eq.Q.value = 0.85; eq.gain.value = 2.5;
+    const gain = ctx.createGain();
+    gain.gain.value = 2.0;
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -8; limiter.knee.value = 6; limiter.ratio.value = 12;
+    limiter.attack.value = 0.003; limiter.release.value = 0.14;
+    eq.connect(gain).connect(limiter).connect(ctx.destination);
+    radioIn = eq;
+  }
+  return radioIn;
 }
 
-// Called directly on the start button to unlock the independent, compressed radio mix.
+// Called directly on the start button: unlocks the clip context and decodes the calls ahead.
 export function prepareRadioAudio() {
-  boxClip ??= radioElement("box-box.mp3");
-  weatherClip ??= radioElement("weather-radio.mp3");
-  try {
-    radioContext ??= new AudioContext({ latencyHint: "playback" });
-    const ctx = radioContext;
-    for (const clip of [boxClip, weatherClip]) {
-      if (radioConnected.has(clip)) continue;
-      const gain = ctx.createGain();
-      gain.gain.value = 2.0;
-      const eq = ctx.createBiquadFilter();
-      eq.type = "peaking"; eq.frequency.value = 1800; eq.Q.value = 0.85; eq.gain.value = 2.5;
-      const limiter = ctx.createDynamicsCompressor();
-      limiter.threshold.value = -8; limiter.knee.value = 6; limiter.ratio.value = 12;
-      limiter.attack.value = 0.003; limiter.release.value = 0.14;
-      ctx.createMediaElementSource(clip).connect(eq).connect(gain).connect(limiter).connect(ctx.destination);
-      radioConnected.add(clip);
-    }
-    void ctx.resume().catch(() => {});
-  } catch { /* plain elements remain available if WebAudio is unsupported */ }
+  if (!mayPlay()) return;
+  void preload("box-box.mp3"); void preload("weather-radio.mp3");
 }
-function playRadioClip(clip: HTMLAudioElement) {
-  if (radioContext?.state === "suspended") void radioContext.resume().catch(() => {});
-  try { clip.currentTime = 0; void clip.play().catch(() => {}); } catch { /* unavailable */ }
+let radioEpoch = 0;
+let pendingRadio = 0;
+function releaseIdleClips() {
+  if (musicSrc || (musicWanted && musicOn()) || pendingRadio || radioPlaying.size) return;
+  releaseClips();
+  if (!engines.size) { clearMediaSession(); ownsControls = false; }
+}
+export function stopRadioAudio() {
+  radioEpoch++;
+  for (const src of radioPlaying) try { src.stop(); src.disconnect(); } catch { /* already stopped */ }
+  radioPlaying.clear();
+}
+function playRadioClip(name: string) {
+  const ctx = wakeClips();
+  if (!ctx) return;
+  const epoch = radioEpoch;
+  ++pendingRadio;
+  void loadClip(name).then((buf) => {
+    if (!buf || !mayPlay() || epoch !== radioEpoch || ctx !== clipCtx) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(radioBus(ctx));
+    src.onended = () => { radioPlaying.delete(src); try { src.disconnect(); } catch { /* gone */ } if (ctx === clipCtx) releaseIdleClips(); };
+    radioPlaying.add(src);
+    src.start();
+  }).finally(() => { --pendingRadio; if (ctx === clipCtx) releaseIdleClips(); });
 }
 export function playBoxBox(muted: boolean) {
   if (muted) return;
-  boxClip ??= radioElement("box-box.mp3");
-  playRadioClip(boxClip);
+  playRadioClip("box-box.mp3");
 }
 export function playWeatherRadio() {
-  weatherClip ??= radioElement("weather-radio.mp3");
-  playRadioClip(weatherClip);
+  playRadioClip("weather-radio.mp3");
 }
+
+// Pagehide covers navigation and the iOS back-forward cache; visibilitychange covers lock/app switch.
+// Never depend on a requestAnimationFrame fade to silence a hidden document.
+let lastForeground = audioForeground();
+function releaseClips() {
+  disarm?.(); ++musicEpoch; killMusic(); stopRadioAudio();
+  musicGain?.disconnect(); musicGain = null;
+  radioIn?.disconnect(); radioIn = null;
+  const ctx = clipCtx; clipCtx = null;
+  if (ctx) { ctx.onstatechange = null; void ctx.close().catch(() => {}); }
+}
+export function exitRaceAudio() {
+  musicWanted = false;
+  setSoundPaused(true, false);
+}
+export function restoreWantedTheme() { if (musicWanted && musicOn()) startMusic(musicLevel); }
+function syncAudioLifecycle() {
+  const active = audioForeground();
+  if (!active) {
+    if (clipCtx || engines.size || musicWanted) setSoundPaused(true, false);
+    else releaseOutput();
+    audioSession("ambient");
+  }
+  if (active === lastForeground) return;
+  lastForeground = active;
+  for (const listener of audioLifecycle) listener(active);
+}
+clearMediaSession(); setSessionType("ambient");
+if (appleMobile) {
+  const holdOutput = () => { if (!paused && (engines.size || clipCtx)) setSoundPaused(true, false); };
+  navigator.mediaDevices?.addEventListener?.("devicechange", holdOutput);
+  const session = (navigator as Navigator & {audioSession?: EventTarget & {state?: string}}).audioSession;
+  session?.addEventListener?.("statechange", () => { if (session.state === "interrupted") holdOutput(); });
+}
+document.addEventListener("visibilitychange", syncAudioLifecycle);
+window.addEventListener("pagehide", () => { pageActive = false; syncAudioLifecycle(); });
+window.addEventListener("pageshow", () => { pageActive = true; syncAudioLifecycle(); });
+document.addEventListener("freeze", () => { pageActive = false; syncAudioLifecycle(); });
+document.addEventListener("resume", () => { pageActive = true; syncAudioLifecycle(); });

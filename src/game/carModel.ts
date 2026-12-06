@@ -569,8 +569,6 @@ function sharedMat() {
 
 const lum = (hex: string) => { const c = new THREE.Color(hex); return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; };
 
-// A soft elliptical contact shadow, drawn once and shared by every car. The game has no shadow
-// maps for speed, so without this the cars float a little above the tarmac.
 // The soft red bloom round the rain light, drawn once and shared by every car. It is what makes
 // the light read from a long way back, and through the spray a wet race throws up.
 let glowTex: THREE.CanvasTexture | null = null;
@@ -592,30 +590,13 @@ function rearGlowTexture(): THREE.CanvasTexture {
   return glowTex;
 }
 
-let shadowTex: THREE.CanvasTexture | null = null;
-function contactShadowTexture() {
-  if (shadowTex) return shadowTex;
-  const S = 256, cv = document.createElement("canvas");
-  cv.width = cv.height = S;
-  const g = cv.getContext("2d")!;
-  const grd = g.createRadialGradient(S / 2, S / 2, S * 0.06, S / 2, S / 2, S * 0.5);
-  grd.addColorStop(0, "rgba(0,0,0,0.9)");
-  grd.addColorStop(0.45, "rgba(0,0,0,0.62)");
-  grd.addColorStop(0.78, "rgba(0,0,0,0.2)");
-  grd.addColorStop(1, "rgba(0,0,0,0)");
-  g.fillStyle = grd;
-  g.fillRect(0, 0, S, S);
-  shadowTex = new THREE.CanvasTexture(cv);
-  return shadowTex;
-}
-
 function textTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) {
   const cv = document.createElement("canvas");
   cv.width = w; cv.height = h;
   draw(cv.getContext("2d")!);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   return t;
 }
 
@@ -797,6 +778,9 @@ export type CarRig = {
   // the player's brake discs: dark carbon at rest, glowing orange after a hard stop at night.
   // Rivals keep only the painted drum, so this costs four draws on one car.
   brakeMat: THREE.MeshStandardMaterial | null;
+  // a rival's bodywork twice: the full shell close up, a quarter of the triangles past ~70 m.
+  // Twenty-one full shells were most of the triangles in every frame.
+  lod: { near: THREE.Group; far: THREE.Group };
 };
 
 export type CarLook = { primary: string; secondary: string; accent: string; helmet: string; name: string; livery?: string };
@@ -822,19 +806,21 @@ function softHinge(group: THREE.Group) {
 // ---------- supplied 2025 car shell
 // One load (two LODs) shared by every car. The supplied model is 3.1M triangles, so it is
 // decimated offline to a body split by finish + four wheels and kept in public/models/f1.
-let f1Models: Promise<{ hi: THREE.Group; lo: THREE.Group; slick: THREE.Group }> | null = null;
+let f1Models: Promise<{ hi: THREE.Group; lo: THREE.Group; far: THREE.Group | null; slick: THREE.Group }> | null = null;
 function loadF1Models() {
   if (!f1Models) {
     f1Models = (async () => {
       const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
       const loader = new GLTFLoader();
       const base = import.meta.env.BASE_URL + "models/f1/";
-      const [hi, lo, slick] = await Promise.all([
+      const [hi, lo, far, slick] = await Promise.all([
         loader.loadAsync(base + "f1_2025_hi.glb"),
         loader.loadAsync(base + "f1_2025_lo.glb"),
+        // baked by scripts/models/make-far-lod.mjs; without it the rivals keep the full shell
+        loader.loadAsync(base + "f1_2025_far.glb").catch(() => null),
         loader.loadAsync(base + "slick.glb"),
       ]);
-      return { hi: hi.scene, lo: lo.scene, slick: slick.scene };
+      return { hi: hi.scene, lo: lo.scene, far: far?.scene ?? null, slick: slick.scene };
     })().catch((error) => {
       console.warn("2025 car model load failed", error);
       throw error;
@@ -890,16 +876,9 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const body = new THREE.Group();
   root.add(body);
   const casters: THREE.Mesh[] = [];
-  // contact shadow on the road, under the sprung body so it stays flat when the car rolls
-  const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.55, 5.7),
-    // the real shadow map now supplies the directional shade; this soft patch only keeps the car
-    // planted on the tarmac where the map is too coarse or the sun is behind the body
-    new THREE.MeshBasicMaterial({ map: contactShadowTexture(), color: 0x000000, transparent: true, opacity: 0.38, depthWrite: false }),
-  );
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.012;
-  shadow.renderOrder = 1;
+  // Keep the rig field for compatibility, but do not create a shadow plane or texture.
+  const shadow = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ visible: false }));
+  shadow.visible = false;
   root.add(shadow);
   const add = (parent: THREE.Object3D, geo: G, mat: THREE.Material, shadow = true) => {
     const mesh = new THREE.Mesh(geo, mat);
@@ -1005,10 +984,12 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   let display: CarRig["display"] = null;
   if (player) {
     const canvas = document.createElement("canvas");
-    canvas.width = 256; canvas.height = 140;
+    // Supersample the live LCD, preserving its original logical layout and dimensions.
+    canvas.width = 768; canvas.height = 420;
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const controls = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.1, 1, 14).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({roughness: 0.56}), 12);
+    tex.anisotropy = 16; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
+    const controls = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.1, 1, 24).rotateX(Math.PI / 2), new THREE.MeshPhysicalMaterial({roughness: 0.42, metalness: 0.18, clearcoat: 0.28, clearcoatRoughness: 0.25}), 12);
     const buttonPose = new THREE.Object3D();
     let index = 0;
     for (const side of [-1, 1]) {
@@ -1029,7 +1010,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     const encoders: G[] = [], hardware: G[] = [];
     for (const side of [-1, 1]) {
       const x = side * 0.047, y = -0.052;
-      encoders.push(new THREE.CylinderGeometry(0.013, 0.016, 0.012, 12).rotateX(Math.PI / 2).translate(x, y, -0.025));
+      encoders.push(new THREE.CylinderGeometry(0.013, 0.016, 0.012, 24).rotateX(Math.PI / 2).translate(x, y, -0.025));
       hardware.push(box(0.003, 0.009, 0.002, x, y + 0.004, -0.032));
       hardware.push(box(0.032, 0.09, 0.009, side * 0.115, 0.02, 0.032, 0.12, 0, side * 0.16));
       for (const height of [-0.04, 0.048]) {
@@ -1066,7 +1047,22 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
         live.rotation.y = Math.PI;
         live.position.set(center.x, center.y, box.min.z - 0.0006);
         base.add(live);
-        base.traverse(o => { if (o instanceof THREE.Mesh) { o.castShadow = false; o.receiveShadow = true; } });
+        base.traverse(o => {
+          if (!(o instanceof THREE.Mesh)) return;
+          o.castShadow = false; o.receiveShadow = true;
+          // Keep the licensed asset's original maps and material colors. Improve filtering and
+          // tame plastic-looking highlights without altering the model or controls.
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          for (const mat of mats) {
+            if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+            for (const map of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap]) {
+              if (!map || map instanceof THREE.CompressedTexture) continue;
+              map.anisotropy = 16; map.needsUpdate = true;
+            }
+            mat.roughness = Math.max(0.22, Math.min(0.94, mat.roughness));
+            mat.envMapIntensity = 0.95;
+          }
+        });
         spin.add(base);
         fallbackWheel.visible = false;
         return;
@@ -1143,7 +1139,10 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   }
   // Swap every car onto the supplied 2025 shell once it has loaded. The procedural car is a
   // complete stand-in until then (and if the model is unavailable).
-  const applyF1 = (source: THREE.Group, slick: THREE.Group) => {
+  const lodNear = new THREE.Group(), lodFar = new THREE.Group();
+  lodFar.visible = false;
+  body.add(lodNear, lodFar);
+  const applyF1 = (source: THREE.Group, slick: THREE.Group, farSource: THREE.Group | null) => {
     if (!root.parent) return;
     const get = (name: string) => source.getObjectByName(name) as THREE.Mesh | null;
     const nose = get("body_nose"), paint = get("body_paint"), carbon = get("body_carbon");
@@ -1171,8 +1170,17 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
       const mesh = src.clone();
       mesh.material = mat;
       mesh.position.copy(src.position);
-      body.add(mesh);
+      lodNear.add(mesh);
       if (mesh.castShadow) casters.push(mesh);
+      // the far copy never casts: real car shadows stop at 40 m
+      const farPart = farSource?.getObjectByName(src.name) as THREE.Mesh | undefined;
+      if (farPart) {
+        const lo = farPart.clone();
+        lo.material = mat;
+        lo.position.copy(farPart.position);
+        lo.castShadow = false;
+        lodFar.add(lo);
+      }
     };
     addPart(nose, bodyMat);
     addPart(paint, paintMat);
@@ -1206,23 +1214,28 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
       }
     }
   };
-  void loadF1Models().then(({ hi, lo, slick }) => applyF1(player ? hi : lo, slick)).catch(() => {});
+  void loadF1Models().then(({ hi, lo, far, slick }) => applyF1(player ? hi : lo, slick, player ? null : far)).catch(() => {});
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     if (m.isMesh && m.castShadow) casters.push(m);
   });
-  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters, cockpitHalo, brakeMat };
+  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters, cockpitHalo, brakeMat, lod: { near: lodNear, far: lodFar } };
 }
 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.
 export function drawDisplay(d: NonNullable<CarRig["display"]>, gear: string, speed: number, rpmFrac: number, warn: boolean, lap: number, last: number, best: number, wear: number) {
   const g = d.canvas.getContext("2d")!;
-  const W = d.canvas.width, H = d.canvas.height;
+  const W = 256, H = 140;
+  g.setTransform(d.canvas.width / W, 0, 0, d.canvas.height / H, 0, 0);
   g.fillStyle = "#05070a";
   g.fillRect(0, 0, W, H);
   const rpmWidth = (W - 16) * (0.08 + 0.92 * rpmFrac);
   g.fillStyle = "#10382c"; g.fillRect(8, 4, W - 16, 10);
-  g.fillStyle = rpmFrac > 0.9 ? "#fa524c" : "#16da8d"; g.fillRect(8, 4, rpmWidth, 10);
+  for (let i = 0; i < 16; i++) {
+    const x = 8 + i * 15;
+    g.fillStyle = i * 15 < rpmWidth ? (i > 12 ? "#ff514b" : i > 8 ? "#fbc54c" : "#16da8d") : "#102027";
+    g.fillRect(x, 4, 12, 10);
+  }
   g.fillStyle = "#4534ed"; g.fillRect(7, 32, 5, 96);
   const text = (value: string, x: number, y: number, size: number, color: string) => {
     g.fillStyle = color; g.font = "bold " + size + "px sans-serif"; g.fillText(value, x, y);

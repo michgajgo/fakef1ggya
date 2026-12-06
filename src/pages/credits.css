@@ -1,0 +1,31 @@
+.credits-page { position: fixed; inset: 0; background: #050608; color: #f1f0eb; z-index: 40; font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+.credits-page::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, #202125 0%, #08090c 55%, #050608 85%); pointer-events: none; }
+.credits-header { position: absolute; z-index: 2; top: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) 1rem max(1rem, env(safe-area-inset-left)); background: linear-gradient(#050608 25%, transparent); }
+.credits-header-title { color: #b5b5b4; font-size: 13px; letter-spacing: .12em; }
+.credits-actions { display: flex; gap: .4rem; }
+.credits-control { display: inline-flex; min-height: 42px; align-items: center; justify-content: center; gap: .45rem; padding: 0 .8rem; border: 1px solid #ffffff2a; border-radius: 999px; color: #e9e8e4; background: #17181ccf; font-size: 13px; cursor: pointer; }
+.credits-control:hover { background: #303136; }
+.credits-control:focus-visible, .credits-stage:focus-visible { outline: 2px solid #f1c98c; outline-offset: 3px; }
+.credits-stage { position: absolute; inset: 0; overflow: hidden; mask-image: linear-gradient(transparent 0%, black 14%, black 86%, transparent 100%); }
+.credits-roll { position: absolute; top: 45%; left: 0; width: 100%; text-align: center; padding: 0 1rem 30vh; animation: credits-up 40s linear forwards; word-break: keep-all; }
+.credits-line { margin: 0 0 3.5rem; color: #f1f0eb; font-size: clamp(19px, 2.5vw, 28px); font-weight: 600; line-height: 1.7; font-variant-numeric: tabular-nums; }
+.credits-paused { animation-play-state: paused; }
+.credits-all { overflow-y: auto; mask-image: none; padding-top: 6rem; }
+.credits-all .credits-roll { position: relative; top: auto; animation: none; padding-top: 3rem; }
+.credits-overline { color: #c0a981; font-size: 13px; letter-spacing: .22em; }
+.credits-roll h1 { margin: 1.2rem 0; font-size: clamp(38px, 6vw, 72px); font-weight: 800; letter-spacing: -.045em; }
+.credits-roll h1 span { display: block; color: #c5b18e; font-size: .35em; letter-spacing: .04em; margin-top: .4rem; }
+.credits-intro { color: #bcbcb9; line-height: 1.9; margin-top: 2.5rem; }
+.credits-divider { width: 40px; height: 1px; background: #b9a17b; margin: 7rem auto; }
+.credits-roll section { margin: 0 auto 7rem; max-width: 36rem; }
+.credits-roll h2 { margin: 0 0 1.2rem; color: #bba47e; font-size: 13px; font-weight: 600; letter-spacing: .14em; }
+.credits-roll section p { color: #e4e3df; font-size: clamp(16px, 2vw, 20px); line-height: 1.9; margin: 0 0 1.7rem; }
+.credits-roll section .credits-name { font-size: clamp(27px, 4vw, 42px); font-weight: 700; letter-spacing: -.03em; margin-bottom: .7rem; }
+.credits-roll section .credits-small { color: #afafab; font-size: 14px; }
+.credits-roll a { color: #c9b18c; text-decoration: underline; text-underline-offset: 5px; }
+.credits-finale { font-size: clamp(25px, 4vw, 40px); font-weight: 700; line-height: 1.7; margin: 8rem 0 5rem; }
+.credits-mark { color: #a79476; font-size: 14px; letter-spacing: .32em; }
+.credits-caption { position: absolute; bottom: max(1rem, env(safe-area-inset-bottom)); left: 0; right: 0; color: #aaa9a3; font-size: 12px; text-align: center; pointer-events: none; }
+@keyframes credits-up { from { transform: translateY(0); } to { transform: translateY(-100%); } }
+@media (prefers-reduced-motion: reduce) { .credits-stage { overflow-y: auto; mask-image: none; padding-top: 6rem; } .credits-roll { position: relative; top: auto; animation: none; padding-top: 3rem; } }
+@media (max-width: 450px) { .credits-header-title { display: none; } .credits-header { gap: .4rem; } .credits-control { font-size: 12px; } }
