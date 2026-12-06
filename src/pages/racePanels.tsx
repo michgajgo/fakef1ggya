@@ -132,6 +132,13 @@ export function RacePanels() {
         </div>
       )}
 
+      {control === "phone" && (phase === "racing" || phase === "lights") && phoneStatus !== "online" && (
+        <div className="lg-chip absolute z-20 left-1/2 top-1/3 w-[min(90vw,360px)] -translate-x-1/2 space-y-2 p-3 text-center text-sm">
+          <b className="text-amber-300">핸들 연결 끊김 · 자동 감속 중</b>
+          <input readOnly value={wheelCode} aria-label="재연결 코드" onFocus={e => e.target.select()} className="w-full rounded bg-black p-2 text-xs font-mono" />
+          <div className="flex justify-center gap-2"><button onClick={reconnectPhone} className="lg-btn px-3 py-2">새 코드</button><button onClick={copyPhoneLink} className="lg-btn px-3 py-2">링크 복사</button><button onClick={() => setControl("keyboard")} className="lg-btn px-3 py-2">터치 전환</button></div>
+        </div>
+      )}
       {/* camera feed */}
       {camReady && visionRef.current && (
         <div className="absolute right-2 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] w-[136px] max-sm:bottom-auto max-sm:top-[3.75rem] md:w-[216px] [@media(max-height:640px)]:w-[152px]">
