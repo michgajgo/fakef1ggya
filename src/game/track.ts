@@ -285,8 +285,12 @@ export class Track {
     return { i, j: i + 1 === this.n ? 0 : i + 1, t: f - base };
   }
   sample(arr: Float32Array, s: number) {
-    const { i, j, t } = this.idx(s);
-    return arr[i] + (arr[j] - arr[i]) * t;
+    const L = this.length;
+    let m = s >= 0 && s < L ? s : s % L;
+    if (m < 0) m += L;
+    const f = m / this.step, base = Math.floor(f);
+    const i = base === this.n ? 0 : base, j = i + 1 === this.n ? 0 : i + 1;
+    return arr[i] + (arr[j] - arr[i]) * (f - base);
   }
 
   private curvature(x: Float32Array, z: Float32Array, k: number) {

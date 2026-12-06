@@ -318,6 +318,8 @@ export class Race {
   private lastQualityUp = 0;
   // seconds the frames have been over budget in a row: one slow quarter second is a corner
   private slowT = 0;
+  private rivalLodPressure = false;
+  private rivalLodStable = 0;
   private readonly touchDisplay = matchMedia("(pointer: coarse)").matches;
   private hudT = 0;
   private fpsN = 0;
@@ -328,10 +330,6 @@ export class Race {
   private shake = 0;
   // collision energy for controller force feedback: Race reads it each frame and pulses the pad
   haptic = 0;
-  // the instant of the last lightning strike, so the flash can flicker and fade over the next
-  // second and a half instead of being a single bright frame
-  private boltAt = -1;
-  private boltSeed = 0;
   private slip = 0;
   private tow = 0;
   private message = "";
@@ -423,8 +421,6 @@ export class Race {
   private radioMessage = "";
   private radioUntil = 0;
   private rainSaid = false;
-  // a distant storm flickers over a wet circuit now and then, and the thunder follows
-  private nextBolt = 8 + Math.random() * 16;
   private displayT = 0;
   // the player's garage bay, found once: its shutter rolls up while the car is in the box
   private pitBay = -1;
@@ -475,6 +471,8 @@ export class Race {
   ];
   private nearOut: typeof this.nearBuf = [];
   private lastAudioSpatial = -Infinity;
+  private projectedFov = NaN;
+  private projectedNear = NaN;
   // the last few frames' CPU time. The quality decision reads the median, not the mean, so one
   // long frame (a texture upload, a shader compile, a garbage collection) cannot be mistaken for
   // a machine that is really too slow, and the picture does not step down and up around it.
@@ -528,7 +526,8 @@ export class Race {
     this.env = supportsHdr ? new SkyEnv(r, this.scene) : null;
     // Bloom plus the colour grade. A touch screen already runs at two device pixels per point,
     // so it gets the grade and a cheaper bloom buffer instead of extra multisamples.
-    this.shadowSize = opts.perf ? 1024 : 3072;
+    // Retain desktop HQ maps; avoid a 9M-texel shadow target on mobile tile GPUs.
+    this.shadowSize = opts.perf ? 1024 : this.touchDisplay ? 2048 : 3072;
     // A desktop GPU antialiases the small mirror picture too, so the cars behind do not shimmer in it.
     this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false, samples: this.touchDisplay ? 0 : 4 });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
@@ -747,7 +746,8 @@ export class Race {
   enableAudio() {
     if (this.disposed || this.phase === "finished" || !audioForeground() || soundPaused()) return;
     if (!this.audio) {
-      this.audio = new EngineAudio(() => { this.audio = null; });
+      try { this.audio = new EngineAudio(() => { this.audio = null; }); }
+      catch (error) { console.warn("Game audio unavailable", error); return; }
       this.audio.setRain(this.rainRate);
       // the grid used to be silent until the lights: start the car as soon as sound is unlocked
       this.audio.startup();
@@ -849,6 +849,8 @@ export class Race {
 
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.projectedFov = this.camera.fov;
+    this.projectedNear = this.camera.near;
   }
 
   // Compile the programs the scene will need before the first frame. three compiles lazily the
@@ -923,11 +925,18 @@ export class Race {
         }
         const slowNow = med > budget * 0.92 || this.fps < target * 0.9;
         this.slowT = slowNow ? this.slowT + 0.25 : 0;
+        // Hysteresis: never swap rival geometry back and forth as quality counters reset.
+        if (slowNow) {
+          this.rivalLodStable = 0;
+          if (this.slowT >= 0.5) this.rivalLodPressure = true;
+        } else if (this.rivalLodPressure && this.fps >= target * 0.97 && med < budget * 0.7) {
+          if ((this.rivalLodStable += 0.25) >= 12) this.rivalLodPressure = false;
+        } else this.rivalLodStable = 0;
         // A drop reallocates the whole drawing buffer, which is a visible flash. It is worth it
         // only for a machine that is clearly failing, so the dip must last five seconds and the
         // picture cannot climb back for a while after it.
         // Give the cached shadow/mirror budgets time to settle before reducing main resolution.
-        if (this.slowT >= 2.5) {
+        if (this.slowT >= (this.fps < target * 0.65 ? 0.75 : 1.5) && now - this.lastQualityDrop > 1500) {
           this.slowT = 0;
           this.stableSeconds = 0;
           this.lastQualityDrop = now;
@@ -936,7 +945,7 @@ export class Race {
           const step = this.fps < target * 0.6 ? 320 : this.fps < target * 0.8 ? 192 : 96;
           // The floor stays high enough that the picture never turns grainy: the frame rate is
           // bought with fewer lines, not by dropping to a blurry 540-line image.
-          const floor = this.opts.perf ? 720 : 960;
+          const floor = this.touchDisplay ? 720 : this.opts.perf ? 720 : 960;
           // Reduce only distant analytic rays first in wet scenes. Leave near reflections and the
           // environment fallback intact. Then reduce bloom before resizing the main framebuffer.
           if (this.wetness > 0.15 && this.reflectionBudget > 0.5) this.reflectionBudget = 0.5;
@@ -967,7 +976,6 @@ export class Race {
     this.advancePhysics(dt);
     this.metrics?.end("physics", physicsStart);
     this.haptic *= Math.exp(-dt * 5);
-    this.updateFlash();
     // The page is redrawn ten times a second: every React pass is a few milliseconds of main
     // thread, and at 144 fps that alone is a visible hiccup ten times a second.
     if (now - this.hudT > 125) { this.hudT = now; this.emitHud(); }
@@ -1039,34 +1047,6 @@ export class Race {
       car.rig.band.color.set(TIRES[car.compound].color);
     }
     this.updateSky(true);
-  }
-
-  private updateThunder(dt: number) {
-    if (this.sky.rain <= 0.05 || this.phase === "grid") return;
-    this.nextBolt -= dt;
-    if (this.nextBolt > 0) return;
-    this.nextBolt = 12 + Math.random() * 22;
-    this.boltAt = this.tSec;
-    this.boltSeed = Math.random() * 12;
-    this.audio?.thunder(0.45 + Math.random() * 0.5, 0.7 + Math.random() * 1.4);
-  }
-
-  // A strike is not one frame of white: it is two or three flickers and a slow afterglow. The
-  // sky dome and the cloud deck take the light, the post grade brightens the whole picture a
-  // little, and thunder arrives with its delay from the audio side.
-  private updateFlash() {
-    if (this.boltAt < 0) return;
-    const age = this.tSec - this.boltAt;
-    if (age > 2.2) { this.boltAt = -1; this.world.setFlash(0); return; }
-    const marks = [0, 0.085, 0.19, 0.36, 0.62];
-    const gains = [1, 0.55, 0.9, 0.42, 0.2];
-    let f = 0;
-    for (let i = 0; i < marks.length; i++) {
-      if (age >= marks[i]) f = Math.max(f, gains[i] * Math.exp(-(age - marks[i]) * 7.5));
-    }
-    // a fast strobing wobble inside the flash: a real bolt's channel is not steady
-    f *= 0.8 + 0.2 * Math.sin(age * 78 + this.boltSeed);
-    this.world.setFlash(Math.max(0, f));
   }
 
   get offTrackNow() { const p = this.player; return Math.abs(p.d) > this.track.roadWidth(p.s, p.d) + 1.4; }
@@ -1739,27 +1719,34 @@ export class Race {
     const rainStrong = Math.min(1, Math.max(0, this.rainRate));
     const surfaceStrong = Math.min(1, this.surfaceWater);
     const wetSlow = 1 - rainStrong * 0.03 - surfaceStrong * 0.04;
-    // the car in front's tow adds a little top speed
-    if (c.v > 30) for (const o of this.cars) {
-      if (o === c || o.pit !== "none") continue;
-      const ds = tr.rel(o.s - c.s);
-      if (ds > 4 && ds < 35 && Math.abs(o.d - c.d) < 1.8) { target *= 1 + 0.012 * (1 - ds / 35); break; }
-    }
-    target *= wetSlow;
-    // look for the car ahead in our lane
+    // One ordered neighbour pass replaces three full-field scans per car per 2 ms step.
+    // Keep the original first eligible tow, nearest gaps and side-clearance rules unchanged.
+    let tow = 1;
     let ahead: Car | null = null, gap = Infinity;
     let behind: Car | null = null, rearGap = Infinity;
+    let dLo = -tr.hw + 1.1, dHi = tr.hw - 1.1;
+    const ownSoon = this.dSoon(c, dt);
     for (const o of this.cars) {
       if (o === c || o.pit !== "none") continue;
       const ds = tr.rel(o.s - c.s);
-      if (ds < -8 && ds > -32 && -ds < rearGap && o.v > c.v + 1 && Math.abs(o.d - c.d) < 3) {
-        behind = o;
-        rearGap = -ds;
+      if (ds < -32 || ds > 40) continue;
+      const dd = o.d - c.d, ad = Math.abs(dd);
+      if (tow === 1 && c.v > 30 && ds > 4 && ds < 35 && ad < 1.8)
+        tow = 1 + 0.012 * (1 - ds / 35);
+      if (ds < -8 && ds > -32 && -ds < rearGap && o.v > c.v + 1 && ad < 3) {
+        behind = o; rearGap = -ds;
       }
-      if (ds <= 0 || ds > 40) continue;
-      // also a car that is about to be in our lane, judged 0.4 s ahead
-      if ((Math.abs(o.d - c.d) < 2.3 || (ds < 15 && Math.abs(this.dSoon(o, dt) - this.dSoon(c, dt)) < 2.1)) && ds < gap) { gap = ds; ahead = o; }
+      if (ds > 0 && ds <= 40 && ds < gap &&
+          (ad < 2.3 || (ds < 15 && Math.abs(this.dSoon(o, dt) - ownSoon) < 2.1))) {
+        gap = ds; ahead = o;
+      }
+      if (ds >= -5.5 && ds <= 6.5 && ad >= 1.7) {
+        const need = o.player ? 2.5 : 2.15;
+        if (dd > 0) dHi = Math.min(dHi, o.d - need); else dLo = Math.max(dLo, o.d + need);
+      }
     }
+    target *= tow;
+    target *= wetSlow;
     const raceD = tr.sample(tr.raceD, c.s);
     if (ahead) {
       const closing = c.v - ahead.v;
@@ -1790,16 +1777,6 @@ export class Race {
       c.laneOff *= 1 - Math.min(1, dt * 0.65);
     }
     c.laneOff = Math.max(-tr.hw, Math.min(tr.hw, c.laneOff));
-    // a car alongside is respected: no moving across into it, and the player gets a bit more room
-    let dLo = -tr.hw + 1.1, dHi = tr.hw - 1.1;
-    for (const o of this.cars) {
-      if (o === c || (o.pit !== "none") !== (c.pit !== "none")) continue;
-      const ds = tr.rel(o.s - c.s);
-      if (ds < -5.5 || ds > 6.5) continue;
-      const dd = o.d - c.d, need = o.player ? 2.5 : 2.15;
-      if (Math.abs(dd) < 1.7) continue; // already nose to tail: the gap logic above handles it
-      if (dd > 0) dHi = Math.min(dHi, o.d - need); else dLo = Math.max(dLo, o.d + need);
-    }
     if (c.targetV <= 0.1) c.targetV = target;
     // Ease the speed the driver asks for instead of snapping it to every fresh gap reading. Without
     // this, a car drifting in and out of the lane next door flipped the throttle and brake on
@@ -1852,10 +1829,11 @@ export class Race {
       // 합류를 막 마친 차는 잠깐 접촉 판정에서 빠진다: 레인을 벗어나는 순간 뒤에서 오던 차가
       // 그대로 받아 버려 차가 돌고 꿈틀거리던 문제. 벽·트랙 이탈 판정은 그대로다.
       if (A.outGrace > 0 || B.outGrace > 0) continue;
-      const ds = tr.rel(B.s - A.s);
-      if (Math.abs(ds) > 5.4) continue;
+      // The inexpensive lateral rejection avoids a lap-wrap calculation for separated lanes.
       const dd = B.d - A.d;
       if (Math.abs(dd) > 1.95) continue;
+      const ds = tr.rel(B.s - A.s);
+      if (Math.abs(ds) > 5.4) continue;
       const penS = 5.4 - Math.abs(ds), penD = 1.95 - Math.abs(dd);
       const withPlayer = A.player || B.player;
       // rivals bump each other more than real drivers would; let those touches cost less
@@ -2026,6 +2004,10 @@ export class Race {
     const sub = Math.max(1, Math.ceil(dt / 0.008)), h = dt / sub;
     const decay = Math.exp(-dt * 2.5);
     const wet = this.wetness > 0.13;
+    const lodPressure = this.opts.perf || this.rivalLodPressure;
+    // Lower geometry detail only on small projected rivals when under sustained pressure.
+    // Preserve the player, all close rivals and the original high-quality path otherwise.
+    const lodScale = lodPressure ? Math.max(0.55, Math.min(0.85, this.canvas.height / 2400)) : 1;
     // Render interpolation: the screen and the fixed physics loop have independent rates.
     // Drawing the latest state directly made the car step by a whole physics slice on some frames
     // and not at all on others. Placing it between the last two states gives every screen one
@@ -2049,22 +2031,23 @@ export class Race {
       // Level of detail for the computer cars: the halo, helmet, T-cam, wheel deflectors and
       // the wheel's rim and sidewall band are a few pixels at 55 m, but a dozen draw calls on
       // every rival. The player's car always keeps its detail because the camera sits on it.
+      const camDistance2 = c.player ? 0 : r.position.distanceToSquared(this.camera.position);
       if (!c.player) {
-        const detailRadius = c.rig.detail[0].visible ? 62 : 52;
-        const near = r.position.distanceToSquared(this.camera.position) < detailRadius ** 2;
+        const detailRadius = (c.rig.detail[0].visible ? 62 : 52) * lodScale;
+        const near = camDistance2 < detailRadius ** 2;
         if (c.rig.detail[0].visible !== near) for (const o of c.rig.detail) o.visible = near;
         // past ~70 m the shell swaps to its light copy (once it has loaded)
         const lod = c.rig.lod;
         if (lod.far.children.length) {
-          const farR = lod.far.visible ? 64 : 72;
-          const far = r.position.distanceToSquared(this.camera.position) > farR * farR;
+          const farR = (lod.far.visible ? 64 : 72) * lodScale;
+          const far = camDistance2 > farR * farR;
           if (lod.far.visible !== far) { lod.far.visible = far; lod.near.visible = !far; }
         }
       }
       // Real shadows for the cars around the camera, contact shadows for the rest: a rival
       // forty metres back is a few pixels in the map and a full set of draws every frame.
       {
-        const casts = c.player || r.position.distanceToSquared(this.camera.position) < 40 * 40;
+        const casts = c.player || camDistance2 < 40 * 40;
         const first = c.rig.casters[0];
         if (first && first.castShadow !== casts) for (const o of c.rig.casters) o.castShadow = casts;
       }
@@ -2265,9 +2248,9 @@ export class Race {
 
   private render(dt: number) {
     const tr = this.track, p = this.player;
-    this.updateThunder(dt);
     this.placeCars(dt);
-    this.updateTailLights();
+    if (this.wetness > 0.001) this.updateTailLights();
+    else setTailLights(this.tailPts, 0);
     this.ghosts.update(dt);
     for (let k = 0; k < 5; k++) this.world.startLights[k].emissiveIntensity = this.phase === "lights" && k < this.lightsOn ? 6 : 0;
     const root = p.rig.root;
@@ -2350,7 +2333,9 @@ export class Race {
         drawDisplay(p.rig.display, gear, Math.round(Math.abs(p.v) * 3.6), Math.max(0, Math.min(1, (this.rpm - 6000) / 6000)), p.dmg.fl + p.dmg.fr + p.dmg.rw > 0.3, p.laps + 1, p.lastLap, p.bestLap, p.wear);
       }
     }
-    cam.updateProjectionMatrix();
+    if (Math.abs(cam.fov - this.projectedFov) >= 0.03 || cam.near !== this.projectedNear || !Number.isFinite(this.projectedFov)) {
+      cam.updateProjectionMatrix(); this.projectedFov = cam.fov; this.projectedNear = cam.near;
+    }
     this.rain.update(dt, root.position, cam, fwd.x * p.v, fwd.z * p.v);
     this.spray.update(dt, this.canvas.height / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2)));
     // rain landing on the tarmac around the car
@@ -2381,11 +2366,11 @@ export class Race {
     const pressured = this.slowT >= 0.75 || this.workMs > 1000 / displayHz * 0.92;
     const severe = this.phase !== "grid" && this.fps > 0 && this.fps < displayHz * 0.65;
     const highRefresh = displayHz >= 165;
-    const shadowHz = severe ? 20 : highRefresh && pressured ? 24 : this.opts.perf || pressured ? 30 : 45;
+    const shadowHz = severe ? 20 : highRefresh && pressured ? 24 : this.touchDisplay || this.opts.perf || pressured ? 30 : 45;
     const shadowNow = performance.now();
     this.renderer.shadowMap.autoUpdate = false;
     const showMirror = hasMirror(mode);
-    const mirrorHz = severe ? 10 : highRefresh && pressured ? 12 : pressured || this.opts.perf ? 15 : 24;
+    const mirrorHz = severe ? 10 : highRefresh && pressured ? 12 : pressured || this.opts.perf ? 15 : this.touchDisplay ? 18 : 24;
     const refreshMirror = showMirror && shadowNow - this.mirrorTime >= 1000 / mirrorHz - 0.5;
     const shadowAge = shadowNow - this.shadowAt;
     const shadowInterval = 1000 / shadowHz;
