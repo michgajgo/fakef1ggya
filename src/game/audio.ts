@@ -39,6 +39,9 @@ export class EngineAudio {
   // parameter automation runs at 60 Hz: scheduling every AudioParam at 120 fps was enough
   // main-thread audio work to make phones stutter
   private lastCtl = -1;
+  private lastSpatial = -Infinity;
+  private readonly ambiencePanners: PannerNode[] = [];
+  private readonly ambienceOffsets = [[-7, 3, 2], [7, 3, -2], [0, 7, -8]];
   // The nearest cars are heard in space too. Each has its own HRTF panner, so a car on the left
   // is heard on the left and one fifty metres back arrives quieter and behind the driver.
   private rivals: { o: OscillatorNode; f: BiquadFilterNode; g: GainNode; p: PannerNode }[] = [];
@@ -143,13 +146,25 @@ export class EngineAudio {
     const rh = ctx.createBiquadFilter(); rh.type = "highpass"; rh.frequency.value = 900;
     const rl = ctx.createBiquadFilter(); rl.type = "lowpass"; rl.frequency.value = 4200;
     this.rainG = ctx.createGain(); this.rainG.gain.value = 0;
-    noise.connect(rh).connect(rl).connect(this.rainG).connect(this.master);
+    noise.connect(rh).connect(rl).connect(this.rainG);
+    const surround = (input: AudioNode, delay: number) => {
+      const pan = ctx.createPanner();
+      pan.panningModel = "HRTF"; pan.distanceModel = "inverse";
+      pan.refDistance = 10; pan.maxDistance = 45; pan.rolloffFactor = 0.5;
+      const decorrelate = ctx.createDelay(0.1); decorrelate.delayTime.value = delay;
+      input.connect(decorrelate).connect(pan).connect(this.master);
+      this.ambiencePanners.push(pan);
+    };
+    surround(this.rainG, 0.013);
     const rlb = ctx.createBiquadFilter(); rlb.type = "lowpass"; rlb.frequency.value = 420; rlb.Q.value = 0.7;
     this.rainLow = ctx.createGain(); this.rainLow.gain.value = 0;
     noise.connect(rlb).connect(this.rainLow).connect(this.master);
     const rpb = ctx.createBiquadFilter(); rpb.type = "bandpass"; rpb.frequency.value = 2200; rpb.Q.value = 0.6;
     this.rainPatter = ctx.createGain(); this.rainPatter.gain.value = 0;
-    noise.connect(rpb).connect(this.rainPatter).connect(this.master);
+    noise.connect(rpb).connect(this.rainPatter);
+    surround(this.rainPatter, 0.031);
+    const roof = ctx.createGain(); roof.gain.value = 0.32;
+    this.rainPatter.connect(roof); surround(roof, 0.047);
     // slow, shallow movement: rain gets heavier and lighter as squalls pass over
     this.rainLfo = ctx.createOscillator(); this.rainLfo.frequency.value = 0.11;
     this.rainLfoGain = ctx.createGain(); this.rainLfoGain.gain.value = 0;
@@ -178,7 +193,16 @@ export class EngineAudio {
   // the ground plane. The browser's panner does the direction and the distance law for us.
   placeRivals(list: { x: number; y: number; z: number; speed: number; throttle: number }[], x: number, y: number, z: number, fx: number, fz: number) {
     const t = this.ctx.currentTime;
+    if (t - this.lastSpatial < 1 / 60) return;
+    this.lastSpatial = t;
     const l = this.ctx.listener;
+    const horizontal = Math.hypot(fx, fz) || 1; fx /= horizontal; fz /= horizontal;
+    for (let i = 0; i < this.ambiencePanners.length; i++) {
+      const p = this.ambiencePanners[i], [ox, oy, oz] = this.ambienceOffsets[i];
+      const px = x - fz * ox + fx * oz, pz = z + fx * ox + fz * oz, py = y + oy;
+      if (p.positionX) { p.positionX.setTargetAtTime(px, t, 0.045); p.positionY.setTargetAtTime(py, t, 0.045); p.positionZ.setTargetAtTime(pz, t, 0.045); }
+      else p.setPosition(px, py, pz);
+    }
     if (l.positionX) {
       l.positionX.setTargetAtTime(x, t, 0.02); l.positionY.setTargetAtTime(y, t, 0.02); l.positionZ.setTargetAtTime(z, t, 0.02);
       l.forwardX.setTargetAtTime(fx, t, 0.02); l.forwardY.setTargetAtTime(0, t, 0.02); l.forwardZ.setTargetAtTime(fz, t, 0.02);
