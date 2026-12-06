@@ -5,7 +5,7 @@ import { RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, 
 import { CLOCK_SPEED, WEATHER, applyWeather, fmtClock, makeSky, randomMist, skyAt, type Weather } from "./sky";
 import { buildCar, drawDisplay, type CarRig } from "./carModel";
 import { buildWorld, type World } from "./world";
-import { EngineAudio } from "./audio";
+import { EngineAudio, audioForeground } from "./audio";
 import { TIRES, tireGrip, tireTempGrip, wetBalance, type Compound } from "./tires";
 import { Visor } from "./visor";
 import { LEVELS, type Level } from "./settings";
@@ -716,9 +716,6 @@ export class Race {
     // Browsers may leave the context suspended until a real user gesture. Resume here so a race
     // that opens while the context is locked still wakes up instead of staying silent.
     this.audio.resume();
-    if (this.audio.ctx.state === "suspended") {
-      this.audio.ctx.resume().catch(() => {});
-    }
   }
 
   startLights(fixed = false) {
@@ -832,6 +829,7 @@ export class Race {
   private frame = (now: number) => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.frame);
+    if (!audioForeground()) { this.last = this.previousRaf = now; return; }
     if (this.contextLost || this.renderer.getContext().isContextLost() || !this.canvas.clientWidth || !this.canvas.clientHeight) { this.last = this.previousRaf = now; return; }
     const interval = now - this.previousRaf;
     this.previousRaf = now;
