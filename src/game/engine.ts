@@ -318,6 +318,8 @@ export class Race {
   private lastQualityUp = 0;
   // seconds the frames have been over budget in a row: one slow quarter second is a corner
   private slowT = 0;
+  private rivalLodPressure = false;
+  private rivalLodStable = 0;
   private readonly touchDisplay = matchMedia("(pointer: coarse)").matches;
   private hudT = 0;
   private fpsN = 0;
@@ -750,7 +752,8 @@ export class Race {
   enableAudio() {
     if (this.disposed || this.phase === "finished" || !audioForeground() || soundPaused()) return;
     if (!this.audio) {
-      this.audio = new EngineAudio(() => { this.audio = null; });
+      try { this.audio = new EngineAudio(() => { this.audio = null; }); }
+      catch (error) { console.warn("Game audio unavailable", error); return; }
       this.audio.setRain(this.rainRate);
       // the grid used to be silent until the lights: start the car as soon as sound is unlocked
       this.audio.startup();
@@ -928,6 +931,13 @@ export class Race {
         }
         const slowNow = med > budget * 0.92 || this.fps < target * 0.9;
         this.slowT = slowNow ? this.slowT + 0.25 : 0;
+        // Hysteresis: never swap rival geometry back and forth as quality counters reset.
+        if (slowNow) {
+          this.rivalLodStable = 0;
+          if (this.slowT >= 0.5) this.rivalLodPressure = true;
+        } else if (this.rivalLodPressure && this.fps >= target * 0.97 && med < budget * 0.7) {
+          if ((this.rivalLodStable += 0.25) >= 12) this.rivalLodPressure = false;
+        } else this.rivalLodStable = 0;
         // A drop reallocates the whole drawing buffer, which is a visible flash. It is worth it
         // only for a machine that is clearly failing, so the dip must last five seconds and the
         // picture cannot climb back for a while after it.
@@ -2029,7 +2039,7 @@ export class Race {
     const sub = Math.max(1, Math.ceil(dt / 0.008)), h = dt / sub;
     const decay = Math.exp(-dt * 2.5);
     const wet = this.wetness > 0.13;
-    const lodPressure = this.opts.perf || this.slowT >= 0.5;
+    const lodPressure = this.opts.perf || this.rivalLodPressure;
     // Lower geometry detail only on small projected rivals when under sustained pressure.
     // Preserve the player, all close rivals and the original high-quality path otherwise.
     const lodScale = lodPressure ? Math.max(0.55, Math.min(0.85, this.canvas.height / 2400)) : 1;
