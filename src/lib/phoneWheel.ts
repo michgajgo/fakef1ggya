@@ -68,7 +68,8 @@ export class PhoneWheel {
   private hostId = "";
   private phoneId = "";
   private lastSeen = -Infinity;
-  private clockOffset = Infinity;
+  private clockOffset = new Map<MqttClient | "direct", number>();
+  onInput?: () => void;
   private seq = 0;
   private received = -1;
   private lastRelay = -Infinity;
@@ -159,7 +160,7 @@ export class PhoneWheel {
     if(!this.host||!this.key||this.closed||!this.verifyCode)return;
     this.approved=true;this.lastSeen=performance.now();this.pulse();
   }
-  private async publish(msg:Signal, inputOnly=false) {
+  private async publish(msg:Signal, _inputOnly=false) {
     const key=this.key;
     if(this.closed||!key)return;
     try {
@@ -167,7 +168,8 @@ export class PhoneWheel {
       const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(msg))));
       if(this.closed)return;
       const data=to64(iv)+"."+to64(encrypted);
-      const clients=inputOnly ? (this.active?.connected?[this.active]:[]) : [...this.subscribed];
+      // Encrypt once; race the reachable relay paths rather than relying on a possibly stalled broker.
+      const clients=[...this.subscribed];
       for(const client of clients) if(client.connected)
         client.publish(this.topic+(this.host?"/host":"/phone"),data,{qos:0,retain:false});
     }catch{/* next heartbeat or fresh input; never queue */}
@@ -199,9 +201,9 @@ export class PhoneWheel {
     if(!this.host&&msg.kind==="approved") {
       this.approved=true;this.lastSeen=performance.now();this.setStatus("online");this.pulse();return;
     }
-    if(this.approved)this.handle(msg,false);
+    if(this.approved)this.handle(msg,false,client);
   }
-  private handle(msg:Signal,direct:boolean) {
+  private handle(msg:Signal,direct:boolean,client?:MqttClient) {
     if(this.closed||!msg||typeof msg.kind!=="string")return;
     const now=performance.now();
     if(!this.approved)return;
@@ -218,7 +220,8 @@ export class PhoneWheel {
     }
     if(this.host&&msg.kind==="ready") {
       this.lastSeen=now;
-      if(Number.isFinite(msg.at))this.clockOffset=Math.min(this.clockOffset,now-msg.at!);
+      const path=direct?"direct":client;
+      if(path && Number.isFinite(msg.at))this.clockOffset.set(path,Math.min(this.clockOffset.get(path)??Infinity,now-msg.at!));
       this.setStatus("online");
       if(!this.directAttempted){this.directAttempted=true;void this.setupDirect();}
       return;
@@ -227,11 +230,15 @@ export class PhoneWheel {
       const p=msg.data;
       if(!Number.isSafeInteger(p.seq)||p.seq<=this.received||!Number.isFinite(p.at))return;
       const offset=now-p.at;
-      this.clockOffset=Math.min(this.clockOffset,offset);
-      if(offset-this.clockOffset>250)return;
+      const path=direct?"direct":client;
+      if(!path)return;
+      const floor=Math.min(this.clockOffset.get(path)??Infinity,offset);
+      this.clockOffset.set(path,floor);
+      if(offset-floor>250)return;
       this.received=p.seq;this.lastSeen=now;this.lastPacket=now;this.setStatus("online");
       const count=(v:unknown)=>Number.isSafeInteger(v)?clamp(v,0,1e9):0;
       this.input={steer:clamp(p.steer,-1,1),throttle:clamp(p.throttle,0,1),brake:clamp(p.brake,0,1),drs:p.drs===true,pit:count(p.pit),camera:count(p.camera),reset:count(p.reset)};
+      this.onInput?.();
       return;
     }
     if(!direct&&msg.sdp&&((!this.host&&msg.kind==="offer")||(this.host&&msg.kind==="answer")))void this.acceptDirect(msg.sdp);
@@ -293,15 +300,17 @@ export class PhoneWheel {
       if(!this.flushTimer)this.flushTimer=window.setTimeout(()=>{this.flushTimer=0;this.flushInput();},Math.max(2,Math.ceil(wait)));
       return;
     }
-    if(!direct&&!this.active?.connected){this.latestInput=null;return;}
+    if(!direct&&![...this.subscribed].some(c=>c.connected)){this.latestInput=null;return;}
     const input=this.latestInput;this.latestInput=null;
     const msg:Signal={kind:"input",h:this.hostId,p:this.phoneId,data:{...input,seq:++this.seq,at:now}};
     if(direct){try{ch.send(JSON.stringify(msg));this.lastDirectSend=now;return;}catch{}}
-    if(this.relayBusy||!this.active?.connected)return;
+    if(this.relayBusy||![...this.subscribed].some(c=>c.connected))return;
     // Latest sample wins. No queue of historical steering packets.
     this.lastRelay=now;this.relayBusy=true;
     void this.publish(msg,true).finally(()=>{this.relayBusy=false;if(this.latestInput)this.flushInput();});
   }
+  // UI health is deliberately separate from the strict driving watchdog.
+  recentInput(now=performance.now()) { return this.status==="online" && now-this.lastPacket<850; }
   read(now=performance.now()) {
     return this.status==="online"&&now - this.lastPacket < 250 ? this.input : null;
   }
