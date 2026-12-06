@@ -4,6 +4,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { SMAAPass } from "three/examples/jsm/postprocessing/SMAAPass.js";
 import type { Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import type { RaceMetrics, RacePass } from "./raceMetrics";
 
@@ -75,6 +76,7 @@ export class PostFX {
   readonly composer: EffectComposer;
   private bloom: UnrealBloomPass;
   private grade: ShaderPass;
+  private smaa: SMAAPass;
   private enabled = true;
   private bloomScale = 0.55;
   private pixelWidth = 1;
@@ -109,6 +111,12 @@ export class PostFX {
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.145, 0.55, 1.3);
     this.addPass(this.bloom, "bloom");
     this.addPass(new OutputPass(), "output");
+    // The HDR scene buffer carries no multisamples (that is what kept wide screens fast), so the
+    // tone-mapped picture is antialiased here: SMAA finds the stepped edges of kerbs, wings, the
+    // halo and the fence and blends only those, at a fraction of 4x MSAA's cost at 1600 lines.
+    // It runs before the grade, so the sharpen restores texture detail without re-sharpening steps.
+    this.smaa = new SMAAPass();
+    this.addPass(this.smaa, "aa");
     this.grade = new ShaderPass(GradeShader);
     this.addPass(this.grade, "grade");
   }
@@ -157,6 +165,15 @@ export class PostFX {
     if (this.bloomScale <= 0.25) return;
     this.bloomScale = 0.25;
     this.bloom.setSize(this.pixelWidth * this.bloomScale, this.pixelHeight * this.bloomScale);
+  }
+
+  // the last step before the whole chain is dropped: keep the edges clean as long as possible
+  dropAntialias() {
+    this.smaa.enabled = false;
+  }
+
+  get antialias() {
+    return this.smaa.enabled ? "SMAA" : "none";
   }
 
   setEnabled(on: boolean) {

@@ -16,3 +16,9 @@
 - `test/cockpit-vision-checks.mjs`는 카메라·헤일로·손 추적·모바일 직접 렌더·뒤쪽 미러·오디오 정책을 검사. `test/race-browser.mjs`는 실제 WebGL 픽셀, 폭우 미러, 피트 상태 전이, 오디오 중지와 모바일 직접 경로도 검사한다. `BASE_PATH=/fakef1ggya/ npx vite build` 뒤 `F1_TEST_DIST=dist node test/race-browser.mjs`로 제작 빌드를 대상으로 실행할 수 있다(Playwright/Chromium 필요).
 - 레이스 주소에 `metrics=1`을 넣으면 개발자 도구의 `window.__race.performanceTiming`에서 최근 최대 480개 샘플을 확인할 수 있다. 단위는 ms. GPU 타이머 확장이 없으면 `gpuMs`는 `null`; 지원하더라도 결과가 도착하지 않은 패스는 표시하지 않는다. 그림자는 Three의 장면 패스 내부라 `scene+shadow`와 `scene`으로 나누며, 바이저 값은 CPU 제출 시간이고 GPU 실행 시간은 아니다. 텍스처·지오메트리는 개수이지 VRAM 바이트가 아니다.
 - 미검증: iPad Air M3·Android·Windows/Mac 실기기 10분 연속 주행, 기기 화면 회전과 잠금, 실제 손/마이크, 헤드폰 방향·패드 진동, 실기기 동일 화질 전후 GPU, 4K 또는 240fps 지속 성능. 실제 장치에서 같은 서킷·차량·날씨·시점으로 비교할 때까지 성능 달성으로 표기하지 않는다. 공개 방 연결도 두 장치에서 별도 확인이 필요하다.
+
+## 고품질 패스 (feat/fakef1-hq-pass)
+- 데스크톱 HDR 경로는 장면 버퍼에 멀티샘플이 없어 가장자리가 계단져 있었어요. 톤매핑 뒤·색 보정 앞에 SMAA를 넣어 연석·날개·헤일로·펜스 가장자리를 매끄럽게 했어요. 프레임이 모자라면 블룸 → 해상도 → SMAA → 후처리 전체 순으로 내려요.
+- 데스크톱 백미러 렌더 타깃에 4x MSAA(터치 기기는 그대로 0).
+- 차량 텍스처 비등방 필터 8 → 16.
+- 검증: tsc·빌드, cockpit-vision-checks, race-browser(소프트웨어 GL) 통과, 미리보기에서 `antialias: "SMAA"` 확인. 실제 GPU 비용과 실기기 프레임은 미검증.

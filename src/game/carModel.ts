@@ -615,7 +615,7 @@ function textTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) =
   draw(cv.getContext("2d")!);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   return t;
 }
 
@@ -1006,7 +1006,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     canvas.width = 768; canvas.height = 420;
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = 16; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
     const controls = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.1, 1, 24).rotateX(Math.PI / 2), new THREE.MeshPhysicalMaterial({roughness: 0.42, metalness: 0.18, clearcoat: 0.28, clearcoatRoughness: 0.25}), 12);
     const buttonPose = new THREE.Object3D();
     let index = 0;
@@ -1075,7 +1075,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
             if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
             for (const map of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap]) {
               if (!map || map instanceof THREE.CompressedTexture) continue;
-              map.anisotropy = 8; map.needsUpdate = true;
+              map.anisotropy = 16; map.needsUpdate = true;
             }
             mat.roughness = Math.max(0.22, Math.min(0.94, mat.roughness));
             mat.envMapIntensity = 0.95;

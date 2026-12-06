@@ -295,7 +295,7 @@ export class Race {
   }
   get performanceTiming() {
     if (!this.metrics) return null;
-    return { ...this.metrics.snapshot(), physics: this.simulationTiming, output: "SDR/sRGB", internal: this.postOn && this.post ? "half-float HDR" : "direct WebGL2",
+    return { ...this.metrics.snapshot(), physics: this.simulationTiming, output: "SDR/sRGB", internal: this.postOn && this.post ? "half-float HDR" : "direct WebGL2", antialias: this.postOn && this.post ? this.post.antialias : "MSAA",
       width: this.canvas.width, height: this.canvas.height, reflectionBudget: this.reflectionBudget };
   }
   private previousRaf = 0;
@@ -518,7 +518,8 @@ export class Race {
     // Bloom plus the colour grade. A touch screen already runs at two device pixels per point,
     // so it gets the grade and a cheaper bloom buffer instead of extra multisamples.
     this.shadowSize = opts.perf ? 1024 : 3072;
-    this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
+    // A desktop GPU antialiases the small mirror picture too, so the cars behind do not shimmer in it.
+    this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false, samples: this.touchDisplay ? 0 : 4 });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.mirrorRT.texture.minFilter = THREE.LinearFilter;
     this.mirrorRT.texture.magFilter = THREE.LinearFilter;
@@ -930,6 +931,7 @@ export class Race {
             this.postDrops++;
             this.post?.reduceBloomCost(this.postDrops === 2);
           } else if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
+          else if (this.postOn && this.postDrops === 2) { this.postDrops++; this.post?.dropAntialias(); }
           else if (this.postOn && ++this.postDrops >= 4) { this.postOn = false; this.post?.setEnabled(false); }
         } else if (!slowNow && this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
           // Sharpness comes back when the frames fit again, but only after a long calm spell and

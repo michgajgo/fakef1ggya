@@ -100,6 +100,7 @@ assert.ok(world.includes("City facade cell") && world.includes("City roof cell")
 assert.ok(world.includes("Math.round(sx / texel)") && world.includes("shadowFocus"), "light-space shadow stabilization");
 assert.ok(world.includes("gridCache.maxWall + margin"), "scenery clearance checks neighboring chunks");
 assert.ok(postfx.includes("pw === this.pixelWidth && ph === this.pixelHeight"), "unchanged HDR buffers not resized");
+assert.ok(postfx.includes("new SMAAPass()") && postfx.indexOf("\"aa\"") < postfx.indexOf("\"grade\");"), "HDR path antialiased before the grade");
 assert.ok(engine.includes("this.touchDisplay ? 2 : 2.5"), "high-density desktop support with mobile budget");
 console.log("wet-road rays, spatial audio, touch controls, chunk and shadow checks passed");
 
