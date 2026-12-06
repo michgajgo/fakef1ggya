@@ -14,14 +14,15 @@ try {
   });
   await page.goto('http://localhost:5173');
   await page.getByRole('link',{name:'제작과정'}).click();
-  await page.getByRole('heading',{name:/에쁘 1 시뮬/}).waitFor();
+  await page.getByText('국민은행 8062-9073-0338-54', {exact:true}).waitFor();
   await page.waitForFunction(()=>played.some(n=>n>370),null,{timeout:30000});
   await page.getByRole('button',{name:'멈추기'}).click();
   assert.equal(await page.locator('.credits-roll').evaluate(el=>getComputedStyle(el).animationPlayState),'paused');
   await page.getByRole('button',{name:'이어보기'}).click();
   assert.equal(await page.locator('.credits-roll').evaluate(el=>getComputedStyle(el).animationPlayState),'running');
   await page.getByRole('button',{name:'전체 보기'}).click();
-  assert.equal(await page.getByText('성주현',{exact:true}).count(),2);
+  for (const line of ['국민은행 8062-9073-0338-54', '제작 : 성주현', '담당 : 성주현', '총괄 : 성주현']) assert.equal(await page.getByText(line,{exact:true}).count(),1);
+  assert.equal(await page.locator('.credits-roll').innerText(), '국민은행 8062-9073-0338-54\n\n제작 : 성주현\n\n담당 : 성주현\n\n총괄 : 성주현');
   assert.equal(await page.locator('.credits-stage').evaluate(el=>getComputedStyle(el).overflowY),'auto');
   await page.getByRole('button',{name:'제작과정 음악 끄기'}).click();
   assert.equal(await page.getByRole('button',{name:'제작과정 음악 켜기'}).count(),1);
