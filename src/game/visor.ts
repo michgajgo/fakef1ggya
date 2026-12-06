@@ -82,7 +82,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     q.y = q.y + t * (0.04 + 0.14 * fast);
     let cell = floor(q);
     let h = h21(cell + vec2f(f * 19.0, 3.7));
-    let keep = step(h, 0.38 + 0.24 * rain);
+    let keep = step(h, 0.09 + 0.57 * rain);
     let c = vec2f(h21(cell + vec2f(1.7, 0.0)), h21(cell + vec2f(4.3, 0.0)));
     let d = fract(q) - c;
     let r = (0.045 + 0.10 * h21(cell + vec2f(6.2, 2.3))) * (0.65 + 0.35 * rain);
@@ -107,7 +107,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let cell = floor(q);
     let h1 = h21(cell + vec2f(f * 23.0, 7.0));
     let h2 = h21(cell + vec2f(f * 7.0, 19.0));
-    let keep = step(h1, 0.19 + 0.34 * rain);
+    let keep = step(h1, 0.055 + 0.48 * rain * rain);
     let c = vec2f(fract(h1 * 7.31), fract(h2 * 5.17));
     let baseR = (0.055 + 0.16 * fract(h1 * 13.7)) * (0.70 + 0.52 * rain);
     var d = fract(q) - c;
@@ -230,6 +230,8 @@ export class Visor {
   private speed = 0;
   private drops: Drop[] = [];
   private made = 0;
+  private drawAccum = 0;
+  private readonly gpuUniforms = new Float32Array(8);
   mode: "webgpu" | "2d" | "off" = "off";
 
   constructor(host: HTMLElement) {
@@ -343,6 +345,7 @@ export class Visor {
       this.canvas.style.visibility = "hidden";
       this.canvas.style.opacity = "0";
       this.on = 0;
+      this.drawAccum = 0;
       return;
     }
     const wanted = Math.min(1, Math.max(0, rain));
@@ -357,14 +360,21 @@ export class Visor {
     }
     this.canvas.style.visibility = "visible";
     this.canvas.style.opacity = String(Math.min(1, this.on));
+    // The overlay has its own refresh budget; rendering the road at 240 Hz does not need 240
+    // full-screen water passes. Integrate all elapsed time so droplets move at the same speed.
+    this.drawAccum += dt;
+    if (this.drawAccum < (this.gpu ? 1 / 60 : 1 / 30)) return;
+    const elapsed = Math.min(0.1, this.drawAccum);
+    this.drawAccum = 0;
     if (this.gpu) {
-      try { this.drawGpu(); } catch { this.fallback2d(); this.draw2d(dt); }
-    } else this.draw2d(dt);
+      try { this.drawGpu(); } catch { this.fallback2d(); this.draw2d(elapsed); }
+    } else this.draw2d(elapsed);
   }
 
   private drawGpu() {
     const g = this.gpu!;
-    const data = new Float32Array([this.canvas.width, this.canvas.height, this.t, this.on, this.speed, 0, 0, 0]);
+    const data = this.gpuUniforms;
+    data[0] = this.canvas.width; data[1] = this.canvas.height; data[2] = this.t; data[3] = this.on; data[4] = this.speed;
     g.device.queue.writeBuffer(g.buffer, 0, data);
     // The pass belongs to this encoder: finishing a *new* encoder would submit an empty command
     // buffer and leave the visor canvas transparent, however good the shader is.
@@ -413,7 +423,7 @@ export class Visor {
     }
 
     // 2. running strands: a wandering trail with a faster head and beads caught along it
-    const strands = 5 + Math.round(4 * on);
+    const strands = Math.max(1, Math.round(1 + 8 * on * on));
     for (let i = 0; i < strands; i++) {
       const seed = (i * 0.618033 + 0.21) % 1;
       const speed = 0.055 + 0.16 * on + (i % 3) * 0.018;
@@ -469,7 +479,7 @@ export class Visor {
     }
 
     // 3. beads: a mix of sizes, each with a lens body, a bright meniscus and a wet tail
-    const want = Math.round(9 + 30 * on + 36 * on * on);
+    const want = Math.round(3 + 36 * on + 54 * on * on);
     while (this.drops.length < want) {
       this.made++;
       const big = this.made % 8 === 0;
@@ -483,11 +493,15 @@ export class Visor {
     }
     if (this.drops.length > want) this.drops.length = want;
     for (const d of this.drops) {
-      d.y += d.v * (0.55 + on) * (1 + sp * 2.3) * dt * 60 * 0.016;
-      if (d.y > 1.03) { d.y = -0.03; d.x = Math.random(); }
+      // Gravity drains the water downward at rest, airflow pulls it upward at speed.
+      d.y += d.v * (0.55 + on) * (1 - 3.1 * sp) * dt * 60 * 0.016;
+      d.x += (d.x - 0.5) * sp * dt * 0.025;
+      if (d.y > 1.03 || d.y < -0.04 || d.x < -0.02 || d.x > 1.02) {
+        d.y = sp > 0.33 ? 1.02 : -0.03; d.x = 0.04 + Math.random() * 0.92;
+      }
       const wobble = Math.sin(this.t * 0.8 + d.ph) * 0.6 * s;
       const x = d.x * W + wobble, y = d.y * H, r = d.r * s;
-      const tail = d.tail * s * (0.6 + sp * 1.15);
+      const tail = d.tail * s * (0.6 + sp * 1.15) * (sp > 0.33 ? -1 : 1);
       if (d.tail > 2.5) {
         const tg = ctx.createLinearGradient(x, y - tail, x, y);
         tg.addColorStop(0, "rgba(190,214,238,0)");
