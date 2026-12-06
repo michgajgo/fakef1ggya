@@ -278,6 +278,7 @@ export class PhoneWheel {
     if(ch?.readyState==="open"&&ch.bufferedAmount < 2048){try{ch.send(JSON.stringify(msg));return;}catch{}}
     void this.publish(msg,true);
   }
+  stopInput() { clearTimeout(this.flushTimer); this.flushTimer=0; this.latestInput=null; }
   send(input:WheelInput) {
     if(this.host||this.closed||this.status!=="online")return;
     this.latestInput={...input};
