@@ -94,6 +94,11 @@ export default function RacePage() {
   const [cam, setCam] = useState<CamStatus>("off");
   const [camMsg, setCamMsg] = useState("");
   const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    if (control !== "phone") return;
+    visionRef.current?.stop(); visionRef.current = null;
+    setCam("off"); setCamMsg("");
+  }, [control]);
   const muted = useSyncExternalStore(observeSound, soundPaused);
   function setMuted(update: boolean | ((previous: boolean) => boolean)) {
     const next = typeof update === "boolean" ? update : update(soundPaused()); setSoundPaused(next);
@@ -471,6 +476,7 @@ export default function RacePage() {
     try {
       visionRef.current = v;
       await v.start(setCamMsg);
+      if (visionRef.current !== v) { v.stop(); return false; }
       v.setSensitivity(sens);
       setCam("on");
       setCamMsg("");
@@ -725,7 +731,7 @@ export default function RacePage() {
   const pit = hud?.pit;
   const listening = radioOn && radioStatus === "listening";
   const player = hud?.tower.findIndex((t) => t.player) ?? -1;
-  const camReady = cam === "on";
+  const camReady = control !== "phone" && cam === "on";
 
   // The HUD is drawn for a big desktop window. On a shorter or smaller browser window it covered
   // the track and the bottom row (map, wheel, camera) fell past the edge, so it is scaled to the
