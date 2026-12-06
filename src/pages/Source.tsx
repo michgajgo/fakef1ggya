@@ -57,6 +57,9 @@ const FOLDER_NOTE: Record<string, string> = {
 
 const FILE_NOTE: Record<string, string> = {
   "src/game/engine.ts": "레이스의 중심: 차 물리, 상대 AI, 충돌·파손, 피트 스톱, 3D 화면 그리기",
+  "src/game/raceMetrics.ts": "실제로 그린 프레임, CPU·GPU 시간과 렌더 패스 비용 측정",
+  "src/game/pitService.ts": "차와 정비사가 함께 쓰는 잭·타이어·프론트 윙 작업 시계",
+  "docs/quality-preview.md": "품질 개선 범위, 측정 방법, 실기기에서 남은 확인 항목",
   "src/game/vision.ts": "카메라 영상에서 두 손을 찾아 핸들 각도와 브레이크 손짓으로 바꿔요",
   "src/game/track.ts": "서킷 좌표로 도로 폭, 레이싱 라인, 코너 속도 한계를 계산해요",
   "src/game/circuits.ts": "서킷 정보(길이·코너·일정)와 2026 드라이버·팀 색",
@@ -95,7 +98,7 @@ const FILE_NOTE: Record<string, string> = {
   "vite.config.ts": "미리보기·빌드 설정",
   "wrangler.jsonc": "게시(호스팅) 설정",
   "worker/index.ts": "게시된 주소의 서버 시작점",
-  "test/race-browser.mjs": "출발 신호, 물리 스텝, 가속과 DRS를 확인하는 브라우저 시험",
+  "test/race-browser.mjs": "500Hz 물리, 빗길 화면·미러, 피트 정비와 잠금 시 오디오를 확인하는 브라우저 시험",
   "scripts/source-files.mjs": "이 소스코드 화면에 파일 목록과 내용을 만들어 줘요",
   "AGENTS.md": "만들면서 정한 것들을 적은 작업 노트",
   "DESIGN.md": "기본 틀의 디자인 규칙",

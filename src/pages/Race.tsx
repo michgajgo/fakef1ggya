@@ -6,7 +6,7 @@ import { WEATHER, fmtClock, parseHour, parseWeather, partOfDay, randomStartHour,
 import { Race, type Hud } from "../game/engine";
 import { Vision, type Sensitivity, type VisionState } from "../game/vision";
 import { TeamRadio, type RadioMode, type VoiceStatus } from "../game/voice";
-import { playBoxBox, prepareRadioAudio, startMusic, stopMusic, stopRadioAudio, onAudioForeground } from "../game/audio";
+import { playBoxBox, prepareRadioAudio, startMusic, stopMusic, stopRadioAudio, audioForeground, onAudioForeground } from "../game/audio";
 import { COMPOUNDS, type Compound } from "../game/tires";
 import { LEVELS, parseLevel, parseRaceLaps, type Level } from "../game/settings";
 import { Room, normalizeCode, validCode, type RoomPlayer, type RoomStatus } from "../lib/multiplayer";
@@ -108,8 +108,9 @@ export default function RacePage() {
   }
 
   // personal best on this circuit, kept in this browser; any clean lap counts, race or practice
-  const physicsHz = practice && !tt && !inRoom && sp.get("physics") === "500" ? 500 : 120;
-  const pbKey = physicsHz === 500 ? `airgrid.pb.500hz.${meta.id}` : `airgrid.pb.${meta.id}`;
+  // Keep old opt-in practice records addressable; every race now already uses the same 500 Hz clock.
+  const legacyPracticeRecord = practice && !tt && !inRoom && sp.get("physics") === "500";
+  const pbKey = legacyPracticeRecord ? `airgrid.pb.500hz.${meta.id}` : `airgrid.pb.${meta.id}`;
   const [pb, setPb] = useState(() => Number(localStorage.getItem(pbKey)) || 0);
   const pbRef = useRef(pb);
   pbRef.current = pb;
@@ -130,7 +131,7 @@ export default function RacePage() {
     let race: Race | null = null, gone = false;
     loadTrack(meta.id).then((raw) => {
       if (gone) return;
-      race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, mist: mistRef.current, practice, tt, perf, solo: inRoom, physicsHz }, raw, miniRef.current!);
+      race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, mist: mistRef.current, practice, tt, perf, solo: inRoom }, raw, miniRef.current!);
       // the race opens on the broadcast T-cam: airbox height behind the halo, nose and both front
       // tyres in frame, with the rear-view mirror at the top. C still cycles the other views.
       race.cameraMode = "tcam";
@@ -155,7 +156,7 @@ export default function RacePage() {
     });
     return () => { gone = true; race?.dispose(); raceRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meta.id, laps, grid, diff, me.code, runKey, practice, inRoom, physicsHz]);
+  }, [meta.id, laps, grid, diff, me.code, runKey, practice, inRoom]);
 
   // guest room: a socket ticket from /api/multiplayer/ticket, then presence carries our car
   useEffect(() => {
@@ -234,6 +235,7 @@ export default function RacePage() {
   useEffect(() => {
     let raf = 0, last = performance.now(), kSteer = 0, visT = 0, visKey = "";
     const down = (e: KeyboardEvent) => {
+      if (!audioForeground()) return;
       keys.current[e.code] = true;
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
       if (e.code === "KeyC") raceRef.current?.toggleCamera();
@@ -251,6 +253,25 @@ export default function RacePage() {
     // RT / A accelerates, LT / B brakes, Y opens DRS, LB asks for the pits, X changes the view.
     const padPrev = { pit: false, camera: false, reset: false };
     let padRumble = 0;
+    type Rumble = { playEffect?: (type: string, effect: Record<string, number>) => Promise<unknown>; reset?: () => Promise<unknown> };
+    let vibrating: { id: number; actuator: Rumble } | null = null;
+    const stopRumble = () => {
+      const actuator = vibrating?.actuator;
+      vibrating = null;
+      if (actuator?.reset) void actuator.reset().catch(() => {});
+      else if (actuator?.playEffect) void actuator.playEffect("dual-rumble", { duration: 0, startDelay: 0, weakMagnitude: 0, strongMagnitude: 0 }).catch(() => {});
+    };
+    const padDisconnected = (e: GamepadEvent) => { if (e.gamepad.index === vibrating?.id) stopRumble(); };
+    window.addEventListener("gamepaddisconnected", padDisconnected);
+    const stopOnHide = onAudioForeground((active) => {
+      if (active) return;
+      stopRumble();
+      kSteer = revHold = 0;
+      const input = raceRef.current?.input;
+      if (input) { input.steer = input.throttle = input.brake = 0; input.drs = input.reverse = input.auto = false; }
+    });
+    const strength = new URLSearchParams(location.search).get("rumble");
+    const intensity = strength === "off" ? 0 : strength === "low" ? 0.45 : 1;
     const padRead = () => {
       let pads: (Gamepad | null)[] = [];
       try { pads = navigator.getGamepads ? navigator.getGamepads() : []; } catch { return null; }
@@ -280,7 +301,7 @@ export default function RacePage() {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       const r = raceRef.current;
-      if (!r) return;
+      if (!r || !audioForeground()) return;
       const k = keys.current;
       const left = k.ArrowLeft || k.KeyA, right = k.ArrowRight || k.KeyD;
       const gas = k.ArrowUp || k.KeyW, brk = k.ArrowDown || k.KeyS || k.Space;
@@ -316,6 +337,7 @@ export default function RacePage() {
       // the pad only takes over when it is actually being used, so a resting controller never
       // fights the hands or the keys
       const pad = padRead();
+      if (vibrating && pad?.gp.index !== vibrating.id) stopRumble();
       const padLive = !!pad && (Math.abs(pad.steer) > 0.02 || pad.throttle > 0.02 || pad.brake > 0.02);
       if (v?.ready && !left && !right) {
         steer = Math.max(-1, Math.min(1, wheel.current.s));
@@ -342,14 +364,16 @@ export default function RacePage() {
         padPrev.pit = pad.pit; padPrev.camera = pad.camera; padPrev.reset = pad.reset;
       }
       if (pad) {
-        // Force feedback: collisions and a kerb/off-track rumble through the pad's vibration
-        // motors. Phones and browsers without an actuator simply never call it.
-        const vib = (pad.gp as Gamepad & { vibrationActuator?: { playEffect?: (type: string, effect: Record<string, number>) => Promise<unknown> } }).vibrationActuator;
-        if (vib?.playEffect) {
-          const rough = Math.min(1, (r.haptic > 0.04 ? r.haptic : 0) + (r.offTrackNow && r.playerSpeed > 8 ? 0.16 + Math.min(0.30, r.playerSpeed / 420) : 0));
-          if (rough > 0.05 && now - padRumble > 80) {
+        // Standard pad vibration, not steering-wheel torque. Prioritise impacts; never queue overlapping pulses.
+        const vib = (pad.gp as unknown as { vibrationActuator?: Rumble }).vibrationActuator;
+        if (vib?.playEffect && intensity > 0) {
+          const impact = r.haptic > 0.18;
+          const rough = Math.min(1, Math.max(impact ? r.haptic : 0, r.hapticSurface)) * intensity;
+          if (rough > 0.045 && now - padRumble >= 96) {
             padRumble = now;
-            void vib.playEffect("dual-rumble", { duration: 90, startDelay: 0, weakMagnitude: Math.min(1, rough * 0.85), strongMagnitude: Math.min(1, rough) }).catch(() => {});
+            vibrating = { id: pad.gp.index, actuator: vib };
+            void vib.playEffect("dual-rumble", { duration: impact ? 85 : 65, startDelay: 0,
+              weakMagnitude: rough * (impact ? 0.66 : 1), strongMagnitude: rough * (impact ? 1 : 0.46) }).catch(() => {});
           }
         }
         if (padLive) {
@@ -387,7 +411,11 @@ export default function RacePage() {
       }
     };
     raf = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(raf); window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+    return () => {
+      cancelAnimationFrame(raf); stopOnHide(); stopRumble();
+      window.removeEventListener("gamepaddisconnected", padDisconnected);
+      window.removeEventListener("keydown", down); window.removeEventListener("keyup", up);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [control]);
 

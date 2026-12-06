@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { pitService } from "./pitService";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Track } from "./track";
 import { rippleTexture } from "./textures";
@@ -342,7 +343,8 @@ export class Crew {
   // stop (the engine's stop timer). The order is the real one: run in, guns on and wheels off,
   // new tyres on, wing fitted, then arms up and the car away. frontRepair says the broken wing is
   // at the front, so the old nose wing is pulled off and dragged aside.
-  update(dt: number, working: boolean, repair = false, progress = 0, frontRepair = repair, fault = 0) {
+  update(dt: number, service: ReturnType<typeof pitService> | null, frontRepair: boolean, fault: number) {
+    const working = service !== null;
     this.clock += dt;
     // the air line breathes with the stop: slack while waiting, pulled taut as the guns go on
     if (this.hose) this.hose.rotation.y = Math.sin(this.clock * 0.85) * 0.018 - (working ? 0.06 : 0);
@@ -361,12 +363,8 @@ export class Crew {
     }
     // wheels come off first, then go on: the gun works the nut for the first half of the stop,
     // and the new tyre only reaches the hub after that. That order is what the eye reads.
-    const prog = Math.max(0, Math.min(1, progress));
-    // A bound wheel gun keeps its gunner working past the point a clean stop releases the wheel:
-    // the extra stop time is visible on the car, not only in the pit timer.
-    const gunStop = 0.55 + (fault > 0.05 ? 0.22 : 0);
-    const onGun = working ? 1 - Math.min(1, Math.max(0, (prog - gunStop) / 0.16)) : 0;
-    const tyreOn = working ? Math.min(1, Math.max(0, (prog - 0.38) / 0.28)) : 0;
+    const onGun = service?.gun ?? 0;
+    const tyreOn = service?.tyreOn ?? 0;
 
     for (const [k, p] of this.people.entries()) {
       p.m.position.lerpVectors(p.rest, p.work, e);
@@ -406,7 +404,7 @@ export class Crew {
       }
       if (p.jack) {
         // the jack goes under the car and the handle is pushed down as the car lifts
-        p.jack.position.y = 0.05 + this.w * 0.33;
+        p.jack.position.y = 0.05 + (service?.lift ?? 0) * 0.33;
         p.jack.position.z = 0.16 + this.w * 0.1;
         p.jack.rotation.z = this.w * 0.14;
       }
@@ -420,11 +418,11 @@ export class Crew {
       }
     }
 
-    this.tw += (working && repair ? 1 : -1) * dt * 1.9;
+    this.tw += (working && frontRepair && !service.wingInstalled ? 1 : -1) * dt * 1.9;
     this.tw = Math.max(0, Math.min(1, this.tw));
     const ew = this.tw * this.tw * (3 - 2 * this.tw);
     // the new wing is lowered into place in the middle of the stop, then the carriers step back
-    const fitting = working ? Math.max(0, Math.min(1, (progress - 0.3) / 0.4)) : 0;
+    const fitting = service?.wingFitting ?? 0;
     for (const p of this.wingCrew) {
       p.m.visible = ew > 0.001;
       p.m.position.lerpVectors(p.rest, p.work, ew);
@@ -434,7 +432,7 @@ export class Crew {
       p.arms.forEach((a, j) => { a.rotation.x = -0.25 - ew * 0.9 + Math.sin(this.clock * 7 + j) * 0.04 * ew; });
       p.elbows.forEach((el, j) => { el.rotation.x = -0.45 * ew - Math.sin(this.clock * 5 + j) * 0.05; });
     }
-    this.spare.visible = ew > 0.001;
+    this.spare.visible = ew > 0.001 && working && !service.wingInstalled;
     if (this.spare.visible) {
       const a = this.wingCrew[0].m.position, b = this.wingCrew[1].m.position;
       this.spare.position.set((a.x + b.x) / 2, 0.92 - ew * 0.55 - 0.12 * fitting, (a.z + b.z) / 2 + 0.25);
@@ -442,10 +440,10 @@ export class Crew {
       this.spare.rotation.z = 0.2 * (1 - fitting) + Math.sin(this.clock * 6) * 0.04 * fitting;
     }
     // the broken nose wing comes off first, drops to the floor and is pulled out of the box
-    this.oldWing.visible = frontRepair && working && progress > 0.02 && progress < 0.95;
-    if (this.oldWing.visible) {
-      const off = Math.max(0, Math.min(1, progress / 0.36));
-      const slide = Math.max(0, Math.min(1, (progress - 0.36) / 0.5));
+    this.oldWing.visible = frontRepair && !!service?.wingOff && !service.wingInstalled;
+    if (this.oldWing.visible && service) {
+      const slide = service.wingDrag;
+      const off = Math.min(1, slide * 3);
       this.oldWing.position.set(this.out * (0.15 + slide * 1.6), 0.5 - off * 0.36 + slide * 0.02, 3.15 + slide * 0.5);
       this.oldWing.rotation.set(off * 0.25, 0.25 + slide * 0.7, slide * 0.35 + off * 0.2);
     }

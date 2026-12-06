@@ -9,6 +9,9 @@
     "db:init": "node scripts/db-init.mjs",
     "check": "node ../_tools/check.mjs ."
   },
+  "overrides": {
+    "ws": "^8.23.1"
+  },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.2.3",
     "fflate": "^0.8.3",

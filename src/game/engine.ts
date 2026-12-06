@@ -10,10 +10,12 @@ import { TIRES, tireGrip, tireTempGrip, wetBalance, type Compound } from "./tire
 import { Visor } from "./visor";
 import { LEVELS, type Level } from "./settings";
 import { Crew, Debris, Rain, Smoke, Spray, Sparks, Splash } from "./fx";
-import { setTailLights } from "./wetshader";
+import { setTailLights, setWetReflectionBudget } from "./wetshader";
 import { Ghosts, type RemoteCar } from "./ghosts";
 import { PostFX } from "./postfx";
 import { installVolumetricFog } from "./fog";
+import { RaceMetrics } from "./raceMetrics";
+import { pitService } from "./pitService";
 
 export type RaceOptions = {
   circuit: CircuitMeta["id"];
@@ -28,7 +30,6 @@ export type RaceOptions = {
   practice?: boolean; // alone on track, no lap limit, every lap time kept
   tt?: boolean; // time trial: practice plus the live gap to your own best lap
   solo?: boolean; // a guest room: only the real players are on track, no computer cars
-  physicsHz?: 120 | 500;
   perf?: boolean; // native refresh first: a lower resolution ceiling and a lighter rain field
 };
 
@@ -270,11 +271,16 @@ export class Race {
   private readonly maxSteps: number;
   private physicsSteps = 0;
   private droppedPhysicsSeconds = 0;
+  private clampedPhysicsSeconds = 0;
+  private readonly metricsEnabled = new URLSearchParams(location.search).get("metrics") === "1";
+  private metrics: RaceMetrics | null = null;
+  private reflectionBudget = 1;
   private resetFrameClock = () => {
     if (document.hidden) return;
     const now = performance.now();
     this.last = this.previousRaf = this.fpsT = now;
     this.acc = this.renderAcc = this.fpsN = 0;
+    this.metrics?.resetCadence();
     for (const car of this.cars) {
       car.prevS = car.s;
       car.prevD = car.d;
@@ -283,7 +289,14 @@ export class Race {
   };
 
   get simulationTiming() {
-    return { stepHz: 1 / this.stepSeconds, steps: this.physicsSteps, droppedSeconds: this.droppedPhysicsSeconds };
+    return { stepHz: 1 / this.stepSeconds, steps: this.physicsSteps, simulatedSeconds: this.physicsSteps * this.stepSeconds,
+      backlogSeconds: this.acc, droppedSeconds: this.droppedPhysicsSeconds + this.clampedPhysicsSeconds,
+      clampedSeconds: this.clampedPhysicsSeconds };
+  }
+  get performanceTiming() {
+    if (!this.metrics) return null;
+    return { ...this.metrics.snapshot(), physics: this.simulationTiming, output: "SDR/sRGB", internal: this.postOn && this.post ? "half-float HDR" : "direct WebGL2",
+      width: this.canvas.width, height: this.canvas.height, reflectionBudget: this.reflectionBudget };
   }
   private previousRaf = 0;
   private refreshMs = 1000 / 60;
@@ -416,6 +429,7 @@ export class Race {
   // garbage a frame makes is one more small pause in the middle of the picture
   private tmpFwd = new THREE.Vector3();
   private tmpLook = new THREE.Vector3();
+  private tmpListenerUp = new THREE.Vector3();
   private tmpJitter = new THREE.Vector3();
   private tmpEye = new THREE.Vector3();
   // the final picture: HDR bloom and the colour grade. Built after the first resize has measured
@@ -429,9 +443,12 @@ export class Race {
     event.preventDefault();
     this.contextLost = true;
     this.postOn = false;
+    this.metrics?.dispose();
+    this.metrics = null;
   };
   private onContextRestored = () => {
     this.contextLost = false;
+    if (this.metricsEnabled) this.metrics = new RaceMetrics(this.renderer);
     this.mirrorTime = -Infinity;
     this.shadowAt = -Infinity;
     this.resetFrameClock();
@@ -440,12 +457,12 @@ export class Race {
   private postDrops = 0;
   // three nearest rivals, reused every frame: the audio placement used to allocate an array, 21
   // small objects and a sort on every rendered frame, and that garbage is a hitch the eye sees
-  private nearBuf: { x: number; y: number; z: number; speed: number; throttle: number; d: number }[] = [
-    { x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
-    { x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
-    { x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
+  private nearBuf: { id: number; x: number; y: number; z: number; speed: number; throttle: number; d: number }[] = [
+    { id: -1, x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
+    { id: -1, x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
+    { id: -1, x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
   ];
-  private nearOut: { x: number; y: number; z: number; speed: number; throttle: number; d: number }[] = [];
+  private nearOut: typeof this.nearBuf = [];
   private lastAudioSpatial = -Infinity;
   // the last few frames' CPU time. The quality decision reads the median, not the mean, so one
   // long frame (a texture upload, a shader compile, a garbage collection) cannot be mistaken for
@@ -485,6 +502,8 @@ export class Race {
     // MSAA up to a 2x screen: a tablet used to get neither the extra pixels nor the smoothing,
     // which is what made the picture look soft and stepped at the same time
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" }));
+    if (this.metricsEnabled) this.metrics = new RaceMetrics(r);
+    this.reflectionBudget = this.touchDisplay || opts.perf ? 0.74 : 1;
     this.level = LEVELS[opts.difficulty] ?? LEVELS[2];
     this.pitNext = opts.tire === "medium" ? "hard" : "medium";
     r.toneMapping = THREE.AgXToneMapping;
@@ -546,7 +565,7 @@ export class Race {
     this.skyHeading = (hsh % 628) / 100;
     this.updateSky();
     this.player = this.spawnCars();
-    if (this.autopilot || this.apLog) (window as unknown as { __race: Race }).__race = this;
+    if (this.autopilot || this.apLog || this.metricsEnabled) (window as unknown as { __race: Race }).__race = this;
     this.sparks = new Sparks(this.scene);
     // the crew stands at the player's own box, not the first one on the lane
     this.crew = new Crew(this.scene, this.track, TEAMS[this.player.team].primary, this.player.pitBox);
@@ -665,6 +684,13 @@ export class Race {
   }
 
   get playerSpeed() { return this.player.v; }
+  get hapticSurface() {
+    if (this.phase !== "racing" || this.player.pit === "box" || Math.abs(this.player.v) < 4) return 0;
+    const p = this.player, speed = Math.abs(p.v);
+    return Math.min(0.5, (p.bump ? 0.21 : this.offTrackNow ? 0.16 : 0)
+      + (p.bump || this.offTrackNow ? Math.min(0.18, speed / 350) : 0)
+      + Math.min(0.12, this.slip * 0.36) + (p.brake > 0.82 ? 0.04 : 0));
+  }
 
   // guest rooms: where this car is on the road, for the other browsers in the room
   netState() {
@@ -843,9 +869,12 @@ export class Race {
     }
     // Render every native animation frame, including 240 Hz displays. No deliberate frame skipping.
     const work0 = performance.now();
-    let dt = (now - this.last) / 1000;
+    let dt = Math.max(0, (now - this.last) / 1000);
     this.last = now;
-    if (dt > this.maxDt) dt = this.maxDt;
+    if (dt > this.maxDt) {
+      this.clampedPhysicsSeconds += (dt - this.maxDt) * this.timeScale;
+      dt = this.maxDt;
+    }
     dt *= this.timeScale;
     // The picture quality is judged four times a second instead of once: a corner that costs a few
     // frames used to go on dropping frames for up to a second before the resolution answered it, and
@@ -894,20 +923,23 @@ export class Race {
           // The floor stays high enough that the picture never turns grainy: the frame rate is
           // bought with fewer lines, not by dropping to a blurry 540-line image.
           const floor = this.opts.perf ? 720 : 960;
-          if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
-          // Bloom is the most expensive full-screen pass. A machine that is already failing gives
-          // it up (a smaller blur buffer first, then the whole post chain) before it loses the
-          // resolution the road's detail lives in.
-          if (this.postOn) this.post?.reduceBloomCost();
-          if (++this.postDrops >= 4) { this.postOn = false; this.post?.setEnabled(false); }
+          // Reduce only distant analytic rays first in wet scenes. Leave near reflections and the
+          // environment fallback intact. Then reduce bloom before resizing the main framebuffer.
+          if (this.wetness > 0.15 && this.reflectionBudget > 0.5) this.reflectionBudget = 0.5;
+          else if (this.postOn && this.postDrops < 2) {
+            this.postDrops++;
+            this.post?.reduceBloomCost(this.postDrops === 2);
+          } else if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
+          else if (this.postOn && ++this.postDrops >= 4) { this.postOn = false; this.post?.setEnabled(false); }
         } else if (!slowNow && this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
           // Sharpness comes back when the frames fit again, but only after a long calm spell and
           // at most once a minute: the old quick raise/lower cycle was itself a slow flicker.
-          if (++this.stableSeconds >= (this.touchDisplay ? 160 : 80) && this.lines < this.lineCap && now - this.lastQualityDrop > 45000 && now - this.lastQualityUp > 60000) {
-            this.lines = Math.min(this.lineCap, this.lines + 48);
+          const reflectionCap = this.touchDisplay || this.opts.perf ? 0.74 : 1;
+          if (++this.stableSeconds >= (this.touchDisplay ? 160 : 80) && (this.lines < this.lineCap || this.reflectionBudget < reflectionCap) && now - this.lastQualityDrop > 45000 && now - this.lastQualityUp > 60000) {
             this.stableSeconds = 0;
             this.lastQualityUp = now;
-            this.resize();
+            if (this.lines < this.lineCap) { this.lines = Math.min(this.lineCap, this.lines + 48); this.resize(); }
+            else this.reflectionBudget = reflectionCap;
           }
         } else this.stableSeconds = 0;
       }
@@ -916,7 +948,9 @@ export class Race {
     // local time keeps moving once the lights come on
     if (this.phase !== "grid") this.hour = (this.hour + (dt * CLOCK_SPEED) / 3600) % 24;
     if (Math.abs(this.hour - this.skyT) > 0.004) this.updateSky();
+    const physicsStart = this.metrics?.begin("physics");
     this.advancePhysics(dt);
+    this.metrics?.end("physics", physicsStart);
     this.haptic *= Math.exp(-dt * 5);
     this.updateFlash();
     // The page is redrawn ten times a second: every React pass is a few milliseconds of main
@@ -925,9 +959,11 @@ export class Race {
     this.renderAcc += dt;
     if (this.phase === "grid" && now - this.lastRender < 66) return;
     this.lastRender = now;
+    this.metrics?.startFrame();
     this.render(this.renderAcc);
     this.fpsN++; // Count rendered frames, not animation callbacks.
     const work = performance.now() - work0;
+    this.metrics?.finishFrame(now, work);
     this.workMs += (work - this.workMs) * 0.08;
     this.workHist.push(work);
     if (this.workHist.length > 24) this.workHist.shift();
@@ -1968,7 +2004,7 @@ export class Race {
     // Render interpolation: the screen and the fixed physics loop have independent rates.
     // Drawing the latest state directly made the car step by a whole physics slice on some frames
     // and not at all on others. Placing it between the last two states gives every screen one
-    // evenly spaced picture, and one physics step of latency (8 ms) is below what a driver feels.
+    // evenly spaced picture, with one physics step (2 ms) of interpolation latency.
     const alpha = Math.min(1, this.acc / this.stepSeconds);
     for (const c of this.cars) {
       let dp = c.psi - c.prevPsi;
@@ -1978,7 +2014,7 @@ export class Race {
       const psiR = c.prevPsi + dp * alpha;
       tr.pos(sR, dR, p);
       const r = c.rig.root;
-      r.position.set(p.x, p.y + (c.pit === "box" && c.pitT > 0.25 ? Math.min(0.07, (c.pitT - 0.25) * 0.5) : 0), p.z);
+      r.position.set(p.x, p.y, p.z);
       c.yawKick *= decay;
       const yaw = Math.atan2(p.hx, p.hz) + psiR + c.yawKick;
       r.rotation.order = "YXZ";
@@ -2016,13 +2052,11 @@ export class Race {
       c.pitch = Math.max(-0.06, Math.min(0.06, c.pitch));
       const b = c.rig.body;
       // the jacks lift the car off its wheels during a stop, and set it back down as it leaves
-      const stopProgress = c.pit === "box" ? Math.min(1, c.pitT / Math.max(0.6, c.stopTime)) : 0;
-      const stopLift = c.pit === "box"
-        ? Math.min(0.10, Math.max(0, c.pitT - 0.16) * 0.8) * Math.min(1, Math.max(0, (c.stopTime - c.pitT) * 3))
-        : 0;
+      const service = c.pit === "box" ? pitService(c.pitT, c.stopTime, c.pitFault) : null;
+      const stopLift = (service?.lift ?? 0) * 0.10;
       // for the middle of the stop the wheels are off the hubs, exactly as the tyre men lift the
       // old set away and bring the new one in; the crew animation uses the same progress window
-      const wheelsOff = c.pit === "box" && stopProgress > 0.2 && stopProgress < 0.5;
+      const wheelsOff = service?.wheelsOff ?? false;
       b.rotation.x = c.pitch;
       b.rotation.z = c.roll;
       // kerb rumble: only while actually moving, and as a slow soft rock instead of the old
@@ -2037,12 +2071,21 @@ export class Race {
       // bent wings droop toward the road; a broken one is gone
       const R = c.rig;
       R.wingL.visible = !c.broken.fl; R.wingR.visible = !c.broken.fr; R.rearWing.visible = !c.broken.rw;
+      // Front wing is serviced as one assembly. The stand-in in the crew's hands is replaced
+      // by the mounted mesh at the same instant; damage state commits only on service completion.
+      const frontService = service && (c.repair.includes("fl") || c.repair.includes("fr")) ? service : null;
+      if (frontService?.wingOff) {
+        R.wingL.visible = frontService.wingInstalled && (!c.broken.fl || c.repair.includes("fl"));
+        R.wingR.visible = frontService.wingInstalled && (!c.broken.fr || c.repair.includes("fr"));
+      }
+      const fl = frontService?.wingInstalled && c.repair.includes("fl") ? 0 : c.dmg.fl;
+      const fr = frontService?.wingInstalled && c.repair.includes("fr") ? 0 : c.dmg.fr;
       const flutter = Math.sin(this.tSec * 26 + c.idx) * Math.min(1, Math.abs(c.v) / 55) * 0.045;
       const bend = 1 - Math.exp(-dt * 18);
-      R.wingL.rotation.x = THREE.MathUtils.lerp(R.wingL.rotation.x, c.dmg.fl * 0.18 + flutter * c.dmg.fl ** 2, bend);
-      R.wingL.rotation.z = THREE.MathUtils.lerp(R.wingL.rotation.z, -c.dmg.fl * 0.16, bend);
-      R.wingR.rotation.x = THREE.MathUtils.lerp(R.wingR.rotation.x, c.dmg.fr * 0.18 - flutter * c.dmg.fr ** 2, bend);
-      R.wingR.rotation.z = THREE.MathUtils.lerp(R.wingR.rotation.z, c.dmg.fr * 0.16, bend);
+      R.wingL.rotation.x = THREE.MathUtils.lerp(R.wingL.rotation.x, fl * 0.18 + flutter * fl ** 2, bend);
+      R.wingL.rotation.z = THREE.MathUtils.lerp(R.wingL.rotation.z, -fl * 0.16, bend);
+      R.wingR.rotation.x = THREE.MathUtils.lerp(R.wingR.rotation.x, fr * 0.18 - flutter * fr ** 2, bend);
+      R.wingR.rotation.z = THREE.MathUtils.lerp(R.wingR.rotation.z, fr * 0.16, bend);
       R.rearWing.rotation.x = THREE.MathUtils.lerp(R.rearWing.rotation.x, -c.dmg.rw * 0.30 + flutter * c.dmg.rw ** 2, bend);
       R.rearWing.rotation.z = THREE.MathUtils.lerp(R.rearWing.rotation.z, c.dmg.rw * 0.10, bend);
       R.wheel.rotation.z = c.steer * 1.5;
@@ -2140,11 +2183,13 @@ export class Race {
       const shadowUpdate = r.shadowMap.needsUpdate;
       r.shadowMap.autoUpdate = false;
       r.shadowMap.needsUpdate = false;
+      const start = this.metrics?.begin("mirror");
       try {
         r.setScissorTest(false);
         r.setRenderTarget(this.mirrorRT);
         r.render(this.scene, m);
       } finally {
+        this.metrics?.end("mirror", start);
         r.setRenderTarget(target);
         r.shadowMap.autoUpdate = prevAutoUpdate;
         r.shadowMap.needsUpdate = shadowUpdate;
@@ -2153,6 +2198,7 @@ export class Race {
     }
     // The opaque mirror quad needs no clear or depth test. Never let its overlay clear the primary frame.
     const autoClear = r.autoClear;
+    const overlayStart = this.metrics?.begin("mirrorOverlay");
     try {
       r.setRenderTarget(null);
       r.autoClear = false;
@@ -2161,6 +2207,7 @@ export class Race {
       r.setViewport(x, y, mw, mh);
       r.render(this.mirrorScene, this.mirrorOrtho);
     } finally {
+      this.metrics?.end("mirrorOverlay", overlayStart);
       r.autoClear = autoClear;
       r.setRenderTarget(null);
       r.setScissorTest(false);
@@ -2195,14 +2242,11 @@ export class Race {
     this.smoke.update(dt);
     this.sparks.update(dt);
     this.debris.update(dt);
-    // 피트 크루: 정지 시간 진행도(0~1)를 넘겨 타이어가 빠지고 새 타이어가 들어가는 순서,
-    // 앞날개를 떼어 내고 새 날개를 끼우는 순서를 실제 스톱처럼 나눈다.
+    // The service clock is the same one that drives wheel and wing visibility on the car.
     const fix = this.player.repair;
     this.crew.update(
       dt,
-      this.player.pit === "box",
-      fix.length > 0,
-      this.player.pit === "box" ? Math.min(1, this.player.pitT / Math.max(0.6, this.player.stopTime)) : 0,
+      this.player.pit === "box" ? pitService(this.player.pitT, this.player.stopTime, this.player.pitFault) : null,
       fix.some((k) => k !== "rw"),
       this.player.pitFault,
     );
@@ -2306,12 +2350,13 @@ export class Race {
     this.renderer.setScissor(0, 0, W, H);
     this.renderer.setViewport(0, 0, W, H);
     this.renderer.autoClear = true;
+    setWetReflectionBudget(this.reflectionBudget);
     // Bloom + grade. The night gain follows the sky's darkness, so the floodlights and the wet
     // road bleed a little after dark and white paint stays crisp in daylight instead of haloed.
     if (this.post && this.postOn) {
       try {
         this.post.setNight(this.sky.dark);
-        this.post.render(this.scene, cam);
+        this.post.render(this.scene, cam, this.metrics);
       } catch (error) {
         this.postOn = false;
         console.warn("PostFX failed; using direct rendering", error);
@@ -2323,12 +2368,20 @@ export class Race {
         this.renderer.autoClear = true;
       }
     }
-    if (!this.post || !this.postOn) this.renderer.render(this.scene, cam);
+    if (!this.post || !this.postOn) {
+      const pass = this.renderer.shadowMap.needsUpdate ? "scene+shadow" : "scene";
+      const start = this.metrics?.begin(pass);
+      try { this.renderer.render(this.scene, cam); }
+      finally { this.metrics?.end(pass, start); }
+    }
     // The visor is ahead of the lens: it is drawn over the finished frame, never into the scene.
+    const visorStart = this.metrics?.begin("visorSubmit");
     this.visor.draw(mode === "dash", dt, this.rainRate, Math.abs(this.player.v));
+    this.metrics?.end("visorSubmit", visorStart);
     if (this.audio && shadowNow - this.lastAudioSpatial >= 1000 / 60 - 0.5) {
       this.lastAudioSpatial = shadowNow;
       cam.getWorldDirection(this.tmpLook);
+      const up = this.tmpListenerUp.set(0, 1, 0).applyQuaternion(cam.quaternion);
       // The three nearest rivals, selected in place: no filter/map/sort allocation per frame.
       const buf = this.nearBuf;
       let n = 0;
@@ -2346,12 +2399,13 @@ export class Race {
           if (d >= buf[worst].d) continue;
           slot = buf[worst];
         }
-        slot.x = o.x; slot.y = o.y; slot.z = o.z;
-        slot.speed = Math.abs(c.v); slot.throttle = Math.min(1, Math.abs(c.v) / 60); slot.d = d;
+        slot.id = c.idx; slot.x = o.x; slot.y = o.y; slot.z = o.z;
+        slot.speed = Math.abs(c.v); slot.throttle = c.throttle; slot.d = d;
       }
       this.nearOut.length = n;
       for (let k = 0; k < n; k++) this.nearOut[k] = buf[k];
-      this.audio.placeRivals(this.nearOut, cam.position.x, cam.position.y, cam.position.z, this.tmpLook.x, this.tmpLook.z);
+      this.audio.placeRivals(this.nearOut, cam.position.x, cam.position.y, cam.position.z,
+        this.tmpLook.x, this.tmpLook.y, this.tmpLook.z, up.x, up.y, up.z);
     }
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
     if (showMirror) this.renderMirror(root, fwd, refreshMirror, shadowNow);
@@ -2520,6 +2574,10 @@ export class Race {
 
   dispose() {
     this.disposed = true;
+    const debug = window as unknown as { __race?: Race };
+    if (debug.__race === this) delete debug.__race;
+    this.metrics?.dispose();
+    this.metrics = null;
     cancelAnimationFrame(this.raf);
     document.removeEventListener("visibilitychange", this.resetFrameClock);
     this.resizeObs.disconnect();

@@ -229,6 +229,7 @@ export class Visor {
   private on = 0;
   private speed = 0;
   private drops: Drop[] = [];
+  private beadBins = new Int16Array(24 * 16);
   private made = 0;
   private drawAccum = 0;
   private readonly gpuUniforms = new Float32Array(8);
@@ -499,6 +500,40 @@ export class Visor {
       if (d.y > 1.03 || d.y < -0.04 || d.x < -0.02 || d.x > 1.02) {
         d.y = sp > 0.33 ? 1.02 : -0.03; d.x = 0.04 + Math.random() * 0.92;
       }
+    }
+    if (on > 0.45) {
+      // Coalesce touching beads on the cheap mobile path. Compare only nearby cells and carry
+      // the water and momentum into one lens rather than spawning both beads again.
+      const grid = this.beadBins, drops = this.drops;
+      grid.fill(-1);
+      for (let i = 0; i < drops.length; i++) {
+        const a = drops[i];
+        const cx = Math.max(0, Math.min(23, Math.floor(a.x * 24)));
+        const cy = Math.max(0, Math.min(15, Math.floor(a.y * 16)));
+        let merged = false;
+        for (let j = Math.max(0, cy - 1); j <= Math.min(15, cy + 1) && !merged; j++) {
+          for (let k = Math.max(0, cx - 1); k <= Math.min(23, cx + 1); k++) {
+            const b = drops[grid[j * 24 + k]];
+            if (!b) continue;
+            const dx = (a.x - b.x) * W, dy = (a.y - b.y) * H;
+            if (dx * dx + dy * dy > ((a.r + b.r) * s * 0.58) ** 2) continue;
+            const weight = a.r ** 2 / (a.r ** 2 + b.r ** 2);
+            b.x += (a.x - b.x) * weight; b.y += (a.y - b.y) * weight;
+            b.r = Math.min(14, Math.hypot(a.r, b.r));
+            b.v = Math.min(0.045, Math.max(a.v, b.v) * 1.1);
+            b.tail = Math.min(21, Math.max(a.tail, b.tail) + 2);
+            a.r = 0;
+            merged = true;
+            break;
+          }
+        }
+        if (!merged) grid[cy * 24 + cx] = i;
+      }
+      let keep = 0;
+      for (const d of drops) if (d.r > 0) drops[keep++] = d;
+      drops.length = keep;
+    }
+    for (const d of this.drops) {
       const wobble = Math.sin(this.t * 0.8 + d.ph) * 0.6 * s;
       const x = d.x * W + wobble, y = d.y * H, r = d.r * s;
       const tail = d.tail * s * (0.6 + sp * 1.15) * (sp > 0.33 ? -1 : 1);

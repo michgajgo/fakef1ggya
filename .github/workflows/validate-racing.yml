@@ -1,7 +1,7 @@
 name: Validate racing game
 on:
   push:
-    branches: ["fix/cockpit-vision-frame-stability-20261205"]
+    branches: ["fix/cockpit-vision-frame-stability-20261205", "feat/fakef1-quality-upgrade"]
   pull_request:
     branches: [main]
 permissions:
