@@ -10,7 +10,11 @@ export function onAudioForeground(fn: (active: boolean) => void) {
   audioLifecycle.add(fn);
   return () => { audioLifecycle.delete(fn); };
 }
+const appleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 function clearMediaSession() {
+  // This document never owns a Now Playing session on iPadOS. Don't instantiate one
+  // even to clear it. AudioContext/AudioSession interruptions still stop game output.
+  if (appleMobile) return;
   const s = navigator.mediaSession;
   if (!s) return;
   for (const action of ["play", "pause", "stop", "seekbackward", "seekforward", "seekto", "nexttrack", "previoustrack", "skipad", "togglemicrophone", "togglecamera", "hangup"] as const)
@@ -56,7 +60,7 @@ function watchContext(ctx: AudioContext) {
   const running = () => {
     ran = true;
     played.add(ctx);
-    if (ownsControls || !mayPlay()) return;
+    if (appleMobile || ownsControls || !mayPlay()) return;
     ownsControls = true;
     // Accept pause/stop if the OS nevertheless exposes controls; never install a play handler.
     for (const a of ["pause", "stop"] as const) try { navigator.mediaSession?.setActionHandler(a, () => setSoundPaused(true)); } catch { /* optional */ }
@@ -787,6 +791,12 @@ function syncAudioLifecycle() {
   for (const listener of audioLifecycle) listener(active);
 }
 clearMediaSession(); setSessionType("ambient");
+if (appleMobile) {
+  const holdOutput = () => { if (!paused && (engines.size || clipCtx)) setSoundPaused(true, false); };
+  navigator.mediaDevices?.addEventListener?.("devicechange", holdOutput);
+  const session = (navigator as Navigator & {audioSession?: EventTarget & {state?: string}}).audioSession;
+  session?.addEventListener?.("statechange", () => { if (session.state === "interrupted") holdOutput(); });
+}
 document.addEventListener("visibilitychange", syncAudioLifecycle);
 window.addEventListener("pagehide", () => { pageActive = false; syncAudioLifecycle(); });
 window.addEventListener("pageshow", () => { pageActive = true; syncAudioLifecycle(); });

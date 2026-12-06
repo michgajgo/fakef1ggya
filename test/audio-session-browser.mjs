@@ -49,5 +49,22 @@ try {
     return [before,after,rec.aborted,navigator.audioSession.type,r.status,document.querySelectorAll('audio').length];
   });
   assert.deepEqual(mic,['play-and-record','ambient',true,'ambient','denied',0]); assert.deepEqual(errors,[]);
+  const ipad=await browser.newPage();
+  await ipad.addInitScript(()=>{
+    Object.defineProperty(navigator,'platform',{value:'MacIntel'});
+    Object.defineProperty(navigator,'maxTouchPoints',{value:5});
+    window.mediaClaims=0; window.outputs=[];
+    Object.defineProperty(navigator,'mediaSession',{get(){++mediaClaims;return undefined;}});
+    window.AudioContext=class extends AudioContext {constructor(...args){super(...args);outputs.push(this);}};
+  });
+  await ipad.goto(url); await ipad.waitForFunction(()=>outputs.some(c=>c.state==='running'));
+  const cycle=()=>ipad.evaluate(async()=>{
+    for(let i=0;i<4;i++){navigator.mediaDevices.dispatchEvent(new Event('devicechange'));window.dispatchEvent(new Event('pageshow'));}
+    await new Promise(ok=>setTimeout(ok,100)); return [outputs.every(c=>c.state==='closed'),mediaClaims];
+  });
+  assert.deepEqual(await cycle(),[true,0]);
+  await ipad.getByRole('button',{name:'배경 음악 켜기'}).click();
+  await ipad.waitForFunction(()=>outputs.some(c=>c.state==='running')); assert.deepEqual(await cycle(),[true,0]);
+  console.log('Simulated iPad reconnect: all outputs closed; zero Now Playing API accesses; manual restart passed.');
   console.log('Delayed decode, system pause, persistent mute, explicit re-enable, interruption, page lifecycle and microphone release passed (simulated OS events).');
 } finally { await browser.close(); }
