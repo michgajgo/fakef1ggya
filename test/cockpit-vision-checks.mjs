@@ -92,7 +92,7 @@ const wetShader = read("../src/game/wetshader.ts");
 const panels = read("../src/pages/racePanels.tsx");
 const postfx = read("../src/game/postfx.ts");
 assert.ok(wetShader.includes("float wsTraceEmitter") && wetShader.includes("sqrt(discriminant)"), "finite emitter ray intersection");
-assert.ok(wetShader.includes("reflect(-viewDir, surface)") && wetShader.includes("reflect(-sight, surface)"), "wet road reflects fixture and rear light rays");
+assert.ok(wetShader.includes("reflect(-wsSight, wsSurface)") && wetShader.includes("wsTraceEmitter(vWetP, wsReflect") && wetShader.includes("fixtureLight(vLampA") && wetShader.includes("fixtureLight(vLampB"), "wet road reflects fixture and rear light rays through one shared reflection");
 assert.ok(wetShader.includes("wsFilm * falloff") && wetShader.includes("float puddle = wsPuddle"), "reflection and normals use shared wetness masks");
 assert.ok(panels.includes('pl-[max(4px,env(safe-area-inset-left))]') && !panels.includes("md:pl-44"), "touch steering aligned left");
 assert.ok(audio.includes("ambiencePanners") && audio.includes('pan.panningModel = "HRTF"'), "directional rain ambience");

@@ -146,7 +146,7 @@ float wsTraceEmitter(vec3 origin, vec3 dir, vec3 center, float radius, float rou
   return smoothstep(0.0, footprint*footprint, discriminant) * radius / max(radius, footprint)
     * (1.0 - smoothstep(uRayRange * 0.65, uRayRange, t));
 }
-vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, float film, float rough, float rayFade) {
+vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, vec3 refl, float film, float rough, float rayFade) {
   vec3 ray = fixture - vWetP;
   float d2 = max(dot(ray, ray), 1.0);
   vec3 L = ray * inversesqrt(d2);
@@ -158,7 +158,7 @@ vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, float film, float ro
   float glossy = max(0.0, dot(reflect(-L, surface), viewDir));
   float specular = pow(glossy, mix(64.0, 11.0, rough));
   float traced = 0.0;
-  if (film * rayFade > 0.02) traced = wsTraceEmitter(vWetP, reflect(-viewDir, surface), fixture, 0.85, rough);
+  if (film * rayFade > 0.02) traced = wsTraceEmitter(vWetP, refl, fixture, 0.85, rough);
   // Mix the narrow emitter image into the lobe; don't add the same lamp twice at its peak.
   return vec2(max(0.0, dot(L, surface)), mix(specular, max(specular, 2.6 * traced), rayFade) * film) * attenuation;
 }`,
@@ -167,6 +167,11 @@ vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, float film, float ro
         "#include <roughnessmap_fragment>",
         /* glsl */ `#include <roughnessmap_fragment>
 float wsFilm = 0.0, wsPuddle = 0.0, wsSoak = 0.0;
+// The camera ray is the same for every wet-light calculation in this fragment: sharing it saves
+// two normalizes and a second length in the floodlight and tail-light reflection blocks.
+vec3 wsToCam = cameraPosition - vWetP;
+float wsCameraDistance = length( wsToCam );
+vec3 wsSight = wsToCam / max( wsCameraDistance, 1e-4 );
 {
   float line = 1.0 - smoothstep(0.6, 2.8, abs(vLineOffset));
   roughnessFactor = mix(roughnessFactor, 0.64, line * 0.75);
@@ -193,7 +198,7 @@ float wsFilm = 0.0, wsPuddle = 0.0, wsSoak = 0.0;
   // rough when damp, smoother under a film, a mirror where water stands; rain impacts roughen it
   roughnessFactor = mix( roughnessFactor, ${DAMP_ROUGHNESS.toFixed(2)}, soak );
   // LibreCorsa asphalt-sheen.ts @ 0b3dbd9, adapted for this track's world-space mask.
-  float lc26NdotV = abs(normalize(cameraPosition - vWetP).y);
+  float lc26NdotV = abs(wsSight.y);
   float lc26WetFresnel = pow( 1.0 - lc26NdotV, 3.0 ) * min(wet, 1.0);
   roughnessFactor = mix(roughnessFactor, ${PUDDLE_ROUGHNESS.toFixed(3)} + 0.04 * uRain,
     clamp(puddle + 0.35 * lc26WetFresnel, 0.0, 1.0));
@@ -221,32 +226,29 @@ float wsFilm = 0.0, wsPuddle = 0.0, wsSoak = 0.0;
 `,
       )
       .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
-float wsCameraDistance = length(cameraPosition - vWetP);
 float wsRayFade = 1.0 - smoothstep(uRayRange * 0.48, uRayRange, wsCameraDistance);
+vec3 wsSurface = normalize(transpose(mat3(viewMatrix)) * normal);
+vec3 wsReflect = reflect(-wsSight, wsSurface);
 if (uCircuitLights > 0.001) {
-  vec3 sight = normalize(cameraPosition - vWetP);
-  vec3 surface = normalize(transpose(mat3(viewMatrix)) * normal);
-  float fresnel = 0.025 + 0.975 * pow(1.0 - clamp(dot(surface, sight), 0.0, 1.0), 5.0);
-   vec2 lit = fixtureLight(vLampA, sight, surface, wsFilm, roughnessFactor, wsRayFade)
-            + fixtureLight(vLampB, sight, surface, wsFilm, roughnessFactor, wsRayFade);
+  float fresnel = 0.025 + 0.975 * pow(1.0 - clamp(dot(wsSurface, wsSight), 0.0, 1.0), 5.0);
+   vec2 lit = fixtureLight(vLampA, wsSight, wsSurface, wsReflect, wsFilm, roughnessFactor, wsRayFade)
+            + fixtureLight(vLampB, wsSight, wsSurface, wsReflect, wsFilm, roughnessFactor, wsRayFade);
   vec3 lampColor = uCircuitLights * vec3(1.0, 0.94, 0.83);
   reflectedLight.directDiffuse += lit.x * lampColor * diffuseColor.rgb;
   reflectedLight.directSpecular += lit.y * fresnel * lampColor;
 }
 if (uTailOn * wsFilm > 0.002 && wsCameraDistance < uRayRange) {
-  vec3 sight = normalize(cameraPosition - vWetP);
-  vec3 surface = normalize(transpose(mat3(viewMatrix)) * normal);
-  float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(surface, sight), 0.0, 1.0), 5.0);
+  float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(wsSurface, wsSight), 0.0, 1.0), 5.0);
   for (int i = 0; i < 4; i++) {
     vec3 ray = uTail[i] - vWetP;
     float r2 = dot(ray, ray);
     if (r2 > 52.0 * 52.0 || ray.y < 0.03) continue;
     float d2 = max(r2, 0.8);
     vec3 L = ray * inversesqrt(d2);
-    vec3 H = normalize(L + sight);
-    float glossy = pow(max(dot(surface, H), 0.0), 90.0);
+    vec3 H = normalize(L + wsSight);
+    float glossy = pow(max(dot(wsSurface, H), 0.0), 90.0);
     float pool = 1.0 / (1.0 + d2 * 0.45);
-    float traced = wsTraceEmitter(vWetP, reflect(-sight, surface), uTail[i], 0.13, roughnessFactor);
+    float traced = wsTraceEmitter(vWetP, wsReflect, uTail[i], 0.13, roughnessFactor);
     float falloff = (1.0 - smoothstep(36.0 * 36.0, 52.0 * 52.0, r2)) * wsRayFade;
     reflectedLight.directSpecular += vec3(1.0, 0.05, 0.02) * max(glossy * pool * 5.0, traced * 2.3)
       * uTailOn * wsFilm * falloff * (0.25 + 0.75 * fresnel);

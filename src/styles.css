@@ -484,6 +484,15 @@ textarea.lg-field {
 .lg-field:hover { border-color: rgb(255 255 255 / 0.34); }
 .lg-field:focus-visible { border-color: rgb(255 255 255 / 0.55); outline: none; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 0 0 3px rgb(255 255 255 / 0.14); }
 
+/* A live backdrop blur over the animated WebGL canvas is a per-frame offscreen pass on
+   every touch GPU, not only WebKit. The control buttons keep their translucent fill. */
+@media (pointer: coarse) {
+  .backdrop-blur, [class*="backdrop-blur"] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 /* --- iOS / iPadOS (WebKit) fallback ------------------------------------------------
    아이패드·아이폰의 WebKit 은 큰 backdrop-filter 레이어가 겹치면 GPU 메모리를 넘겨
    페이지를 흰 화면으로 그리거나 렌더 프로세스를 종료한다. 터치 기기(WebKit)에서는
@@ -492,6 +501,13 @@ textarea.lg-field {
 @supports (-webkit-touch-callout: none) {
   .lg, .lg-strong, .lg-soft, .lg-chip, .lg-btn, .lg-veil, .lg-field,
   input.lg-field, textarea.lg-field {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  /* The touch driving controls use the Tailwind backdrop-blur utility rather than .lg-btn.
+     A live blur over the WebGL canvas is a per-frame offscreen pass on a tablet, so the
+     buttons keep their translucent fill but drop the filter with the rest of the glass. */
+  .backdrop-blur, [class*="backdrop-blur"] {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }

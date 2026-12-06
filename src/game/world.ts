@@ -1571,9 +1571,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
             a0 += 0.34 * exp( -pow( ( t - 0.9 ) / 0.14, 2.0 ) );
             a0 *= 1.0 - smoothstep( 0.93, 1.0, t );
             float dist = distance( vWorld, ro );
-            // cheap turbulence: drizzle and dust drifting down through the cone
+            // cheap turbulence: drizzle and dust drifting down through the cone. The wide haze
+            // shell covers most of the beam's pixels but carries only a 0.16 weight, where the
+            // drifting detail is invisible; only the narrow core pays for the value noise. The
+            // cone, its gradients and its contribution are otherwise unchanged.
             float turb = 1.0;
-            if ( dist < 420.0 ) {
+            if ( dist < 420.0 && vLayer > 0.5 ) {
               float drift = uTime * ( 0.05 + 0.06 * uRain );
               vec2 q = vWorld.xz * 0.5 + vec2( vSeed * 19.0 );
               float n1 = n2( q + vec2( drift * 0.7, -drift ) );
