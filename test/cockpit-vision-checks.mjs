@@ -24,7 +24,10 @@ const top=screenY(wy+0.10), bottom=screenY(wy-0.10);
 assert.ok(top>0.32 && top<0.75 && bottom<1.02, "wheel stays in lower view at neutral steering");
 assert.ok(vision.includes("m.t !== this.sentAt"), "stale worker results rejected");
 assert.ok(vision.includes("poseInterval"), "pose budget separated from hand tracking");
-console.log("cockpit framing static regression passed", {top,bottom});
+const haloTopY=1.22-y, haloTopZ=0.94-z;
+const haloScreen=0.5-(haloTopY*Math.cos(pitch)-haloTopZ*Math.sin(pitch))/(2*(haloTopY*Math.sin(pitch)+haloTopZ*Math.cos(pitch))*tan);
+assert.ok(haloScreen>0 && haloScreen<0.25 && model.includes("V(0,1.22,0.94)"), "upper 3D halo projects into top quarter of dash view");
+console.log("cockpit framing static regression passed", {top,bottom,haloScreen});
 
 // Native 240 Hz scheduling regression. This verifies code policy, not GPU throughput.
 assert.ok(!engine.includes("paceN"), "no every-other-frame cap");
@@ -103,7 +106,7 @@ assert.ok(world.includes("sun.castShadow = false") && !world.includes("Barrier c
 assert.ok(world.includes("gridCache.maxWall + margin"), "scenery clearance checks neighboring chunks");
 assert.ok(postfx.includes("pw === this.pixelWidth && ph === this.pixelHeight"), "unchanged HDR buffers not resized");
 assert.ok(postfx.includes("new SMAAPass()") && postfx.indexOf("\"aa\"") < postfx.indexOf("\"grade\");"), "HDR path antialiased before the grade");
-assert.ok(engine.includes("this.touchDisplay ? 1.6 : 2.5") && engine.includes("2_764_800"), "high-density desktop support with mobile budget");
+assert.ok(engine.includes("this.touchDisplay ? 1.6 : 2.5") && engine.includes("1_920_000"), "high-density desktop support with mobile budget");
 console.log("wet-road rays, spatial audio, touch controls, chunk and shadow checks passed");
 
 // Foreground-only audio regressions. These guard source policy; iPad hardware verification is separate.
@@ -125,7 +128,7 @@ const phonePage = read("../src/pages/Controller.tsx");
 const entry = read("../src/main.tsx");
 assert.ok(phoneWheel.includes("iceServers: []") && phoneWheel.includes('a[7] !== "host"'), "direct fast path uses local candidates");
 assert.ok(phoneWheel.includes("queueQoSZero: false") && phoneWheel.includes("relayBusy") && phoneWheel.includes("1000/60") && phoneWheel.includes("1000/120"), "encrypted relay fallback with bounded newest-only sends");
-assert.ok(phoneWheel.includes("offset-this.clockOffset>250") && phoneWheel.includes("p.seq<=this.received"), "reject delayed and replayed controller input");
+assert.ok(phoneWheel.includes("offset-floor>250") && phoneWheel.includes("p.seq<=this.received"), "reject delayed and replayed controller input");
 assert.ok(phoneWheel.includes("AES-GCM") && phoneWheel.includes("ECDH") && phoneWheel.includes("HKDF") && phoneWheel.includes("if(!this.approved)return"), "ephemeral key and explicit verification protect short-code pairing");
 assert.ok(phoneWheel.includes("ordered: false, maxRetransmits: 0") && phoneWheel.includes("ch.bufferedAmount < 2048"), "avoid stale input backlog");
 assert.ok(phoneWheel.includes("now - this.lastPacket < 250") && racePage.includes("r.input.brake = 0.55"), "stale controller cuts throttle and slows car");
@@ -147,6 +150,6 @@ assert.ok(phoneWheel.includes('slice(0, 6)') && phonePage.includes("maxLength={6
 assert.ok(phoneWheel.includes("for(const url of brokers)") && phoneWheel.includes("this.subscribed") && phoneWheel.includes("api.sondahub.com/mqtt"), "parallel discovery with a port-443 relay option");
 assert.ok(racePage.includes("phoneRef.current?.approve()") && phonePage.includes("p.onVerify = setVerify"), "explicit matching verification on the two screens");
 
-assert.ok(phonePage.includes("event-driven, no wait") && phonePage.includes("delta > 0.035 ? 1") && phonePage.includes("now - g.since < 90"), "low latency gyro and stable first calibration");
+assert.ok(phonePage.includes("event-driven, no wait") && phonePage.includes("delta > 0.035 ? 1") && phonePage.includes("applyAngle(0, now)") && phonePage.includes("devicemotion"), "low latency gyro and stable first calibration");
 assert.ok(racePage.includes("r.input.auto = p.brake < 0.05 && p.throttle < 0.05") && engine.includes("this.input.fastSteer ? 105"), "phone automatic throttle and quicker steering only in phone mode");
 assert.ok(phonePage.includes("navigator.vibrate") && racePage.includes("peer?.haptic(impact * intensity, true)") && phoneWheel.includes("receivedVibration"), "collision feedback reaches phone with replay guard");
