@@ -569,8 +569,6 @@ function sharedMat() {
 
 const lum = (hex: string) => { const c = new THREE.Color(hex); return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; };
 
-// A soft elliptical contact shadow, drawn once and shared by every car. The game has no shadow
-// maps for speed, so without this the cars float a little above the tarmac.
 // The soft red bloom round the rain light, drawn once and shared by every car. It is what makes
 // the light read from a long way back, and through the spray a wet race throws up.
 let glowTex: THREE.CanvasTexture | null = null;
@@ -590,23 +588,6 @@ function rearGlowTexture(): THREE.CanvasTexture {
   glowTex = new THREE.CanvasTexture(cv);
   glowTex.colorSpace = THREE.SRGBColorSpace;
   return glowTex;
-}
-
-let shadowTex: THREE.CanvasTexture | null = null;
-function contactShadowTexture() {
-  if (shadowTex) return shadowTex;
-  const S = 256, cv = document.createElement("canvas");
-  cv.width = cv.height = S;
-  const g = cv.getContext("2d")!;
-  const grd = g.createRadialGradient(S / 2, S / 2, S * 0.06, S / 2, S / 2, S * 0.5);
-  grd.addColorStop(0, "rgba(0,0,0,0.9)");
-  grd.addColorStop(0.45, "rgba(0,0,0,0.62)");
-  grd.addColorStop(0.78, "rgba(0,0,0,0.2)");
-  grd.addColorStop(1, "rgba(0,0,0,0)");
-  g.fillStyle = grd;
-  g.fillRect(0, 0, S, S);
-  shadowTex = new THREE.CanvasTexture(cv);
-  return shadowTex;
 }
 
 function textTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) {
@@ -892,16 +873,9 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const body = new THREE.Group();
   root.add(body);
   const casters: THREE.Mesh[] = [];
-  // contact shadow on the road, under the sprung body so it stays flat when the car rolls
-  const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.55, 5.7),
-    // the real shadow map now supplies the directional shade; this soft patch only keeps the car
-    // planted on the tarmac where the map is too coarse or the sun is behind the body
-    new THREE.MeshBasicMaterial({ map: contactShadowTexture(), color: 0x000000, transparent: true, opacity: 0.38, depthWrite: false }),
-  );
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.012;
-  shadow.renderOrder = 1;
+  // Keep the rig field for compatibility, but do not create a shadow plane or texture.
+  const shadow = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ visible: false }));
+  shadow.visible = false;
   root.add(shadow);
   const add = (parent: THREE.Object3D, geo: G, mat: THREE.Material, shadow = true) => {
     const mesh = new THREE.Mesh(geo, mat);

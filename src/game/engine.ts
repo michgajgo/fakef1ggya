@@ -379,11 +379,6 @@ export class Race {
   // smoothed milliseconds of work per frame (physics + render), which is what the picture quality
   // is chosen from: it does not care whether the screen runs at 30 or 144 Hz
   private workMs = 8;
-  // soft shadow maps: 1536 lines over the stretch of road around the car. One downgrade to 1024
-  // is allowed if the machine cannot hold its frame rate; the program is never rebuilt for it.
-  private shadowSize = 2048;
-  private shadowAt = -Infinity;
-  private shadowSlowT = 0;
   // the orbit test camera's options are read once, not rebuilt from the query every frame
   private orbitNear = /orbit=near/.test(location.search);
   private orbitAng = new URLSearchParams(location.search).get("ang");
@@ -457,7 +452,6 @@ export class Race {
     this.contextLost = false;
     if (this.metricsEnabled) this.metrics = new RaceMetrics(this.renderer);
     this.mirrorTime = -Infinity;
-    this.shadowAt = -Infinity;
     this.resetFrameClock();
     this.resize();
   };
@@ -517,17 +511,15 @@ export class Race {
     this.pitNext = opts.tire === "medium" ? "hard" : "medium";
     r.toneMapping = THREE.AgXToneMapping;
     r.outputColorSpace = THREE.SRGBColorSpace;
-    // Soft PCF shadows: the light covers only the section of road around the player (see world.ts),
-    // so the pass is a fraction of what a whole-circuit shadow camera would cost.
-    r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Performance-first: no dynamic shadow passes, including the rear-view mirror.
+    r.shadowMap.enabled = false;
+    r.shadowMap.autoUpdate = false;
+    r.shadowMap.needsUpdate = false;
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
     const supportsHdr = r.extensions.has("EXT_color_buffer_float") || r.extensions.has("EXT_color_buffer_half_float");
     this.env = supportsHdr ? new SkyEnv(r, this.scene) : null;
     // Bloom plus the colour grade. A touch screen already runs at two device pixels per point,
     // so it gets the grade and a cheaper bloom buffer instead of extra multisamples.
-    // Retain desktop HQ maps; avoid a 9M-texel shadow target on mobile tile GPUs.
-    this.shadowSize = opts.perf ? 1024 : this.touchDisplay ? 2048 : 3072;
     // A desktop GPU antialiases the small mirror picture too, so the cars behind do not shimmer in it.
     this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false, samples: this.touchDisplay ? 0 : 4 });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
@@ -542,7 +534,6 @@ export class Race {
     // the fog chunk must be replaced before the first material compiles
     installVolumetricFog();
     this.world = buildWorld(this.scene, this.track, r);
-    this.world.setShadowSize(this.shadowSize);
     // HDR bloom and grade: the bright things in an HDR scene (lamps, glints, the wet road) bleed
     // into their neighbours the way a camera lens does, and the grade puts the contrast back that
     // the tone map flattens. A phone-class GPU gets no extra multisampling here.
@@ -906,14 +897,6 @@ export class Race {
       // Adapt to native refresh up to 240 Hz (4.17 ms budget) without synthesizing frames.
       const budget = Math.max(1000 / 240, Math.min(1000 / 60, this.refreshMs));
       const target = 1000 / budget;
-      // A machine that stays under its frame rate gives up shadow resolution before it gives up
-      // shadows: the map is reallocated once at 1024 and every material keeps its program.
-      if (this.phase !== "grid" && this.fps < target * 0.82) {
-        if ((this.shadowSlowT += 0.25) > 1.5 && this.shadowSize > 1024) {
-          this.shadowSize = 1024;
-          this.world.setShadowSize(this.shadowSize);
-        }
-      } else this.shadowSlowT = Math.max(0, this.shadowSlowT - 0.25);
       if (this.phase !== "grid") {
         // A dip has to last to count: one slow quarter second is a corner, a shader compile or a
         // texture upload, not a machine that cannot hold the frame rate. The reading is the
@@ -2044,13 +2027,6 @@ export class Race {
           if (lod.far.visible !== far) { lod.far.visible = far; lod.near.visible = !far; }
         }
       }
-      // Real shadows for the cars around the camera, contact shadows for the rest: a rival
-      // forty metres back is a few pixels in the map and a full set of draws every frame.
-      {
-        const casts = c.player || camDistance2 < 40 * 40;
-        const first = c.rig.casters[0];
-        if (first && first.castShadow !== casts) for (const o of c.rig.casters) o.castShadow = casts;
-      }
       // body on springs: dives under braking, squats on power, leans in corners, rocks after a hit
       const tRoll = c.steer * Math.min(1, c.v / 50) * 0.016;
       const tPitch = Math.max(-0.010, Math.min(0.013, -c.aLong * 0.00040));
@@ -2209,10 +2185,6 @@ export class Race {
       const target = r.getRenderTarget();
       const scissor = r.getScissorTest();
       // Adapted from LibreCorsa virtual-mirror.ts @ 0b3dbd9 (public/licenses/LibreCorsa-MIT.txt).
-      const prevAutoUpdate = r.shadowMap.autoUpdate;
-      const shadowUpdate = r.shadowMap.needsUpdate;
-      r.shadowMap.autoUpdate = false;
-      r.shadowMap.needsUpdate = false;
       const start = this.metrics?.begin("mirror");
       try {
         r.setScissorTest(false);
@@ -2221,8 +2193,6 @@ export class Race {
       } finally {
         this.metrics?.end("mirror", start);
         r.setRenderTarget(target);
-        r.shadowMap.autoUpdate = prevAutoUpdate;
-        r.shadowMap.needsUpdate = shadowUpdate;
         r.setScissorTest(scissor);
       }
     }
@@ -2355,10 +2325,7 @@ export class Race {
     this.world.setPitDoor(this.pitBay, 1);
     // the yellow racing line on the tarmac belongs to the time trial: one visibility flag, no cost
     this.world.guide.visible = this.tt;
-    // a strike lifts the exposure for a few frames, so the light reaches the car, the barriers
-    // and the rear-view mirror too, not only the sky
     this.renderer.toneMappingExposure = this.sky.exposure;
-    // The mirror uses the main view's shadow map. Only the primary render refreshes it.
     // Count scheduled renders rather than raw RAF callbacks (which may be skipped at 144 Hz).
     // Spend the frame budget on the primary view first; cached auxiliary passes do not lower
     // main-view resolution, remove lighting, or change simulation/input timing.
@@ -2366,18 +2333,10 @@ export class Race {
     const pressured = this.slowT >= 0.75 || this.workMs > 1000 / displayHz * 0.92;
     const severe = this.phase !== "grid" && this.fps > 0 && this.fps < displayHz * 0.65;
     const highRefresh = displayHz >= 165;
-    const shadowHz = severe ? 20 : highRefresh && pressured ? 24 : this.touchDisplay || this.opts.perf || pressured ? 30 : 45;
     const shadowNow = performance.now();
-    this.renderer.shadowMap.autoUpdate = false;
     const showMirror = hasMirror(mode);
     const mirrorHz = severe ? 10 : highRefresh && pressured ? 12 : pressured || this.opts.perf ? 15 : this.touchDisplay ? 18 : 24;
     const refreshMirror = showMirror && shadowNow - this.mirrorTime >= 1000 / mirrorHz - 0.5;
-    const shadowAge = shadowNow - this.shadowAt;
-    const shadowInterval = 1000 / shadowHz;
-    if (shadowAge >= shadowInterval - 0.5 && (!refreshMirror || shadowAge >= shadowInterval * 2)) {
-      this.renderer.shadowMap.needsUpdate = true;
-      this.shadowAt = shadowNow;
-    }
     // Start every frame from a known, primary-render-ready canvas state. Mirror and post passes
     // borrow the viewport/scissor/render-target during the frame; if the previous frame ended with
     // a borrowed state still in place the next primary draw can paint only a small rectangle or a
@@ -2410,7 +2369,7 @@ export class Race {
       }
     }
     if (!this.post || !this.postOn) {
-      const pass = this.renderer.shadowMap.needsUpdate ? "scene+shadow" : "scene";
+      const pass = "scene";
       const start = this.metrics?.begin(pass);
       try { this.renderer.render(this.scene, cam); }
       finally { this.metrics?.end(pass, start); }

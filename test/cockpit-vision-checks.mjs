@@ -97,7 +97,8 @@ assert.ok(panels.includes('pl-[max(4px,env(safe-area-inset-left))]') && !panels.
 assert.ok(audio.includes("ambiencePanners") && audio.includes('pan.panningModel = "HRTF"'), "directional rain ambience");
 assert.ok(engine.includes("shadowNow - this.lastAudioSpatial >= 1000 / 60"), "spatial scene sampling independent of 240 Hz rendering");
 assert.ok(world.includes("City facade cell") && world.includes("City roof cell"), "bounded city scenery chunks");
-assert.ok(world.includes("Math.round(sx / texel)") && world.includes("shadowFocus"), "light-space shadow stabilization");
+assert.ok(engine.includes("r.shadowMap.enabled = false") && engine.includes("r.shadowMap.autoUpdate = false") && !engine.includes("shadowMap.needsUpdate = true"), "dynamic shadows remain disabled");
+assert.ok(world.includes("sun.castShadow = false") && !world.includes("Barrier contact AO") && !world.includes("shadowFocus"), "no sun shadow pass or wall contact shadow");
 assert.ok(world.includes("gridCache.maxWall + margin"), "scenery clearance checks neighboring chunks");
 assert.ok(postfx.includes("pw === this.pixelWidth && ph === this.pixelHeight"), "unchanged HDR buffers not resized");
 assert.ok(postfx.includes("new SMAAPass()") && postfx.indexOf("\"aa\"") < postfx.indexOf("\"grade\");"), "HDR path antialiased before the grade");
@@ -137,3 +138,6 @@ assert.ok(engine.includes("One ordered neighbour pass") && engine.includes("riva
 assert.ok(world.includes("fanClock >= 1 / 15") && world.includes("instanceMatrix.addUpdateRange"), "bounded crowd update traffic");
 assert.ok(engine.includes("this.fps < target * 0.65 ? 0.75 : 1.5"), "earlier adaptive quality response");
 console.log("cross-network wheel, quiet rain, and adaptive race performance checks passed");
+
+assert.ok(model.includes("shadow.visible = false") && !model.includes("contactShadowTexture"), "vehicle contact shadows are not rendered");
+assert.ok(!engine.includes("setShadowSize(") && !engine.includes("shadowHz"), "no adaptive shadow allocation or update scheduler");
