@@ -107,11 +107,11 @@ console.log("wet-road rays, spatial audio, touch controls, chunk and shadow chec
 // Foreground-only audio regressions. These guard source policy; iPad hardware verification is separate.
 const voice = read("../src/game/voice.ts");
 assert.ok(audio.includes('document.visibilityState === "visible"') && audio.includes('window.addEventListener("pagehide"'), "audio follows visibility and page lifetime");
-assert.ok(!audio.includes("ctx.onstatechange = () =>"), "no automatic resurrection of suspended audio");
+assert.ok(!audio.includes('setSessionType("playback")'), "game does not claim long-form media playback");
 assert.ok(audio.includes("this.master.gain.setValueAtTime(0, t)") && audio.includes("this.ctx.suspend()"), "background immediately silences and suspends engine");
-assert.ok(audio.includes("if (!buf || epoch !== musicEpoch || !musicWanted || !audioForeground()) return;"), "late music play cannot restart hidden page");
-assert.ok(audio.includes("void clipCtx.suspend()") && audio.includes("stopRadioAudio();") && !audio.includes("new Audio("), "background stops clips without animation frames");
-assert.ok(audio.includes('navigator.mediaSession.playbackState = "none"'), "clear media session on background");
+assert.ok(audio.includes("epoch !== musicEpoch") && audio.includes("ctx !== clipCtx"), "late decode cannot restart a disposed context");
+assert.ok(audio.includes("releaseClips()") && audio.includes("stopRadioAudio();") && !audio.includes("new Audio("), "background stops clips without animation frames");
+assert.ok(audio.includes('s.setPositionState()') && audio.includes('s.metadata = null'), "clear media session on background");
 assert.ok(engine.includes("if (!audioForeground()) { this.last = this.previousRaf = now; return; }") && !engine.includes("this.audio.ctx.resume()"), "background racing cannot resume or create sound events");
 assert.ok(voice.includes("if (!this.want || !audioForeground()) return;"), "background mic cannot reopen itself");
 assert.ok(racePage.includes("onAudioForeground(active =>") && racePage.includes("radio.stop();\n        keys.current = {};"), "race stops mic and held controls on lock");

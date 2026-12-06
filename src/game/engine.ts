@@ -5,7 +5,7 @@ import { GRAVITY, RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, acc
 import { CLOCK_SPEED, WEATHER, applyWeather, fmtClock, makeSky, randomMist, skyAt, type Weather } from "./sky";
 import { buildCar, drawDisplay, type CarRig } from "./carModel";
 import { buildWorld, type World } from "./world";
-import { EngineAudio, audioForeground } from "./audio";
+import { EngineAudio, audioForeground, soundPaused, exitRaceAudio } from "./audio";
 import { TIRES, tireGrip, tireTempGrip, wetBalance, type Compound } from "./tires";
 import { Visor } from "./visor";
 import { LEVELS, type Level } from "./settings";
@@ -132,7 +132,18 @@ type Car = {
   prevS: number; prevD: number; prevPsi: number;
   // body heave on its suspension spring: it settles after a kerb or a hit instead of snapping
   heave: number; heaveV: number;
+  // 0 on tarmac .. 1 fully on grass or gravel; roughPh runs the jolts at a rate the eye can read
+  rough: number; roughPh: number;
 };
+
+// smooth 1D value noise in -1..1 for the grass ride: lumps of uneven size, never periodic
+function lumpHash(n: number) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; }
+export function groundLump(x: number) {
+  const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
+  const a = lumpHash(i), b = lumpHash(i + 1);
+  const i2 = Math.floor(x * 2.3), f2 = x * 2.3 - i2, u2 = f2 * f2 * (3 - 2 * f2);
+  return (a + (b - a) * u) * 0.72 + (lumpHash(i2 + 57) + (lumpHash(i2 + 58) - lumpHash(i2 + 57)) * u2) * 0.28;
+}
 
 export type PitHud = { state: Car["pit"]; requested: boolean; next: Compound; timer: number; stop: number; repair: Part[]; limiter: boolean };
 
@@ -618,7 +629,7 @@ export class Race {
       const c: Car = {
         idx: slot, code: drv.code, name: drv.name, team, seat: seatOf(drv), player: isPlayer,
         s: s0, d: d0, v: 0, psi: 0, steer: 0, throttle: 0, brake: 0, drs: false,
-        prevS: s0, prevD: d0, prevPsi: 0, heave: 0, heaveV: 0,
+        prevS: s0, prevD: d0, prevPsi: 0, heave: 0, heaveV: 0, rough: 0, roughPh: 0,
         style: (["attack", "defend", "balanced"] as const)[drv.num % 3], moveUntil: 0, nextDefense: 0,
         pace: isPlayer ? this.track.vProfile : this.track.paceProfile(skills[ai]), laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), targetV: 0, latV: 0, react: 0.15 + Math.random() * 0.35,
         lapStart: 0, lastLap: 0, bestLap: Infinity, laps: 0, sectorStart: 0, sector: 0, sectors: ["none", "none", "none"], bestSectors: [Infinity, Infinity, Infinity], sectorTimes: [0, 0, 0],
@@ -688,7 +699,7 @@ export class Race {
   get hapticSurface() {
     if (this.phase !== "racing" || this.player.pit === "box" || Math.abs(this.player.v) < 4) return 0;
     const p = this.player, speed = Math.abs(p.v);
-    return Math.min(0.5, (p.bump ? 0.21 : this.offTrackNow ? 0.16 : 0)
+    return Math.min(0.5, (p.bump ? 0.21 : this.offTrackNow ? 0.16 + p.rough * 0.08 : 0)
       + (p.bump || this.offTrackNow ? Math.min(0.18, speed / 350) : 0)
       + Math.min(0.12, this.slip * 0.36) + (p.brake > 0.82 ? 0.04 : 0));
   }
@@ -734,8 +745,9 @@ export class Race {
   }
 
   enableAudio() {
+    if (this.disposed || this.phase === "finished" || !audioForeground() || soundPaused()) return;
     if (!this.audio) {
-      this.audio = new EngineAudio();
+      this.audio = new EngineAudio(() => { this.audio = null; });
       this.audio.setRain(this.rainRate);
       // the grid used to be silent until the lights: start the car as soon as sound is unlocked
       this.audio.startup();
@@ -765,6 +777,7 @@ export class Race {
     if (!this.practice || this.phase !== "racing") return;
     this.player.finished = this.raceTime || 0.01;
     this.phase = "finished";
+    exitRaceAudio();
   }
 
   setCamera(mode: CamMode) {
@@ -1369,7 +1382,7 @@ export class Race {
         c.steer = 0;
         c.kYaw = 0;
         c.vd = 0;
-        c.bump = 0;
+        c.bump = 0; c.rough = 0;
         c.d = Math.max(-hw + 1.5, Math.min(hw - 1.5, c.d));
         c.laneOff = c.d - tr.sample(tr.raceD, c.s);
         c.prevS = c.s;
@@ -1423,7 +1436,7 @@ export class Race {
       c.psi = 0;
       c.steer = 0;
       c.vd = 0;
-      c.bump = 0;
+      c.bump = 0; c.rough = 0;
     } else {
       const dDot = dt > 1e-6 ? (c.d - c.dPrev) / dt : 0;
       const wantPsi = Math.atan2(dDot, Math.max(c.v, 16));
@@ -1434,7 +1447,7 @@ export class Race {
       c.psi = Math.max(-0.16, Math.min(0.16, c.psi)) * taper;
       c.steer = Math.max(-0.2, Math.min(0.2, -tr.sample(tr.raceK, c.s + 8) * 9 - c.psi * 1.05));
       c.vd = 0;
-      c.bump = 0;
+      c.bump = 0; c.rough = 0;
     }
   }
 
@@ -1679,6 +1692,10 @@ export class Race {
     // gets a small shake from it (see render)
     const rimEdge = Math.abs(c.d) - edge;
     c.bump = rimEdge > -0.15 && rimEdge < 1.5 ? 1 : 0;
+    // grass and gravel: the wheels come off the kerb onto uneven ground. Eased in over the
+    // first metre past the strip so a wheel dropping off reads as one jolt, not a switch.
+    const roughT = tr.meta.street ? 0 : Math.max(0, Math.min(1, (rimEdge - 0.6) / 1.0));
+    c.rough += (roughT - c.rough) * Math.min(1, dt * 12);
   }
 
   private humanSteer(c: Car, dt: number) {
@@ -1989,6 +2006,7 @@ export class Race {
 
   private finish() {
     this.phase = "finished";
+    exitRaceAudio();
     this.say("체커기!");
   }
 
@@ -2056,7 +2074,22 @@ export class Race {
       // the body heave follows the kerb rumble on the same substeps as the other springs: an
       // explicit spring integrated with a whole long frame would ring, not settle
       const rumble = c.bump ? Math.min(1, Math.abs(c.v) / 45) : 0;
-      const tHeave = rumble ? Math.sin(this.tSec * 21 + c.idx * 1.7) * 0.008 : 0;
+      let tHeave = rumble ? Math.sin(this.tSec * 21 + c.idx * 1.7) * 0.008 : 0;
+      // Grass: uneven ground under the tyres. The jolt rate rises with speed but stays below
+      // ~14 Hz so it reads as a ride over lumps at 60 fps, not as a shimmer, and a lump every
+      // so often kicks the body spring so it bounces and settles.
+      const roughAmp = c.rough * Math.min(1, Math.abs(c.v) / 26);
+      let roughY = 0, roughRoll = 0, roughPitch = 0;
+      if (roughAmp > 0.01) {
+        c.roughPh += dt * (3.5 + 9 * Math.min(1, Math.abs(c.v) / 60));
+        const ph = c.roughPh + c.idx * 13.1;
+        roughY = groundLump(ph) * 0.016 * roughAmp;
+        roughRoll = groundLump(ph * 0.83 + 41.7) * 0.014 * roughAmp;
+        roughPitch = groundLump(ph * 0.61 + 7.3) * 0.006 * roughAmp;
+        tHeave += roughY * 0.6;
+        const lump = groundLump(ph * 0.37 + 91.2);
+        if (lump > 0.72) c.heaveV += (lump - 0.72) * 2.4 * roughAmp * dt * 60;
+      }
       for (let k = 0; k < sub; k++) {
         c.rollV += (150 * (tRoll - c.roll) - 34 * c.rollV) * h; c.roll += c.rollV * h;
         c.pitchV += (190 * (tPitch - c.pitch) - 26 * c.pitchV) * h; c.pitch += c.pitchV * h;
@@ -2071,14 +2104,14 @@ export class Race {
       // for the middle of the stop the wheels are off the hubs, exactly as the tyre men lift the
       // old set away and bring the new one in; the crew animation uses the same progress window
       const wheelsOff = service?.wheelsOff ?? false;
-      b.rotation.x = c.pitch;
-      b.rotation.z = c.roll;
+      b.rotation.x = c.pitch + roughPitch;
+      b.rotation.z = c.roll + roughRoll;
       // kerb rumble: only while actually moving, and as a slow soft rock instead of the old
       // 52 rad/s buzz that made every car twitch even when it was standing still
       // Suspension: the sprung body rides on its own spring, so a kerb or a hit makes it heave
       // and settle instead of snapping to a new height.
       c.heave = Math.max(-0.035, Math.min(0.035, c.heave));
-      b.position.y = c.heave + stopLift;
+      b.position.y = c.heave + roughY + stopLift;
       c.wheelRot += (c.v * dt) / 0.36;
       for (const w of c.rig.wheels) { w.visible = !wheelsOff; w.rotation.x = c.wheelRot; }
       for (const s of c.rig.steer) s.rotation.y = -c.steer * 0.3;
@@ -2247,7 +2280,8 @@ export class Race {
     const cam = this.camera;
     this.shake *= Math.exp(-dt * 4);
     // the old constant speed term kept the whole view buzzing; it is now a fraction of that
-    const sh = this.shake + (p.bump && Math.abs(p.v) > 2 ? 0.008 : 0);
+    const roughCam = p.rough * Math.min(1, Math.abs(p.v) / 26);
+    const sh = this.shake + (p.bump && Math.abs(p.v) > 2 ? 0.008 : 0) + roughCam * 0.05;
     // smooth shake (layered sines) instead of per-frame random jumps
     const t = this.tSec;
     const jitter = this.tmpJitter.set(
@@ -2297,6 +2331,14 @@ export class Race {
       const [x, y, z, aimHeight, ahead, fov] = onboardMounts[mode as keyof typeof onboardMounts];
       cam.position.copy(root.localToWorld(this.tmpEye.set(x, y, z)));
       cam.lookAt(root.localToWorld(this.tmpLook.set(x, aimHeight, ahead)));
+      // onboard cameras ride on the chassis, not the sprung body, so the grass lumps are
+      // passed to them directly: a small vertical jolt and a nod, never a sideways whip
+      if (roughCam > 0.01) {
+        const ph = p.roughPh + p.idx * 13.1;
+        cam.position.y += groundLump(ph) * 0.022 * roughCam;
+        cam.rotateX(groundLump(ph * 0.61 + 7.3) * 0.006 * roughCam);
+        cam.rotateZ(groundLump(ph * 0.83 + 41.7) * 0.005 * roughCam);
+      }
       cam.near = 0.025;
       // Preserve horizontal cockpit framing on narrow screens without affecting T-cam.
       const dashFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.max(1, 1.35 / Math.max(0.1, cam.aspect))));
@@ -2438,7 +2480,7 @@ export class Race {
     if (this.phase !== "racing" && this.phase !== "finished") this.rpm = 4200 + this.input.throttle * 6000;
     if (this.reversing) this.rpm = 4200 + (v / 5.5) * 4000;
     const crowd = Math.max(0, 1 - Math.abs(((p.s % tr.length) + tr.length) % tr.length - tr.length) / 400);
-    this.audio?.update(this.rpm, this.phase === "racing" ? p.throttle : this.input.throttle * 0.6, v, this.slip + (p.bump ? 0.15 : 0), crowd, p.brake, this.wetness);
+    this.audio?.update(this.rpm, this.phase === "racing" ? p.throttle : this.input.throttle * 0.6, v, this.slip + (p.bump ? 0.15 : 0) + p.rough * Math.min(1, Math.abs(p.v) / 30) * 0.22, crowd, p.brake, this.wetness);
   }
 
   private drawMini() {
@@ -2621,6 +2663,6 @@ export class Race {
     (this.mirrorQuad?.material as THREE.Material | undefined)?.dispose();
     this.mirrorQuad?.geometry.dispose();
     this.renderer.dispose();
-    this.audio?.close();
+    exitRaceAudio();
   }
 }

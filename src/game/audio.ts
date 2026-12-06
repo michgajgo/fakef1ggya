@@ -11,25 +11,59 @@ export function onAudioForeground(fn: (active: boolean) => void) {
   return () => { audioLifecycle.delete(fn); };
 }
 function clearMediaSession() {
-  try { if ("mediaSession" in navigator) {
-    navigator.mediaSession.playbackState = "none";
-    navigator.mediaSession.metadata = null;
-  } } catch { /* optional browser API */ }
+  const s = navigator.mediaSession;
+  if (!s) return;
+  for (const action of ["play", "pause", "stop", "seekbackward", "seekforward", "seekto", "nexttrack", "previoustrack", "skipad", "togglemicrophone", "togglecamera", "hangup"] as const)
+    try { s.setActionHandler(action as MediaSessionAction, null); } catch { /* unsupported action */ }
+  try { s.setPositionState(); } catch { /* optional */ }
+  try { s.metadata = null; } catch { /* optional */ }
+  try { s.playbackState = "none"; } catch { /* optional */ }
 }
-// iPhone/iPad: Web Audio follows the ring/silent switch (and the iPad's silent mode) unless the
-// page's audio session is "playback" (Safari 17+), so ask for playback
-// while the car runs; the radio switches to play-and-record only while the microphone is open.
+// Ambient game audio mixes with other apps and respects the device's silent setting.
 let micOpen = false;
-const routeListeners = new Set<() => void>();
-function setSessionType(type: "play-and-record" | "playback") {
+function setSessionType(type: "play-and-record" | "ambient") {
   const s = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
   if (s && s.type !== type) try { s.type = type; } catch { /* not allowed here */ }
 }
 // called by the team radio when the microphone opens and closes
-export function audioSession(type: "play-and-record" | "playback") {
+export function audioSession(type: "play-and-record" | "ambient") {
   micOpen = type === "play-and-record";
   setSessionType(type);
-  if (!micOpen) for (const fn of routeListeners) fn();
+}
+const PREF = "airgrid.audioPaused";
+let paused = false;
+try { paused = localStorage.getItem(PREF) === "1" || sessionStorage.getItem("airgrid.audioHeld") === "1"; } catch { /* restricted storage */ }
+export const soundPaused = () => paused;
+const listeners = new Set<() => void>();
+export function observeSound(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
+const engines = new Set<EngineAudio>();
+let ownsControls = false;
+function mayPlay() { return !paused && audioForeground(); }
+export function setSoundPaused(value: boolean, persist = true) {
+  paused = value;
+  try { if (persist) localStorage.setItem(PREF, value ? "1" : "0"); sessionStorage.setItem("airgrid.audioHeld", value ? "1" : "0"); } catch { /* private mode */ }
+  if (value) releaseOutput();
+  for (const fn of listeners) fn();
+}
+function releaseOutput() {
+  for (const e of engines) e.close();
+  releaseClips();
+  clearMediaSession(); ownsControls = false;
+}
+function watchContext(ctx: AudioContext) {
+  let ran = ctx.state === "running";
+  const running = () => {
+    ran = true;
+    if (ownsControls || !mayPlay()) return;
+    ownsControls = true;
+    // Accept pause/stop if the OS nevertheless exposes controls; never install a play handler.
+    for (const a of ["pause", "stop"] as const) try { navigator.mediaSession?.setActionHandler(a, () => setSoundPaused(true)); } catch { /* optional */ }
+  };
+  ctx.onstatechange = function () {
+    if (ctx.state === "running") running();
+    else if (ran && ctx.state !== "closed" && mayPlay()) setSoundPaused(true, false);
+  };
+  if (ran) running();
 }
 export class EngineAudio {
   ctx: AudioContext;
@@ -62,16 +96,7 @@ export class EngineAudio {
   private rainLfoGain: GainNode;
   private muted = false;
   private ducked = false;
-  private wantRun = false;
   private closed = false;
-  private removeLifecycle: (() => void) | null = null;
-  private unlockAudio = () => {
-    if (!this.wantRun || !audioForeground()) return;
-    if (this.ctx.state !== "running") this.resume();
-  };
-  // the microphone closing (or the route changing back to the speaker) can leave the context
-  // interrupted on iPadOS; pick it up as soon as playback is asked for again
-  private onRoute = () => { if (this.wantRun && audioForeground()) this.resume(); };
   // while a gear change ducks the exhaust, update() must not schedule the gain back up
   private cutUntil = 0;
   // parameter automation runs at 60 Hz: scheduling every AudioParam at 120 fps was enough
@@ -84,7 +109,7 @@ export class EngineAudio {
   // is heard on the left and one fifty metres back arrives quieter and behind the driver.
   private rivals: { o: OscillatorNode; f: BiquadFilterNode; g: GainNode; p: PannerNode; id: number; distance: number }[] = [];
 
-  constructor() {
+  constructor(private readonly onClose?: () => void) {
     // the browser's default buffer: asking for the smallest one made a busy tablet underrun
     // (the crackle between notes), and the difference in latency is not audible in the car
     const ctx = (this.ctx = new AudioContext({ latencyHint: "playback" }));
@@ -122,13 +147,7 @@ export class EngineAudio {
     this.master.connect(lim).connect(hp).connect(soft).connect(ctx.destination);
     // the phone's audio can pause when the microphone opens or closes: pick it up again
     // Never fight an OS suspension by automatically resuming in onstatechange.
-    this.removeLifecycle = onAudioForeground(active => {
-      if (this.closed) return;
-      if (active && this.wantRun) this.resume();
-      else if (!active) this.pauseForBackground();
-    });
-    for (const ev of GESTURES) window.addEventListener(ev, this.unlockAudio, { passive: true });
-    routeListeners.add(this.onRoute);
+    engines.add(this); watchContext(ctx);
 
     const shaper = ctx.createWaveShaper();
     const curve = new Float32Array(1024);
@@ -223,10 +242,9 @@ export class EngineAudio {
   }
 
   resume() {
-    if (this.closed) return;
-    this.wantRun = true;
+    if (this.closed || !mayPlay()) return;
     if (!audioForeground()) { this.pauseForBackground(); return; }
-    if (!micOpen) setSessionType("playback");
+    if (!micOpen) setSessionType("ambient");
     this.level();
     if (this.ctx.state !== "running") void this.ctx.resume().then(() => {
       if (!this.closed && !audioForeground()) this.pauseForBackground();
@@ -500,12 +518,13 @@ export class EngineAudio {
 
   close() {
     if (this.closed) return;
-    this.wantRun = false;
     this.pauseForBackground();
     this.closed = true;
-    this.removeLifecycle?.();
-    routeListeners.delete(this.onRoute);
-    for (const ev of GESTURES) window.removeEventListener(ev, this.unlockAudio);
+    engines.delete(this);
+    for (const src of [this.o1,this.o2,this.o3,this.o4,this.turbo,this.rainLfo,this.noise,...this.rivals.map(r => r.o)]) {
+      try { src.stop(); src.disconnect(); } catch { /* already stopped */ }
+    }
+    this.master.disconnect(); this.onClose?.();
     this.ctx.onstatechange = null;
     void this.ctx.close().catch(() => {});
     stopRadioAudio();
@@ -523,29 +542,39 @@ const BASE = `${import.meta.env.BASE_URL}audio/`;
 let clipCtx: AudioContext | null = null;
 function clipContext() {
   if (!clipCtx) {
-    try { clipCtx = new AudioContext({ latencyHint: "playback" }); } catch { return null; }
+    if (!mayPlay()) return null;
+    try { clipCtx = new AudioContext({ latencyHint: "playback" }); watchContext(clipCtx); } catch { return null; }
   }
   return clipCtx;
 }
 const clipBuffers = new Map<string, Promise<AudioBuffer | null>>();
+const files = new Map<string, Promise<ArrayBuffer | null>>();
+function preload(name: string) {
+  let bytes = files.get(name);
+  if (!bytes) {
+    bytes = fetch(BASE + name).then(r => { if (!r.ok) throw Error(); return r.arrayBuffer(); }).catch(() => { files.delete(name); return null; });
+    files.set(name, bytes);
+  }
+  return bytes;
+}
 function loadClip(name: string) {
   const ctx = clipContext();
   if (!ctx) return Promise.resolve(null);
   let p = clipBuffers.get(name);
   if (!p) {
-    p = fetch(BASE + name)
-      .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })
+    p = preload(name)
       // callback form: older WebKit has no promise-returning decodeAudioData
-      .then((data) => new Promise<AudioBuffer>((res, rej) => ctx.decodeAudioData(data, res, rej)))
+      .then((data) => { if (!data) throw Error(); return new Promise<AudioBuffer>((res, rej) => ctx.decodeAudioData(data.slice(0), res, rej)); })
       .catch(() => { clipBuffers.delete(name); return null; });
     clipBuffers.set(name, p);
   }
   return p;
 }
 function wakeClips() {
+  if (!mayPlay()) return null;
   const ctx = clipContext();
   if (!ctx || !audioForeground()) return null;
-  if (!micOpen) setSessionType("playback");
+  if (!micOpen) setSessionType("ambient");
   if (ctx.state !== "running") void ctx.resume().then(() => {
     if (!audioForeground()) void ctx.suspend().catch(() => {});
   }).catch(() => {});
@@ -557,7 +586,7 @@ let musicSrc: AudioBufferSourceNode | null = null;
 let musicWanted = false;
 // the level the theme is being faded to: the race at Silverstone keeps it under the engine
 let musicLevel = 0.8;
-let gestureArmed = false;
+let disarm: (() => void) | undefined;
 // bumped every time the theme is started or faded, so an older fade stops touching the volume
 let musicEpoch = 0;
 // v2: a stale "off" from an earlier visit kept the theme silent for good, which is exactly what
@@ -567,13 +596,14 @@ const GESTURES = ["pointerdown", "touchstart", "keydown"];
 
 // the home screen's speaker button: remembered on this device
 export function musicOn() {
+  if (paused) return false;
   try { return localStorage.getItem(MUSIC_PREF) !== "off"; } catch { return true; }
 }
 
 export function setMusicOn(on: boolean) {
   try { localStorage.setItem(MUSIC_PREF, on ? "on" : "off"); } catch { /* private mode */ }
-  if (on) startMusic();
-  else stopMusic(500);
+  if (on) { setSoundPaused(false); startMusic(); }
+  else { stopMusic(0); releaseIdleClips(); }
 }
 
 function musicSounding() {
@@ -581,23 +611,23 @@ function musicSounding() {
 }
 
 export function startMusic(level = 0.8) {
-  if (!musicOn()) return;
   musicLevel = Math.max(0, Math.min(0.8, level));
   musicWanted = true;
+  if (!musicOn() || !mayPlay()) return;
   musicEpoch++;
   playMusic();
   // Browsers only allow sound after a tap or a key. Keep listening until the theme is actually
   // playing: the first gesture often lands while the clip is still downloading.
-  if (!gestureArmed) {
-    gestureArmed = true;
-    const unlock = () => {
+  if (!disarm && !musicSounding()) {
+    const unlock = (e: Event) => {
+      if (!e.isTrusted || !mayPlay()) return;
       playMusic();
       if (musicSounding() || !musicWanted) {
-        for (const ev of GESTURES) window.removeEventListener(ev, unlock);
-        gestureArmed = false;
+        disarm?.();
       }
     };
     for (const ev of GESTURES) window.addEventListener(ev, unlock, { passive: true });
+    disarm = () => { for (const ev of GESTURES) window.removeEventListener(ev, unlock); disarm = undefined; };
   }
 }
 
@@ -614,7 +644,7 @@ function playMusic() {
   if (!ctx) return;
   const epoch = musicEpoch;
   void loadClip("f1-intro.mp3").then((buf) => {
-    if (!buf || epoch !== musicEpoch || !musicWanted || !audioForeground()) return;
+    if (!buf || epoch !== musicEpoch || !musicWanted || !mayPlay() || ctx !== clipCtx) return;
     if (!musicGain) {
       musicGain = ctx.createGain();
       musicGain.gain.value = 0;
@@ -630,6 +660,7 @@ function playMusic() {
     }
     // ease in over a second instead of a blast, from wherever the level is now
     rampMusic(ctx, musicGain, musicLevel, 1.2);
+    if (ctx.state === "running") disarm?.();
   });
 }
 
@@ -643,19 +674,20 @@ function killMusic() {
 // the race screen has appeared: the theme eases away under the engine noise and stays off.
 // A long, smooth fade (2.6 s, eased at both ends) so it never cuts out mid-phrase.
 export function stopMusic(fadeMs = 2600) {
+  disarm?.();
   const ctx = clipCtx, g = musicGain, src = musicSrc;
   // a second call while the fade runs keeps the first one going
-  if (!musicWanted && src) return;
+  if (!musicWanted && src && fadeMs > 0) return;
   musicWanted = false;
   const epoch = ++musicEpoch;
-  if (!ctx || !g || !src) return;
-  if (!audioForeground() || fadeMs <= 0 || ctx.state !== "running") { killMusic(); return; }
+  if (!ctx || !g || !src) { releaseIdleClips(); return; }
+  if (!audioForeground() || fadeMs <= 0 || ctx.state !== "running") { killMusic(); releaseIdleClips(); return; }
   const t = ctx.currentTime, v0 = g.gain.value, n = 48, curve = new Float32Array(n);
   for (let i = 0; i < n; i++) { const x = i / (n - 1); curve[i] = v0 * (1 - x * x * (3 - 2 * x)); }
   g.gain.cancelScheduledValues(t);
   try { g.gain.setValueCurveAtTime(curve, t, fadeMs / 1000); }
   catch { g.gain.setValueAtTime(v0, t); g.gain.linearRampToValueAtTime(0, t + fadeMs / 1000); }
-  setTimeout(() => { if (epoch === musicEpoch && musicSrc === src) killMusic(); }, fadeMs + 60);
+  setTimeout(() => { if (epoch === musicEpoch && musicSrc === src) { killMusic(); releaseIdleClips(); } }, fadeMs + 60);
 }
 
 // The radio calls get their own compressed mix: louder and clearer than the engine.
@@ -678,11 +710,16 @@ function radioBus(ctx: AudioContext) {
 
 // Called directly on the start button: unlocks the clip context and decodes the calls ahead.
 export function prepareRadioAudio() {
-  if (!wakeClips()) return;
-  void loadClip("box-box.mp3");
-  void loadClip("weather-radio.mp3");
+  if (!mayPlay()) return;
+  void preload("box-box.mp3"); void preload("weather-radio.mp3");
 }
 let radioEpoch = 0;
+let pendingRadio = 0;
+function releaseIdleClips() {
+  if (musicSrc || (musicWanted && musicOn()) || pendingRadio || radioPlaying.size) return;
+  releaseClips();
+  if (!engines.size) { clearMediaSession(); ownsControls = false; }
+}
 export function stopRadioAudio() {
   radioEpoch++;
   for (const src of radioPlaying) try { src.stop(); src.disconnect(); } catch { /* already stopped */ }
@@ -692,15 +729,16 @@ function playRadioClip(name: string) {
   const ctx = wakeClips();
   if (!ctx) return;
   const epoch = radioEpoch;
+  ++pendingRadio;
   void loadClip(name).then((buf) => {
-    if (!buf || !audioForeground() || epoch !== radioEpoch) return;
+    if (!buf || !mayPlay() || epoch !== radioEpoch || ctx !== clipCtx) return;
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.connect(radioBus(ctx));
-    src.onended = () => { radioPlaying.delete(src); try { src.disconnect(); } catch { /* gone */ } };
+    src.onended = () => { radioPlaying.delete(src); try { src.disconnect(); } catch { /* gone */ } if (ctx === clipCtx) releaseIdleClips(); };
     radioPlaying.add(src);
     src.start();
-  });
+  }).finally(() => { --pendingRadio; if (ctx === clipCtx) releaseIdleClips(); });
 }
 export function playBoxBox(muted: boolean) {
   if (muted) return;
@@ -713,21 +751,30 @@ export function playWeatherRadio() {
 // Pagehide covers navigation and the iOS back-forward cache; visibilitychange covers lock/app switch.
 // Never depend on a requestAnimationFrame fade to silence a hidden document.
 let lastForeground = audioForeground();
+function releaseClips() {
+  disarm?.(); ++musicEpoch; killMusic(); stopRadioAudio();
+  musicGain?.disconnect(); musicGain = null;
+  radioIn?.disconnect(); radioIn = null;
+  const ctx = clipCtx; clipCtx = null;
+  if (ctx) { ctx.onstatechange = null; void ctx.close().catch(() => {}); }
+}
+export function exitRaceAudio() {
+  musicWanted = false;
+  setSoundPaused(true, false);
+}
+export function restoreWantedTheme() { if (musicWanted && musicOn()) startMusic(musicLevel); }
 function syncAudioLifecycle() {
   const active = audioForeground();
   if (!active) {
-    musicEpoch++;
-    // suspending pauses the theme where it is; it carries on from there when the page is back
-    if (clipCtx && clipCtx.state === "running") void clipCtx.suspend().catch(() => {});
-    if (!musicWanted) killMusic();
-    stopRadioAudio();
-    clearMediaSession();
+    if (clipCtx || engines.size || musicWanted) setSoundPaused(true, false);
+    else releaseOutput();
+    audioSession("ambient");
   }
   if (active === lastForeground) return;
   lastForeground = active;
   for (const listener of audioLifecycle) listener(active);
-  if (active) playMusic();
 }
+clearMediaSession(); setSessionType("ambient");
 document.addEventListener("visibilitychange", syncAudioLifecycle);
 window.addEventListener("pagehide", () => { pageActive = false; syncAudioLifecycle(); });
 window.addEventListener("pageshow", () => { pageActive = true; syncAudioLifecycle(); });

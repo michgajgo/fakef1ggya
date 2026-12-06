@@ -146,18 +146,23 @@ try {
   }
   const lobby = await run(500, 60, "&room=ABC123&name=Test");
   assert.deepEqual(lobby, { rate: 500, solo: true });
+  const turnSoundOn = page.getByRole("button", { name: "소리 켜기", exact: true });
+  if (await turnSoundOn.isVisible()) await page.keyboard.press('m'); // grid overlay covers the HUD button
   const audio = await page.evaluate(async () => {
     const r = window.__race;
     r.enableAudio();
     await r.audio.ctx.resume();
-    const started = r.audio.ctx.state;
+    const engine = r.audio, started = engine.ctx.state;
     window.dispatchEvent(new Event("pagehide"));
     // Attempted resume after pagehide must be ignored; the state change is asynchronous.
-    r.audio.resume();
+    engine.resume();
+    window.dispatchEvent(new Event("pageshow"));
+    navigator.mediaDevices?.dispatchEvent(new Event("devicechange"));
+    r.enableAudio();
     await new Promise((resolve) => setTimeout(resolve, 100));
-    return { started, ended: r.audio.ctx.state, gain: r.audio.master.gain.value };
+    return { started, ended: engine.ctx.state, detached: r.audio === null };
   });
-  assert.deepEqual(audio, { started: "running", ended: "suspended", gain: 0 });
+  assert.deepEqual(audio, { started: "running", ended: "closed", detached: true });
   assert.deepEqual(errors, []);
 
   const touch = await browser.newPage({ viewport: { width: 768, height: 430 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
