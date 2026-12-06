@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { SkyEnv } from "./env";
 import { DRIVERS, TEAMS, findCircuit, findDriver, seatOf, teamIndex, type CircuitMeta } from "./circuits";
-import { RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, type RawTrack } from "./track";
+import { GRAVITY, RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, verticalLoad, type RawTrack } from "./track";
 import { CLOCK_SPEED, WEATHER, applyWeather, fmtClock, makeSky, randomMist, skyAt, type Weather } from "./sky";
 import { buildCar, drawDisplay, type CarRig } from "./carModel";
 import { buildWorld, type World } from "./world";
@@ -1520,6 +1520,8 @@ export class Race {
     }
     const kT = tr.sample(tr.kappa, c.s);
     const { i } = tr.idx(c.s);
+    const grade = tr.slope[i] / Math.sqrt(1 + tr.slope[i] * tr.slope[i]);
+    const load = verticalLoad(c.v, tr.vcurv[i]);
     let wallL = tr.wallL[i] - 1.0, wallR = tr.wallR[i] - 1.0;
     const P = tr.pit, rel = tr.rel(c.s);
     if (rel > P.wallA && rel < P.wallB) { if (P.side > 0) wallL = Math.min(wallL, P.dWall - 1); else wallR = Math.min(wallR, P.dWall - 1); }
@@ -1550,7 +1552,7 @@ export class Race {
       const dGoal = tr.sample(tr.raceD, c.s + look);
       const kWant = tr.sample(tr.raceK, c.s + look * 0.5) + ((dGoal - c.d) * 2) / (look * look) - (c.psi * 2) / look;
       const v2a = Math.max(c.v * c.v, 1);
-      const kMaxA = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v)) / v2a);
+      const kMaxA = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v) * load) / v2a);
       steer = Math.max(-1, Math.min(1, -kWant / kMaxA));
     } else if (this.human && this.phase === "racing") steer = this.humanSteer(c, dt);
     if (this.input.auto) {
@@ -1581,6 +1583,8 @@ export class Race {
       // DRS: with the flap open the same power pushes the car through less air
       let a = c.throttle * accelLimit(c.v, this.drsOn ? 0.9 : 1) * teamBoost(c.team) * (offRoad ? 0.74 : 1) * (1 + this.tow * 0.06) + this.tow * 0.5 - c.brake * brakeLimit(c.v) * (1 - 0.14 * this.wetness) - offDrag;
       if (c.throttle < 0.05 && c.brake < 0.05) a -= 0.0012 * c.v * c.v + 0.6;
+      // the hill itself: gravity along the road slows the car up a climb and runs it on downhill
+      a -= GRAVITY * grade;
       c.v = Math.max(0, c.v + a * dt);
     }
     // 손상된 차체는 직선에서도 조금 느리다: 앞·뒤 윙이 상하면 최고 속도가 내려간다.
@@ -1591,7 +1595,7 @@ export class Race {
     const v2 = Math.max(c.v * c.v, 1);
     // Full lock asks for a tighter arc and the tyres below allow more of it, so turning the
     // hands in a corner actually turns the car instead of running wide.
-    const lateralLimit = playerLateralLimit(c.v);
+    const lateralLimit = playerLateralLimit(c.v) * load;
     const kMax = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * lateralLimit) / v2);
     const turnIn = Math.min(1, Math.abs(steer) / 0.55);
     // The lane-keeping term that used to sit here fed the car's own yaw back into the steering.
@@ -1785,8 +1789,9 @@ export class Race {
     // alternate frames, and that flap is what made rivals judder while driving.
     const ease = target < c.targetV ? 5 : 2.2;
     c.targetV += (target - c.targetV) * (1 - Math.exp(-dt * ease));
-    if (c.v < c.targetV) c.v += Math.min(accelLimit(c.v, c.drs ? 0.9 : 1), (c.targetV - c.v) / dt) * dt;
-    else c.v -= Math.min(brakeLimit(c.v), (c.v - c.targetV) / dt) * dt;
+    const g = GRAVITY * this.track.sample(this.track.slope, c.s);
+    if (c.v < c.targetV) c.v += Math.min(Math.max(0.3, accelLimit(c.v, c.drs ? 0.9 : 1) - g), (c.targetV - c.v) / dt) * dt;
+    else c.v -= Math.min(Math.max(2, brakeLimit(c.v) + g), (c.v - c.targetV) / dt) * dt;
     c.v = Math.max(0, c.v);
     const hurtDmg = Math.min(1, (c.dmg.fl + c.dmg.fr + c.dmg.rw) / 2.5);
     c.v = Math.min(c.v, speedCap(c.team, c.drs) * (1 - 0.045 * hurtDmg));
@@ -2030,6 +2035,13 @@ export class Race {
         const detailRadius = c.rig.detail[0].visible ? 62 : 52;
         const near = r.position.distanceToSquared(this.camera.position) < detailRadius ** 2;
         if (c.rig.detail[0].visible !== near) for (const o of c.rig.detail) o.visible = near;
+        // past ~70 m the shell swaps to its light copy (once it has loaded)
+        const lod = c.rig.lod;
+        if (lod.far.children.length) {
+          const farR = lod.far.visible ? 64 : 72;
+          const far = r.position.distanceToSquared(this.camera.position) > farR * farR;
+          if (lod.far.visible !== far) { lod.far.visible = far; lod.near.visible = !far; }
+        }
       }
       // Real shadows for the cars around the camera, contact shadows for the rest: a rival
       // forty metres back is a few pixels in the map and a full set of draws every frame.

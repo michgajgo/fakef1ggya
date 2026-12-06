@@ -16,6 +16,54 @@ function clearMediaSession() {
     navigator.mediaSession.metadata = null;
   } } catch { /* optional browser API */ }
 }
+// iPhone/iPad: Web Audio follows the ring/silent switch (and the iPad's silent mode) unless the
+// page's audio session is "playback". The theme and the radio clips are media elements and still
+// played, so the race looked like "the music works but the car makes no sound". Ask for playback
+// while the car runs; the radio switches to play-and-record only while the microphone is open.
+let micOpen = false;
+const routeListeners = new Set<() => void>();
+function setSessionType(type: "play-and-record" | "playback") {
+  const s = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+  if (s && s.type !== type) try { s.type = type; } catch { /* not allowed here */ }
+}
+// called by the team radio when the microphone opens and closes
+export function audioSession(type: "play-and-record" | "playback") {
+  micOpen = type === "play-and-record";
+  setSessionType(type);
+  if (!micOpen) for (const fn of routeListeners) fn();
+}
+function hasAudioSessionApi() {
+  return Boolean((navigator as unknown as { audioSession?: unknown }).audioSession);
+}
+// Older WebKit without navigator.audioSession: a silent, looping media element puts the page in
+// the playback category, which is what lets Web Audio ignore the silent switch. Started only from
+// a real gesture, paused whenever the page is hidden (see syncAudioLifecycle).
+let keepAlive: HTMLAudioElement | null = null;
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function silentWav() {
+  const rate = 8000, samples = rate / 2, buf = new ArrayBuffer(44 + samples * 2), v = new DataView(buf);
+  const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + samples * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, samples * 2, true);
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+function startKeepAlive() {
+  if (!IOS || hasAudioSessionApi() || !audioForeground()) return;
+  try {
+    if (!keepAlive) {
+      keepAlive = new Audio(silentWav());
+      keepAlive.loop = true;
+      keepAlive.setAttribute("playsinline", "");
+      keepAlive.volume = 0.01;
+    }
+    if (keepAlive.paused) void keepAlive.play().catch(() => {});
+  } catch { /* unavailable */ }
+}
+function stopKeepAlive() {
+  try { keepAlive?.pause(); } catch { /* unavailable */ }
+}
+
 export class EngineAudio {
   ctx: AudioContext;
   private o1: OscillatorNode;
@@ -50,7 +98,14 @@ export class EngineAudio {
   private wantRun = false;
   private closed = false;
   private removeLifecycle: (() => void) | null = null;
-  private unlockAudio = () => { if (this.wantRun && audioForeground() && this.ctx.state !== "running") this.resume(); };
+  private unlockAudio = () => {
+    if (!this.wantRun || !audioForeground()) return;
+    startKeepAlive();
+    if (this.ctx.state !== "running") this.resume();
+  };
+  // the microphone closing (or the route changing back to the speaker) can leave the context
+  // interrupted on iPadOS; pick it up as soon as playback is asked for again
+  private onRoute = () => { if (this.wantRun && audioForeground()) this.resume(); };
   // while a gear change ducks the exhaust, update() must not schedule the gain back up
   private cutUntil = 0;
   // parameter automation runs at 60 Hz: scheduling every AudioParam at 120 fps was enough
@@ -107,6 +162,7 @@ export class EngineAudio {
       else if (!active) this.pauseForBackground();
     });
     for (const ev of GESTURES) window.addEventListener(ev, this.unlockAudio, { passive: true });
+    routeListeners.add(this.onRoute);
 
     const shaper = ctx.createWaveShaper();
     const curve = new Float32Array(1024);
@@ -204,6 +260,8 @@ export class EngineAudio {
     if (this.closed) return;
     this.wantRun = true;
     if (!audioForeground()) { this.pauseForBackground(); return; }
+    if (!micOpen) setSessionType("playback");
+    startKeepAlive();
     this.level();
     if (this.ctx.state !== "running") void this.ctx.resume().then(() => {
       if (!this.closed && !audioForeground()) this.pauseForBackground();
@@ -481,6 +539,8 @@ export class EngineAudio {
     this.pauseForBackground();
     this.closed = true;
     this.removeLifecycle?.();
+    routeListeners.delete(this.onRoute);
+    stopKeepAlive();
     for (const ev of GESTURES) window.removeEventListener(ev, this.unlockAudio);
     this.ctx.onstatechange = null;
     void this.ctx.close().catch(() => {});
@@ -670,6 +730,7 @@ function syncAudioLifecycle() {
     musicEpoch++;
     if (music) { music.pause(); if (!musicWanted) music.currentTime = 0; }
     stopRadioAudio();
+    stopKeepAlive();
     clearMediaSession();
   }
   if (active === lastForeground) return;
