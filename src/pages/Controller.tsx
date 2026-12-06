@@ -13,11 +13,11 @@ export default function Controller() {
   const [gyro, setGyro] = useState<"off" | "waiting" | "ready" | "stale" | "denied">("off");
   const [degrees, setDegrees] = useState(0);
   const [range, setRange] = useState(60);
-  const sensor = useRef({ enabled: false, base: null as Quaternion | null, latest: null as Quaternion | null, last: -Infinity, shown: -Infinity, filtered: 0, range: 60, ready: false });
+  const sensor = useRef({ enabled: false, base: null as Quaternion | null, latest: null as Quaternion | null, last: -Infinity, shown: -Infinity, filtered: 0, range: 60, ready: false, needsCenter: false });
   const clear = () => {
     const s = state.current;
     s.steer = s.throttle = s.brake = 0; s.drs = false;
-    sensor.current.base = null; sensor.current.latest = null; sensor.current.last = -Infinity; sensor.current.ready = false; sensor.current.filtered = 0;
+    sensor.current.base = null; sensor.current.latest = null; sensor.current.last = -Infinity; sensor.current.ready = false; sensor.current.filtered = 0; sensor.current.needsCenter = false;
     setSteer(0); setDegrees(0); setPedals({ throttle: 0, brake: 0 }); setDrs(false);
     setGyro(sensor.current.enabled ? "waiting" : "off");
     link.current?.send(s);
@@ -30,6 +30,7 @@ export default function Controller() {
     p.onStatus = s => { setStatus(s); if (s === "offline") clear(); };
   }
   async function enableGyro() {
+    sensor.current.enabled = false; clear();
     if (!window.isSecureContext || typeof DeviceOrientationEvent === "undefined") { setGyro("denied"); return; }
     try {
       // iOS requires an explicit click for the motion permission. No camera/mic request.
@@ -42,21 +43,29 @@ export default function Controller() {
   function center() {
     const g = sensor.current;
     if (!g.enabled || !g.latest || performance.now() - g.last > 1000) return;
-    g.base = g.latest; g.filtered = 0; g.ready = true;
+    g.base = g.latest; g.filtered = 0; g.ready = true; g.needsCenter = false;
     state.current.steer = 0; setSteer(0); setDegrees(0); setGyro("ready");
     link.current?.send(state.current);
   }
   useEffect(() => {
+    function loseSensor() {
+      const g = sensor.current;
+      g.ready = false; g.needsCenter = true; g.filtered = 0;
+      state.current.steer = state.current.throttle = state.current.brake = 0; state.current.drs = false;
+      setSteer(0); setDegrees(0); setPedals({ throttle: 0, brake: 0 }); setDrs(false); setGyro("stale");
+    }
     const orientation = (e: DeviceOrientationEvent) => {
       const g = sensor.current;
       if (!g.enabled || document.visibilityState !== "visible" || e.alpha === null || e.beta === null || e.gamma === null ||
           !Number.isFinite(e.alpha) || !Number.isFinite(e.beta) || !Number.isFinite(e.gamma)) return;
       const now = performance.now(), previous = g.last;
+      if (g.ready && now - previous > 1000) loseSensor();
       const q = orientationQuaternion(e.alpha, e.beta, e.gamma);
       g.latest = q; g.last = now;
+      if (g.needsCenter) return;
       if (!g.base) { g.base = q; g.filtered = 0; }
       const angle = wheelDegrees(g.base, q);
-      if (angle === null) { g.ready = false; return; }
+      if (angle === null) { loseSensor(); return; }
       const wasReady = g.ready;
       const target = steeringValue(angle, g.range);
       // Time-based short filter: tame sensor jitter without tying the wheel to render FPS.
@@ -72,13 +81,10 @@ export default function Controller() {
       if (document.visibilityState !== "visible") return;
       const g = sensor.current, now = performance.now();
       if (!g.ready || now - g.last > 1000) {
-        if (g.ready) {
-          g.ready = false; g.base = null; g.latest = null; g.filtered = 0;
-          state.current.steer = state.current.throttle = state.current.brake = 0; state.current.drs = false;
-          setSteer(0); setDegrees(0); setPedals({ throttle: 0, brake: 0 }); setDrs(false); setGyro("stale");
-        }
-        // Do not keep a stale throttle alive. The host's existing timeout also brakes if disconnected.
-        link.current?.send({ ...state.current, steer: 0, throttle: 0, brake: 0.55, drs: false });
+        if (g.ready) loseSensor();
+        // Silence the stream: the host timeout brakes without engaging reverse.
+        // Require a fresh sample and explicit recenter after a sensor outage.
+        return;
       } else link.current?.send(state.current);
     }, 1000 / 60);
     const hidden = () => { if (document.visibilityState !== "visible") { clear(); link.current?.close(); link.current = null; setStatus("offline"); } };
@@ -119,8 +125,8 @@ export default function Controller() {
           </svg>
         </div>
         <div className="text-xs tabular-nums text-[#aab2c3]">기기 회전 {Math.round(degrees)}° · 조향 {Math.round(steer * 100)}%</div>
-        <div className="flex flex-wrap justify-center gap-2"><button className="rounded bg-white/10 px-3 py-2 text-sm" onClick={enableGyro}>{gyro === "ready" ? "센서 다시 켜기" : "자이로 센서 켜기"}</button><button className="rounded bg-white/10 px-3 py-2 text-sm" disabled={gyro !== "ready"} onClick={center}>중앙 보정</button><select aria-label="최대 조향 각도" className="rounded bg-[#252a33] px-2 text-sm" value={range} onChange={e => { const n = Number(e.target.value); sensor.current.range = n; setRange(n); }}><option value={45}>민감 ±45°</option><option value={60}>표준 ±60°</option><option value={90}>정밀 ±90°</option></select></div>
-        <div className="text-center text-xs text-[#aab2c3]" role="status">{gyro === "ready" ? "휴대폰 전체를 좌우로 돌려 조향하세요." : gyro === "denied" ? "동작 센서 권한이 없거나 미지원 브라우저입니다. HTTPS 및 브라우저 설정을 확인하세요." : gyro === "stale" ? "센서 신호 중단 · 휴대폰을 움직여 주세요." : gyro === "waiting" ? "휴대폰을 가로로 똑바로 들고 센서 신호를 기다리세요." : "자이로 센서를 켜면 처음 자세를 중앙으로 잡습니다."}</div>
+        <div className="flex flex-wrap justify-center gap-2"><button className="rounded bg-white/10 px-3 py-2 text-sm" onClick={enableGyro}>{gyro === "ready" ? "센서 다시 켜기" : "자이로 센서 켜기"}</button><button className="rounded bg-white/10 px-3 py-2 text-sm" disabled={gyro !== "ready" && gyro !== "stale"} onClick={center}>중앙 보정</button><select aria-label="최대 조향 각도" className="rounded bg-[#252a33] px-2 text-sm" value={range} onChange={e => { const n = Number(e.target.value); sensor.current.range = n; setRange(n); }}><option value={45}>민감 ±45°</option><option value={60}>표준 ±60°</option><option value={90}>정밀 ±90°</option></select></div>
+        <div className="text-center text-xs text-[#aab2c3]" role="status">{gyro === "ready" ? "휴대폰 전체를 좌우로 돌려 조향하세요." : gyro === "denied" ? "동작 센서 권한이 없거나 미지원 브라우저입니다. HTTPS 및 브라우저 설정을 확인하세요." : gyro === "stale" ? "센서 신호 중단 · 휴대폰을 움직인 뒤 중앙 보정을 누르세요." : gyro === "waiting" ? "휴대폰을 가로로 똑바로 들고 센서 신호를 기다리세요." : "자이로 센서를 켜면 처음 자세를 중앙으로 잡습니다."}</div>
         <div className="flex gap-2">{(["pit", "camera", "reset"] as const).map((k, i) => <button key={k} className="rounded-lg border border-white/20 bg-white/10 px-4 py-3 text-sm font-bold active:bg-white/30" onClick={() => { if (!sensor.current.ready || performance.now() - sensor.current.last > 1000) return; state.current[k]++; link.current?.send(state.current); }}>{["PIT", "시점", "복귀"][i]}</button>)}</div>
       </div>
       <div className="flex flex-1 items-stretch justify-center gap-3 landscape:max-w-[42vw]">
