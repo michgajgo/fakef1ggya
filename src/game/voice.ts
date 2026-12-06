@@ -3,17 +3,11 @@
 // An open microphone puts phones and Bluetooth headsets into call mode, which makes all sound
 // thinner and grainier, so by default it only listens for a few seconds after the radio button.
 
-import { audioForeground } from "./audio";
+import { audioForeground, audioSession } from "./audio";
 
 export type VoiceCommand = "box" | "cancel";
 export type VoiceStatus = "unsupported" | "off" | "starting" | "listening" | "denied" | "error";
 export type RadioMode = "push" | "always";
-
-// Safari 17+: ask for plain playback again once the microphone is closed
-function audioSession(type: "play-and-record" | "playback") {
-  const s = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
-  if (s) try { s.type = type; } catch { /* not allowed here */ }
-}
 
 type Rec = {
   lang: string; continuous: boolean; interimResults: boolean; maxAlternatives: number;
@@ -60,7 +54,6 @@ export class TeamRadio {
     if (!audioForeground() || this.status === "unsupported" || this.want) return;
     this.want = true;
     this.fails = 0;
-    audioSession("play-and-record");
     this.open();
   }
 
@@ -75,10 +68,7 @@ export class TeamRadio {
   // The microphone is opened by hand from the radio check: a start the browser dropped, or a
   // permission dialog dismissed by accident, can be tried again without leaving the screen.
   reset() {
-    this.want = false;
-    clearTimeout(this.restartT);
-    try { this.rec?.abort(); } catch { /* already stopped */ }
-    this.rec = null;
+    this.stop();
     this.fails = 0;
     if (this.status === "denied" || this.status === "error") this.set("off");
     this.start();
@@ -88,14 +78,16 @@ export class TeamRadio {
   hush() { this.quietUntil = 0; }
 
   stop() {
+    ++this.speakT; this.onSpeaking?.(false);
     const was = this.want || this.rec;
     this.want = false;
     clearTimeout(this.restartT);
     clearTimeout(this.stopT);
-    try { this.rec?.abort(); } catch { /* already stopped */ }
+    const r = this.rec;
     this.rec = null;
+    if (r) { r.onend = r.onstart = r.onresult = r.onerror = null; try { r.abort(); } catch { /* already stopped */ } }
     if (this.status !== "denied" && this.status !== "error") this.set("off");
-    if (was) audioSession("playback");
+    if (was) audioSession("ambient");
   }
 
   private set(s: VoiceStatus) { if (this.status !== s) { this.status = s; this.onStatus?.(s); } }
@@ -105,7 +97,8 @@ export class TeamRadio {
     const w = window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec };
     const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!Ctor) return;
-    const r = new Ctor();
+    let r: Rec;
+    try { r = new Ctor(); } catch { this.want = false; this.set("error"); return; }
     r.lang = "ko-KR";
     r.continuous = true;
     r.interimResults = true;
@@ -136,19 +129,21 @@ export class TeamRadio {
     };
     r.onerror = (e) => {
       if (this.rec !== r) return;
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") { this.want = false; this.set("denied"); }
-      else if (e.error !== "no-speech" && e.error !== "aborted") { this.fails++; if (this.fails > 3) { this.want = false; this.set("error"); } }
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") { this.set("denied"); this.stop(); }
+      else if (e.error !== "no-speech" && e.error !== "aborted") { this.fails++; if (this.fails > 3) { this.set("error"); this.stop(); } }
     };
     // the browser ends a listening session every so often: start again while the race runs
     r.onend = () => {
       if (this.rec !== r) return;
       this.rec = null;
+      audioSession("ambient");
       if (!this.want || !audioForeground()) return;
       this.restartT = window.setTimeout(() => { if (this.want) this.open(); }, 250);
     };
     this.rec = r;
     this.set("starting");
-    try { r.start(); } catch { this.set("error"); this.want = false; }
+    audioSession("play-and-record");
+    try { r.start(); } catch { this.set("error"); this.stop(); }
   }
 
   // The engineer answers on screen only. The browser's speech synthesis used to read these

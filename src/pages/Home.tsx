@@ -7,7 +7,7 @@ import { LEVELS, RACE_LAP_OPTIONS } from "../game/settings";
 import { COMPOUNDS, TIRES, type Compound } from "../game/tires";
 import { randomStartHour, randomWeather } from "../game/sky";
 import { Room, makeRoomCode, normalizeCode, validCode, type RoomPlayer, type RoomSettings, type RoomStatus } from "../lib/multiplayer";
-import { musicOn, setMusicOn, startMusic } from "../game/audio";
+import { musicOn, setMusicOn, startMusic, observeSound } from "../game/audio";
 
 // "1:36.123", without pulling the race engine into the home screen
 const fmtLap = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, "0")}`;
@@ -61,7 +61,7 @@ export default function Home() {
   const [control, setControl] = useState<"camera" | "keyboard">("camera");
   // the intro theme can be switched off (and back on) from the home screen; the choice is remembered
   const [sound, setSound] = useState(() => musicOn());
-  useEffect(() => { if (musicOn()) startMusic(); }, []);
+  useEffect(() => { if (musicOn()) startMusic(); return observeSound(() => setSound(musicOn())); }, []);
   // guest rooms: a nickname and a 6-character invite code, no account
   const [guest, setGuest] = useState(() => localStorage.getItem("airgrid.guest") ?? "");
   const [joinCode, setJoinCode] = useState("");

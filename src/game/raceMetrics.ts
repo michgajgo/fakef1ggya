@@ -1,6 +1,6 @@
 import type { WebGLRenderer } from "three";
 
-export type RacePass = "physics" | "scene" | "scene+shadow" | "bloom" | "output" | "grade" | "mirror" | "mirrorOverlay" | "visorSubmit";
+export type RacePass = "physics" | "scene" | "scene+shadow" | "bloom" | "output" | "aa" | "grade" | "mirror" | "mirrorOverlay" | "visorSubmit";
 type GpuPass = Exclude<RacePass, "physics" | "visorSubmit">;
 type TimerExt = { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number };
 

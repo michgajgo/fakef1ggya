@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { GRID_SIZE, TEAMS, findCircuit, findDriver } from "../game/circuits";
 import { loadTrack } from "../game/track";
@@ -6,7 +6,7 @@ import { WEATHER, fmtClock, parseHour, parseWeather, partOfDay, randomStartHour,
 import { Race, type Hud } from "../game/engine";
 import { Vision, type Sensitivity, type VisionState } from "../game/vision";
 import { TeamRadio, type RadioMode, type VoiceStatus } from "../game/voice";
-import { playBoxBox, prepareRadioAudio, startMusic, stopMusic, stopRadioAudio, audioForeground, onAudioForeground } from "../game/audio";
+import { playBoxBox, prepareRadioAudio, startMusic, stopMusic, stopRadioAudio, audioForeground, onAudioForeground, observeSound, soundPaused, setSoundPaused, restoreWantedTheme } from "../game/audio";
 import { COMPOUNDS, type Compound } from "../game/tires";
 import { LEVELS, parseLevel, parseRaceLaps, type Level } from "../game/settings";
 import { Room, normalizeCode, validCode, type RoomPlayer, type RoomStatus } from "../lib/multiplayer";
@@ -78,7 +78,11 @@ export default function RacePage() {
   const [cam, setCam] = useState<CamStatus>("off");
   const [camMsg, setCamMsg] = useState("");
   const [loading, setLoading] = useState(true);
-  const [muted, setMuted] = useState(false);
+  const muted = useSyncExternalStore(observeSound, soundPaused);
+  function setMuted(update: boolean | ((previous: boolean) => boolean)) {
+    const next = typeof update === "boolean" ? update : update(soundPaused()); setSoundPaused(next);
+    if (!next) { raceRef.current?.enableAudio(); restoreWantedTheme(); }
+  }
   const [vis, setVis] = useState<Pick<VisionState, "hands" | "source" | "gesture" | "drs" | "fps" | "lostFor" | "turn" | "quality">>({ hands: 0, source: "none", gesture: "none", drs: false, fps: 0, lostFor: 0, turn: 0, quality: { light: "ok", distance: null, twoHands: 0 } });
   const [runKey, setRunKey] = useState(0);
   // team radio: say "박스 박스" to pit, "취소" to stay out; the engineer answers out loud
@@ -202,15 +206,10 @@ export default function RacePage() {
       const reply = raceRef.current?.requestPit(cmd === "box") ?? "";
       if (reply) radio.say(reply, mutedRef.current);
     };
-    let resumeListening = false;
     const unsubscribe = onAudioForeground(active => {
       if (!active) {
-        resumeListening = radio.status === "listening" || radio.status === "starting";
         radio.stop();
         keys.current = {};
-      } else if (resumeListening && radioOnRef.current && radioModeRef.current === "always") {
-        resumeListening = false;
-        radio.start();
       }
     });
     return () => { unsubscribe(); radio.stop(); stopRadioAudio(); };
@@ -220,7 +219,7 @@ export default function RacePage() {
     const radio = radioRef.current!;
     // 계속 듣기 opens the microphone once and keeps it open; 무전 버튼 opens it only from the
     // button. Turning on the lights no longer closes a microphone that was already on.
-    if (!radioOn) radio.stop();
+    if (!radioOn || hud?.phase === "finished") radio.stop();
     else if (radioMode === "always") radio.start();
   }, [radioOn, radioMode, hud?.phase]);
 
@@ -419,7 +418,6 @@ export default function RacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [control]);
 
-  useEffect(() => { raceRef.current?.audio?.mute(muted); }, [muted]);
 
   function setTire(c: Compound) {
     setTireState(c);

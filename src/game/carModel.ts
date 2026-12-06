@@ -615,7 +615,7 @@ function textTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) =
   draw(cv.getContext("2d")!);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   return t;
 }
 
@@ -794,6 +794,9 @@ export type CarRig = {
   // the meshes that actually cast a real shadow. The engine switches these off past 40 m so a
   // full grid does not put twenty-two cars into every shadow pass; the contact shadow stays.
   casters: THREE.Mesh[];
+  // a rival's bodywork twice: the full shell close up, a quarter of the triangles past ~70 m.
+  // Twenty-one full shells were most of the triangles in every frame.
+  lod: { near: THREE.Group; far: THREE.Group };
 };
 
 export type CarLook = { primary: string; secondary: string; accent: string; helmet: string; name: string; livery?: string };
@@ -819,19 +822,21 @@ function softHinge(group: THREE.Group) {
 // ---------- supplied 2025 car shell
 // One load (two LODs) shared by every car. The supplied model is 3.1M triangles, so it is
 // decimated offline to a body split by finish + four wheels and kept in public/models/f1.
-let f1Models: Promise<{ hi: THREE.Group; lo: THREE.Group; slick: THREE.Group }> | null = null;
+let f1Models: Promise<{ hi: THREE.Group; lo: THREE.Group; far: THREE.Group | null; slick: THREE.Group }> | null = null;
 function loadF1Models() {
   if (!f1Models) {
     f1Models = (async () => {
       const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
       const loader = new GLTFLoader();
       const base = import.meta.env.BASE_URL + "models/f1/";
-      const [hi, lo, slick] = await Promise.all([
+      const [hi, lo, far, slick] = await Promise.all([
         loader.loadAsync(base + "f1_2025_hi.glb"),
         loader.loadAsync(base + "f1_2025_lo.glb"),
+        // baked by scripts/models/make-far-lod.mjs; without it the rivals keep the full shell
+        loader.loadAsync(base + "f1_2025_far.glb").catch(() => null),
         loader.loadAsync(base + "slick.glb"),
       ]);
-      return { hi: hi.scene, lo: lo.scene, slick: slick.scene };
+      return { hi: hi.scene, lo: lo.scene, far: far?.scene ?? null, slick: slick.scene };
     })().catch((error) => {
       console.warn("2025 car model load failed", error);
       throw error;
@@ -1006,7 +1011,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     canvas.width = 768; canvas.height = 420;
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = 16; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
     const controls = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.1, 1, 24).rotateX(Math.PI / 2), new THREE.MeshPhysicalMaterial({roughness: 0.42, metalness: 0.18, clearcoat: 0.28, clearcoatRoughness: 0.25}), 12);
     const buttonPose = new THREE.Object3D();
     let index = 0;
@@ -1075,7 +1080,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
             if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
             for (const map of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap]) {
               if (!map || map instanceof THREE.CompressedTexture) continue;
-              map.anisotropy = 8; map.needsUpdate = true;
+              map.anisotropy = 16; map.needsUpdate = true;
             }
             mat.roughness = Math.max(0.22, Math.min(0.94, mat.roughness));
             mat.envMapIntensity = 0.95;
@@ -1139,7 +1144,10 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   });
   // Swap every car onto the supplied 2025 shell once it has loaded. The procedural car is a
   // complete stand-in until then (and if the model is unavailable).
-  const applyF1 = (source: THREE.Group, slick: THREE.Group) => {
+  const lodNear = new THREE.Group(), lodFar = new THREE.Group();
+  lodFar.visible = false;
+  body.add(lodNear, lodFar);
+  const applyF1 = (source: THREE.Group, slick: THREE.Group, farSource: THREE.Group | null) => {
     if (!root.parent) return;
     const get = (name: string) => source.getObjectByName(name) as THREE.Mesh | null;
     const nose = get("body_nose"), paint = get("body_paint"), carbon = get("body_carbon");
@@ -1167,8 +1175,17 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
       const mesh = src.clone();
       mesh.material = mat;
       mesh.position.copy(src.position);
-      body.add(mesh);
+      lodNear.add(mesh);
       if (mesh.castShadow) casters.push(mesh);
+      // the far copy never casts: real car shadows stop at 40 m
+      const farPart = farSource?.getObjectByName(src.name) as THREE.Mesh | undefined;
+      if (farPart) {
+        const lo = farPart.clone();
+        lo.material = mat;
+        lo.position.copy(farPart.position);
+        lo.castShadow = false;
+        lodFar.add(lo);
+      }
     };
     addPart(nose, bodyMat);
     addPart(paint, paintMat);
@@ -1202,12 +1219,12 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
       }
     }
   };
-  void loadF1Models().then(({ hi, lo, slick }) => applyF1(player ? hi : lo, slick)).catch(() => {});
+  void loadF1Models().then(({ hi, lo, far, slick }) => applyF1(player ? hi : lo, slick, player ? null : far)).catch(() => {});
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     if (m.isMesh && m.castShadow) casters.push(m);
   });
-  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters, cockpitHalo };
+  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters, cockpitHalo, lod: { near: lodNear, far: lodFar } };
 }
 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.

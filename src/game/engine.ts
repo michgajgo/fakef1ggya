@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { SkyEnv } from "./env";
 import { DRIVERS, TEAMS, findCircuit, findDriver, seatOf, teamIndex, type CircuitMeta } from "./circuits";
-import { RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, type RawTrack } from "./track";
+import { GRAVITY, RIVAL_TOP, RIVAL_TOP_DRS, TOP_SPEED, TOP_SPEED_DRS, Track, accelLimit, brakeLimit, latLimit, verticalLoad, type RawTrack } from "./track";
 import { CLOCK_SPEED, WEATHER, applyWeather, fmtClock, makeSky, randomMist, skyAt, type Weather } from "./sky";
 import { buildCar, drawDisplay, type CarRig } from "./carModel";
 import { buildWorld, type World } from "./world";
-import { EngineAudio, audioForeground } from "./audio";
+import { EngineAudio, audioForeground, soundPaused, exitRaceAudio } from "./audio";
 import { TIRES, tireGrip, tireTempGrip, wetBalance, type Compound } from "./tires";
 import { Visor } from "./visor";
 import { LEVELS, type Level } from "./settings";
@@ -132,7 +132,18 @@ type Car = {
   prevS: number; prevD: number; prevPsi: number;
   // body heave on its suspension spring: it settles after a kerb or a hit instead of snapping
   heave: number; heaveV: number;
+  // 0 on tarmac .. 1 fully on grass or gravel; roughPh runs the jolts at a rate the eye can read
+  rough: number; roughPh: number;
 };
+
+// smooth 1D value noise in -1..1 for the grass ride: lumps of uneven size, never periodic
+function lumpHash(n: number) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; }
+export function groundLump(x: number) {
+  const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
+  const a = lumpHash(i), b = lumpHash(i + 1);
+  const i2 = Math.floor(x * 2.3), f2 = x * 2.3 - i2, u2 = f2 * f2 * (3 - 2 * f2);
+  return (a + (b - a) * u) * 0.72 + (lumpHash(i2 + 57) + (lumpHash(i2 + 58) - lumpHash(i2 + 57)) * u2) * 0.28;
+}
 
 export type PitHud = { state: Car["pit"]; requested: boolean; next: Compound; timer: number; stop: number; repair: Part[]; limiter: boolean };
 
@@ -295,7 +306,7 @@ export class Race {
   }
   get performanceTiming() {
     if (!this.metrics) return null;
-    return { ...this.metrics.snapshot(), physics: this.simulationTiming, output: "SDR/sRGB", internal: this.postOn && this.post ? "half-float HDR" : "direct WebGL2",
+    return { ...this.metrics.snapshot(), physics: this.simulationTiming, output: "SDR/sRGB", internal: this.postOn && this.post ? "half-float HDR" : "direct WebGL2", antialias: this.postOn && this.post ? this.post.antialias : "MSAA",
       width: this.canvas.width, height: this.canvas.height, reflectionBudget: this.reflectionBudget };
   }
   private previousRaf = 0;
@@ -518,7 +529,8 @@ export class Race {
     // Bloom plus the colour grade. A touch screen already runs at two device pixels per point,
     // so it gets the grade and a cheaper bloom buffer instead of extra multisamples.
     this.shadowSize = opts.perf ? 1024 : 3072;
-    this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false });
+    // A desktop GPU antialiases the small mirror picture too, so the cars behind do not shimmer in it.
+    this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false, samples: this.touchDisplay ? 0 : 4 });
     this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.mirrorRT.texture.minFilter = THREE.LinearFilter;
     this.mirrorRT.texture.magFilter = THREE.LinearFilter;
@@ -617,7 +629,7 @@ export class Race {
       const c: Car = {
         idx: slot, code: drv.code, name: drv.name, team, seat: seatOf(drv), player: isPlayer,
         s: s0, d: d0, v: 0, psi: 0, steer: 0, throttle: 0, brake: 0, drs: false,
-        prevS: s0, prevD: d0, prevPsi: 0, heave: 0, heaveV: 0,
+        prevS: s0, prevD: d0, prevPsi: 0, heave: 0, heaveV: 0, rough: 0, roughPh: 0,
         style: (["attack", "defend", "balanced"] as const)[drv.num % 3], moveUntil: 0, nextDefense: 0,
         pace: isPlayer ? this.track.vProfile : this.track.paceProfile(skills[ai]), laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), targetV: 0, latV: 0, react: 0.15 + Math.random() * 0.35,
         lapStart: 0, lastLap: 0, bestLap: Infinity, laps: 0, sectorStart: 0, sector: 0, sectors: ["none", "none", "none"], bestSectors: [Infinity, Infinity, Infinity], sectorTimes: [0, 0, 0],
@@ -687,7 +699,7 @@ export class Race {
   get hapticSurface() {
     if (this.phase !== "racing" || this.player.pit === "box" || Math.abs(this.player.v) < 4) return 0;
     const p = this.player, speed = Math.abs(p.v);
-    return Math.min(0.5, (p.bump ? 0.21 : this.offTrackNow ? 0.16 : 0)
+    return Math.min(0.5, (p.bump ? 0.21 : this.offTrackNow ? 0.16 + p.rough * 0.08 : 0)
       + (p.bump || this.offTrackNow ? Math.min(0.18, speed / 350) : 0)
       + Math.min(0.12, this.slip * 0.36) + (p.brake > 0.82 ? 0.04 : 0));
   }
@@ -733,8 +745,9 @@ export class Race {
   }
 
   enableAudio() {
+    if (this.disposed || this.phase === "finished" || !audioForeground() || soundPaused()) return;
     if (!this.audio) {
-      this.audio = new EngineAudio();
+      this.audio = new EngineAudio(() => { this.audio = null; });
       this.audio.setRain(this.rainRate);
       // the grid used to be silent until the lights: start the car as soon as sound is unlocked
       this.audio.startup();
@@ -764,6 +777,7 @@ export class Race {
     if (!this.practice || this.phase !== "racing") return;
     this.player.finished = this.raceTime || 0.01;
     this.phase = "finished";
+    exitRaceAudio();
   }
 
   setCamera(mode: CamMode) {
@@ -930,6 +944,7 @@ export class Race {
             this.postDrops++;
             this.post?.reduceBloomCost(this.postDrops === 2);
           } else if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
+          else if (this.postOn && this.postDrops === 2) { this.postDrops++; this.post?.dropAntialias(); }
           else if (this.postOn && ++this.postDrops >= 4) { this.postOn = false; this.post?.setEnabled(false); }
         } else if (!slowNow && this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
           // Sharpness comes back when the frames fit again, but only after a long calm spell and
@@ -1367,7 +1382,7 @@ export class Race {
         c.steer = 0;
         c.kYaw = 0;
         c.vd = 0;
-        c.bump = 0;
+        c.bump = 0; c.rough = 0;
         c.d = Math.max(-hw + 1.5, Math.min(hw - 1.5, c.d));
         c.laneOff = c.d - tr.sample(tr.raceD, c.s);
         c.prevS = c.s;
@@ -1421,7 +1436,7 @@ export class Race {
       c.psi = 0;
       c.steer = 0;
       c.vd = 0;
-      c.bump = 0;
+      c.bump = 0; c.rough = 0;
     } else {
       const dDot = dt > 1e-6 ? (c.d - c.dPrev) / dt : 0;
       const wantPsi = Math.atan2(dDot, Math.max(c.v, 16));
@@ -1432,7 +1447,7 @@ export class Race {
       c.psi = Math.max(-0.16, Math.min(0.16, c.psi)) * taper;
       c.steer = Math.max(-0.2, Math.min(0.2, -tr.sample(tr.raceK, c.s + 8) * 9 - c.psi * 1.05));
       c.vd = 0;
-      c.bump = 0;
+      c.bump = 0; c.rough = 0;
     }
   }
 
@@ -1518,6 +1533,8 @@ export class Race {
     }
     const kT = tr.sample(tr.kappa, c.s);
     const { i } = tr.idx(c.s);
+    const grade = tr.slope[i] / Math.sqrt(1 + tr.slope[i] * tr.slope[i]);
+    const load = verticalLoad(c.v, tr.vcurv[i]);
     let wallL = tr.wallL[i] - 1.0, wallR = tr.wallR[i] - 1.0;
     const P = tr.pit, rel = tr.rel(c.s);
     if (rel > P.wallA && rel < P.wallB) { if (P.side > 0) wallL = Math.min(wallL, P.dWall - 1); else wallR = Math.min(wallR, P.dWall - 1); }
@@ -1548,7 +1565,7 @@ export class Race {
       const dGoal = tr.sample(tr.raceD, c.s + look);
       const kWant = tr.sample(tr.raceK, c.s + look * 0.5) + ((dGoal - c.d) * 2) / (look * look) - (c.psi * 2) / look;
       const v2a = Math.max(c.v * c.v, 1);
-      const kMaxA = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v)) / v2a);
+      const kMaxA = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v) * load) / v2a);
       steer = Math.max(-1, Math.min(1, -kWant / kMaxA));
     } else if (this.human && this.phase === "racing") steer = this.humanSteer(c, dt);
     if (this.input.auto) {
@@ -1579,6 +1596,8 @@ export class Race {
       // DRS: with the flap open the same power pushes the car through less air
       let a = c.throttle * accelLimit(c.v, this.drsOn ? 0.9 : 1) * teamBoost(c.team) * (offRoad ? 0.74 : 1) * (1 + this.tow * 0.06) + this.tow * 0.5 - c.brake * brakeLimit(c.v) * (1 - 0.14 * this.wetness) - offDrag;
       if (c.throttle < 0.05 && c.brake < 0.05) a -= 0.0012 * c.v * c.v + 0.6;
+      // the hill itself: gravity along the road slows the car up a climb and runs it on downhill
+      a -= GRAVITY * grade;
       c.v = Math.max(0, c.v + a * dt);
     }
     // 손상된 차체는 직선에서도 조금 느리다: 앞·뒤 윙이 상하면 최고 속도가 내려간다.
@@ -1589,7 +1608,7 @@ export class Race {
     const v2 = Math.max(c.v * c.v, 1);
     // Full lock asks for a tighter arc and the tyres below allow more of it, so turning the
     // hands in a corner actually turns the car instead of running wide.
-    const lateralLimit = playerLateralLimit(c.v);
+    const lateralLimit = playerLateralLimit(c.v) * load;
     const kMax = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * lateralLimit) / v2);
     const turnIn = Math.min(1, Math.abs(steer) / 0.55);
     // The lane-keeping term that used to sit here fed the car's own yaw back into the steering.
@@ -1673,6 +1692,10 @@ export class Race {
     // gets a small shake from it (see render)
     const rimEdge = Math.abs(c.d) - edge;
     c.bump = rimEdge > -0.15 && rimEdge < 1.5 ? 1 : 0;
+    // grass and gravel: the wheels come off the kerb onto uneven ground. Eased in over the
+    // first metre past the strip so a wheel dropping off reads as one jolt, not a switch.
+    const roughT = tr.meta.street ? 0 : Math.max(0, Math.min(1, (rimEdge - 0.6) / 1.0));
+    c.rough += (roughT - c.rough) * Math.min(1, dt * 12);
   }
 
   private humanSteer(c: Car, dt: number) {
@@ -1783,8 +1806,9 @@ export class Race {
     // alternate frames, and that flap is what made rivals judder while driving.
     const ease = target < c.targetV ? 5 : 2.2;
     c.targetV += (target - c.targetV) * (1 - Math.exp(-dt * ease));
-    if (c.v < c.targetV) c.v += Math.min(accelLimit(c.v, c.drs ? 0.9 : 1), (c.targetV - c.v) / dt) * dt;
-    else c.v -= Math.min(brakeLimit(c.v), (c.v - c.targetV) / dt) * dt;
+    const g = GRAVITY * this.track.sample(this.track.slope, c.s);
+    if (c.v < c.targetV) c.v += Math.min(Math.max(0.3, accelLimit(c.v, c.drs ? 0.9 : 1) - g), (c.targetV - c.v) / dt) * dt;
+    else c.v -= Math.min(Math.max(2, brakeLimit(c.v) + g), (c.v - c.targetV) / dt) * dt;
     c.v = Math.max(0, c.v);
     const hurtDmg = Math.min(1, (c.dmg.fl + c.dmg.fr + c.dmg.rw) / 2.5);
     c.v = Math.min(c.v, speedCap(c.team, c.drs) * (1 - 0.045 * hurtDmg));
@@ -1982,6 +2006,7 @@ export class Race {
 
   private finish() {
     this.phase = "finished";
+    exitRaceAudio();
     this.say("체커기!");
   }
 
@@ -2028,6 +2053,13 @@ export class Race {
         const detailRadius = c.rig.detail[0].visible ? 62 : 52;
         const near = r.position.distanceToSquared(this.camera.position) < detailRadius ** 2;
         if (c.rig.detail[0].visible !== near) for (const o of c.rig.detail) o.visible = near;
+        // past ~70 m the shell swaps to its light copy (once it has loaded)
+        const lod = c.rig.lod;
+        if (lod.far.children.length) {
+          const farR = lod.far.visible ? 64 : 72;
+          const far = r.position.distanceToSquared(this.camera.position) > farR * farR;
+          if (lod.far.visible !== far) { lod.far.visible = far; lod.near.visible = !far; }
+        }
       }
       // Real shadows for the cars around the camera, contact shadows for the rest: a rival
       // forty metres back is a few pixels in the map and a full set of draws every frame.
@@ -2042,7 +2074,22 @@ export class Race {
       // the body heave follows the kerb rumble on the same substeps as the other springs: an
       // explicit spring integrated with a whole long frame would ring, not settle
       const rumble = c.bump ? Math.min(1, Math.abs(c.v) / 45) : 0;
-      const tHeave = rumble ? Math.sin(this.tSec * 21 + c.idx * 1.7) * 0.008 : 0;
+      let tHeave = rumble ? Math.sin(this.tSec * 21 + c.idx * 1.7) * 0.008 : 0;
+      // Grass: uneven ground under the tyres. The jolt rate rises with speed but stays below
+      // ~14 Hz so it reads as a ride over lumps at 60 fps, not as a shimmer, and a lump every
+      // so often kicks the body spring so it bounces and settles.
+      const roughAmp = c.rough * Math.min(1, Math.abs(c.v) / 26);
+      let roughY = 0, roughRoll = 0, roughPitch = 0;
+      if (roughAmp > 0.01) {
+        c.roughPh += dt * (3.5 + 9 * Math.min(1, Math.abs(c.v) / 60));
+        const ph = c.roughPh + c.idx * 13.1;
+        roughY = groundLump(ph) * 0.016 * roughAmp;
+        roughRoll = groundLump(ph * 0.83 + 41.7) * 0.014 * roughAmp;
+        roughPitch = groundLump(ph * 0.61 + 7.3) * 0.006 * roughAmp;
+        tHeave += roughY * 0.6;
+        const lump = groundLump(ph * 0.37 + 91.2);
+        if (lump > 0.72) c.heaveV += (lump - 0.72) * 2.4 * roughAmp * dt * 60;
+      }
       for (let k = 0; k < sub; k++) {
         c.rollV += (150 * (tRoll - c.roll) - 34 * c.rollV) * h; c.roll += c.rollV * h;
         c.pitchV += (190 * (tPitch - c.pitch) - 26 * c.pitchV) * h; c.pitch += c.pitchV * h;
@@ -2057,14 +2104,14 @@ export class Race {
       // for the middle of the stop the wheels are off the hubs, exactly as the tyre men lift the
       // old set away and bring the new one in; the crew animation uses the same progress window
       const wheelsOff = service?.wheelsOff ?? false;
-      b.rotation.x = c.pitch;
-      b.rotation.z = c.roll;
+      b.rotation.x = c.pitch + roughPitch;
+      b.rotation.z = c.roll + roughRoll;
       // kerb rumble: only while actually moving, and as a slow soft rock instead of the old
       // 52 rad/s buzz that made every car twitch even when it was standing still
       // Suspension: the sprung body rides on its own spring, so a kerb or a hit makes it heave
       // and settle instead of snapping to a new height.
       c.heave = Math.max(-0.035, Math.min(0.035, c.heave));
-      b.position.y = c.heave + stopLift;
+      b.position.y = c.heave + roughY + stopLift;
       c.wheelRot += (c.v * dt) / 0.36;
       for (const w of c.rig.wheels) { w.visible = !wheelsOff; w.rotation.x = c.wheelRot; }
       for (const s of c.rig.steer) s.rotation.y = -c.steer * 0.3;
@@ -2233,7 +2280,8 @@ export class Race {
     const cam = this.camera;
     this.shake *= Math.exp(-dt * 4);
     // the old constant speed term kept the whole view buzzing; it is now a fraction of that
-    const sh = this.shake + (p.bump && Math.abs(p.v) > 2 ? 0.008 : 0);
+    const roughCam = p.rough * Math.min(1, Math.abs(p.v) / 26);
+    const sh = this.shake + (p.bump && Math.abs(p.v) > 2 ? 0.008 : 0) + roughCam * 0.05;
     // smooth shake (layered sines) instead of per-frame random jumps
     const t = this.tSec;
     const jitter = this.tmpJitter.set(
@@ -2283,6 +2331,14 @@ export class Race {
       const [x, y, z, aimHeight, ahead, fov] = onboardMounts[mode as keyof typeof onboardMounts];
       cam.position.copy(root.localToWorld(this.tmpEye.set(x, y, z)));
       cam.lookAt(root.localToWorld(this.tmpLook.set(x, aimHeight, ahead)));
+      // onboard cameras ride on the chassis, not the sprung body, so the grass lumps are
+      // passed to them directly: a small vertical jolt and a nod, never a sideways whip
+      if (roughCam > 0.01) {
+        const ph = p.roughPh + p.idx * 13.1;
+        cam.position.y += groundLump(ph) * 0.022 * roughCam;
+        cam.rotateX(groundLump(ph * 0.61 + 7.3) * 0.006 * roughCam);
+        cam.rotateZ(groundLump(ph * 0.83 + 41.7) * 0.005 * roughCam);
+      }
       cam.near = 0.025;
       // Preserve horizontal cockpit framing on narrow screens without affecting T-cam.
       const dashFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.max(1, 1.35 / Math.max(0.1, cam.aspect))));
@@ -2424,7 +2480,7 @@ export class Race {
     if (this.phase !== "racing" && this.phase !== "finished") this.rpm = 4200 + this.input.throttle * 6000;
     if (this.reversing) this.rpm = 4200 + (v / 5.5) * 4000;
     const crowd = Math.max(0, 1 - Math.abs(((p.s % tr.length) + tr.length) % tr.length - tr.length) / 400);
-    this.audio?.update(this.rpm, this.phase === "racing" ? p.throttle : this.input.throttle * 0.6, v, this.slip + (p.bump ? 0.15 : 0), crowd, p.brake, this.wetness);
+    this.audio?.update(this.rpm, this.phase === "racing" ? p.throttle : this.input.throttle * 0.6, v, this.slip + (p.bump ? 0.15 : 0) + p.rough * Math.min(1, Math.abs(p.v) / 30) * 0.22, crowd, p.brake, this.wetness);
   }
 
   private drawMini() {
@@ -2607,6 +2663,6 @@ export class Race {
     (this.mirrorQuad?.material as THREE.Material | undefined)?.dispose();
     this.mirrorQuad?.geometry.dispose();
     this.renderer.dispose();
-    this.audio?.close();
+    exitRaceAudio();
   }
 }

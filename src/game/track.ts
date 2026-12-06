@@ -10,6 +10,11 @@ export type RawTrack = {
   official: number;
   pts: number[][];
   elev?: number[];
+  // terrain under the road (metres, start line = 0) from a public elevation model; `elev` is
+  // this plus any hand-built structure (a bridge deck), see scripts/elevation
+  ground?: number[];
+  structure?: number[];
+  elevSource?: string;
   barriers?: number[][];
   edges?: number[][];
   surfaceCm?: number[][];
@@ -47,6 +52,10 @@ export const PHYS = {
 export const latLimit = (v: number) => PHYS.latBase + PHYS.latAero * v * v;
 export const brakeLimit = (v: number) => PHYS.brakeBase + PHYS.brakeAero * v * v;
 // dragMul < 1 is the DRS flap: the same car pushes a little less air on a straight
+export const GRAVITY = 9.81;
+// Load on the tyres over a crest or through a dip: a compression (the bottom of Eau Rouge) presses
+// the car into the road, a crest lightens it. vc is the road's vertical curvature (1/m).
+export const verticalLoad = (v: number, vc: number) => Math.min(1.3, Math.max(0.7, 1 + 0.6 * (v * v * vc) / GRAVITY));
 export const accelLimit = (v: number, dragMul = 1) => Math.min(PHYS.tractionMax, PHYS.power / Math.max(v, 1)) - PHYS.drag * v * v * dragMul - 0.12;
 
 // Hard speed ceilings, in m/s. A modern F1 car tops out around 330–360 km/h on a long straight
@@ -82,6 +91,11 @@ export class Track {
   raceK: Float32Array;
   vProfile: Float32Array;
   slope: Float32Array;
+  // the land the road is built on: equals py except on a bridge deck
+  gy: Float32Array;
+  // vertical curvature of the road (1/m, positive in a dip), smoothed over ~40 m
+  vcurv: Float32Array;
+  private terrain?: { x0: number; z0: number; cell: number; w: number; h: number; y: Float32Array };
   minX = Infinity; maxX = -Infinity; minZ = Infinity; maxZ = -Infinity;
   corners: { i: number; v: number; dir: number }[] = [];
   // DRS zones: start distance on the lap and length, found from the speed profile
@@ -105,6 +119,9 @@ export class Track {
       this.minX = Math.min(this.minX, this.px[i]); this.maxX = Math.max(this.maxX, this.px[i]);
       this.minZ = Math.min(this.minZ, this.pz[i]); this.maxZ = Math.max(this.maxZ, this.pz[i]);
     }
+    this.gy = r.ground?.length === n ? Float32Array.from(r.ground) : Float32Array.from(this.py);
+    // a bridge deck is not land: where only `elev` is known, the hand-built rise stays off the terrain
+    if (!r.ground) for (let i = 0; i < n; i++) this.gy[i] = Math.min(this.gy[i], 0);
     this.tx = new Float32Array(n); this.tz = new Float32Array(n);
     this.nx = new Float32Array(n); this.nz = new Float32Array(n);
     this.slope = new Float32Array(n);
@@ -116,6 +133,14 @@ export class Track {
       this.tx[i] = dx; this.tz[i] = dz;
       this.nx[i] = dz; this.nz[i] = -dx;
       this.slope[i] = (this.py[b] - this.py[a]) / (2 * this.step);
+    }
+    this.vcurv = new Float32Array(n);
+    {
+      const h = Math.max(1, Math.round(20 / this.step));
+      for (let i = 0; i < n; i++) {
+        const a = (i - h + n) % n, b = (i + h) % n;
+        this.vcurv[i] = (this.slope[b] - this.slope[a]) / (2 * h * this.step);
+      }
     }
     this.kappa = this.curvature(this.px, this.pz, 3);
     this.surfaceCm = r.surfaceCm;
@@ -358,17 +383,24 @@ export class Track {
     const v = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const kk = Math.abs(k[i]);
-      const den = kk - PHYS.latAero * gripScale;
-      v[i] = den <= 0 ? PHYS.top : Math.min(PHYS.top, Math.sqrt((PHYS.latBase * gripScale) / den));
+      // a crest lightens the car and a compression presses it down (verticalLoad), and that load
+      // depends on the speed itself: a few fixed-point rounds settle it
+      let load = 1;
+      for (let it = 0; it < 3; it++) {
+        const gs = gripScale * load, den = kk - PHYS.latAero * gs;
+        v[i] = den <= 0 ? PHYS.top : Math.min(PHYS.top, Math.sqrt((PHYS.latBase * gs) / den));
+        load = this.vcurv ? verticalLoad(v[i], this.vcurv[i]) : 1;
+      }
     }
     for (let pass = 0; pass < 2; pass++) {
       for (let c = 0; c < n; c++) {
         const i = (n - 1 - c + n) % n, j = (i + 1) % n;
-        v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * brakeLimit(v[j]) * brakeScale * ds));
+        // braking downhill takes longer, uphill shorter
+        v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * Math.max(2, brakeLimit(v[j]) * brakeScale + GRAVITY * this.slope[i]) * ds));
       }
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n;
-        v[j] = Math.min(v[j], Math.sqrt(v[i] * v[i] + 2 * Math.max(0.5, accelLimit(v[i])) * ds));
+        v[j] = Math.min(v[j], Math.sqrt(v[i] * v[i] + 2 * Math.max(0.5, accelLimit(v[i]) - GRAVITY * this.slope[i]) * ds));
       }
     }
     return v;
@@ -392,6 +424,82 @@ export class Track {
   }
 
   // world position of a (s, d) point
+  // Height of the land at a world point. Beside the road it is the road's own ground, so verges,
+  // grass and every tree or building sit on the same surface the cars drive on; away from the
+  // circuit it eases into a smooth fit of the whole lap (the valley the circuit sits in).
+  groundAt(x: number, z: number) {
+    const t = this.terrain ?? this.buildTerrain();
+    const fx = Math.min(t.w - 1.001, Math.max(0, (x - t.x0) / t.cell));
+    const fz = Math.min(t.h - 1.001, Math.max(0, (z - t.z0) / t.cell));
+    const ix = Math.floor(fx), iz = Math.floor(fz), ax = fx - ix, az = fz - iz;
+    const k = iz * t.w + ix;
+    const a = t.y[k] + (t.y[k + 1] - t.y[k]) * ax;
+    const b = t.y[k + t.w] + (t.y[k + t.w + 1] - t.y[k + t.w]) * ax;
+    return a + (b - a) * az;
+  }
+
+  private buildTerrain() {
+    const n = this.n, pad = 900, cell = 8;
+    const x0 = this.minX - pad, z0 = this.minZ - pad;
+    const w = Math.ceil((this.maxX - this.minX + 2 * pad) / cell) + 1;
+    const h = Math.ceil((this.maxZ - this.minZ + 2 * pad) / cell) + 1;
+    const y = new Float32Array(w * h);
+    let flat = true;
+    for (let i = 0; i < n; i++) if (Math.abs(this.gy[i]) > 0.05) { flat = false; break; }
+    if (flat) return (this.terrain = { x0, z0, cell, w, h, y });
+    // coarse samples every ~40 m for the far field (inverse-distance, power 2, softened)
+    const every = Math.max(1, Math.round(40 / this.step));
+    const cs: number[] = [];
+    for (let i = 0; i < n; i += every) cs.push(this.px[i], this.pz[i], this.gy[i]);
+    // the far field is smooth: solve it on a 4x coarser grid and interpolate
+    const F = 4, fw = Math.ceil(w / F) + 1, fh = Math.ceil(h / F) + 1, far = new Float32Array(fw * fh);
+    for (let jz = 0; jz < fh; jz++) for (let jx = 0; jx < fw; jx++) {
+      const x = x0 + jx * F * cell, z = z0 + jz * F * cell;
+      let sw = 0, sy = 0;
+      for (let c = 0; c < cs.length; c += 3) {
+        const wt = 1 / ((cs[c] - x) ** 2 + (cs[c + 1] - z) ** 2 + 900);
+        sw += wt; sy += wt * cs[c + 2];
+      }
+      far[jz * fw + jx] = sy / sw;
+    }
+    const near = 70;
+    // nearest road sample within reach of every cell: splat each sample into the cells around it
+    const bestD = new Float32Array(w * h).fill(near * near), bestI = new Int32Array(w * h).fill(-1);
+    const r = Math.ceil(near / cell);
+    for (let i = 0; i < n; i++) {
+      const cx = Math.round((this.px[i] - x0) / cell), cz = Math.round((this.pz[i] - z0) / cell);
+      for (let jz = Math.max(0, cz - r); jz <= Math.min(h - 1, cz + r); jz++) {
+        const dz = z0 + jz * cell - this.pz[i];
+        for (let jx = Math.max(0, cx - r); jx <= Math.min(w - 1, cx + r); jx++) {
+          const dx = x0 + jx * cell - this.px[i], d = dx * dx + dz * dz, k = jz * w + jx;
+          if (d < bestD[k]) { bestD[k] = d; bestI[k] = i; }
+        }
+      }
+    }
+    for (let iz = 0; iz < h; iz++) {
+      const z = z0 + iz * cell;
+      const jz = Math.floor(iz / F), az = iz / F - jz;
+      for (let ix = 0; ix < w; ix++) {
+        const x = x0 + ix * cell;
+        const jx = Math.floor(ix / F), ax = ix / F - jx, k0 = jz * fw + jx;
+        const top = far[k0] + (far[k0 + 1] - far[k0]) * ax;
+        const bot = far[k0 + fw] + (far[k0 + fw + 1] - far[k0 + fw]) * ax;
+        let v = top + (bot - top) * az;
+        const bi = bestI[iz * w + ix], bd = bestD[iz * w + ix];
+        if (bi >= 0) {
+          const d = Math.sqrt(bd);
+          const lat = Math.abs((x - this.px[bi]) * this.nx[bi] + (z - this.pz[bi]) * this.nz[bi]);
+          const edge = Math.max(this.wallL[bi], this.wallR[bi]) + 6;
+          const t = lat < edge ? 1 : Math.max(0, 1 - (d - edge) / (near - edge));
+          const s = t * t * (3 - 2 * t);
+          v += (this.gy[bi] - v) * s;
+        }
+        y[iz * w + ix] = v;
+      }
+    }
+    return (this.terrain = { x0, z0, cell, w, h, y });
+  }
+
   pos(s: number, d: number, out = { x: 0, y: 0, z: 0, hx: 0, hz: 0 }) {
     const { i, j, t } = this.idx(s);
     const x = this.px[i] + (this.px[j] - this.px[i]) * t;

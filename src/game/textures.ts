@@ -611,22 +611,6 @@ export function pitFacadeTexture(lit = false) {
   return tex(c);
 }
 
-export function windowTexture(night: boolean) {
-  const [c, g] = canvas(256, 512);
-  const r = rng(5);
-  g.fillStyle = night ? "#0d1018" : "#6b7a8c";
-  g.fillRect(0, 0, 256, 512);
-  for (let y = 4; y < 512; y += 16) {
-    for (let x = 4; x < 256; x += 12) {
-      const lit = r();
-      if (night) g.fillStyle = lit < 0.45 ? `rgba(255,${200 + r() * 40},${120 + r() * 80},${0.5 + r() * 0.5})` : "#141925";
-      else g.fillStyle = lit < 0.5 ? "#a9c3d9" : "#8aa2b8";
-      g.fillRect(x, y, 8, 10);
-    }
-  }
-  return tex(c);
-}
-
 export function checkerTexture() {
   const [c, g] = canvas(256, 32);
   for (let x = 0; x < 32; x++) for (let y = 0; y < 4; y++) {
@@ -651,4 +635,112 @@ export function boardTexture(text: string) {
   g.textBaseline = "middle";
   g.fillText(text, 64, 68);
   return tex(c, false);
+}
+
+// Building facade at a real scale: the texture covers 8 window bays (3 m each) by 16 storeys
+// (3.6 m each), and the building shader maps it in metres, so a window is the same size on a
+// six-storey block and on a tower. Day colour, night windows and the surface response (glass
+// smooth and reflective, stone rough) share one layout so they line up exactly.
+export const FACADE_M = { w: 24, h: 57.6 };
+type FacadeKind = "day" | "night" | "surface";
+export function facadeTexture(kind: FacadeKind) {
+  const W = 512, H = 1024, bay = 64, floor = 64;
+  const [c, g] = canvas(W, H);
+  const r = rng(91);
+  // stone / panel ground: warm grey, with a faint vertical weathering streak per bay
+  g.fillStyle = kind === "day" ? "#cfcac0" : kind === "night" ? "#000000" : "rgb(0,230,0)";
+  g.fillRect(0, 0, W, H);
+  for (let fy = 0; fy < H / floor; fy++) {
+    const y0 = fy * floor;
+    for (let bx = 0; bx < W / bay; bx++) {
+      const x0 = bx * bay;
+      const wx = x0 + 9, wy = y0 + 15, ww = bay - 18, wh = floor - 22;
+      const v = r(), blind = r(), lit = r(), tone = r();
+      if (kind === "day") {
+        // spandrel weathering, a darker sill shadow under each window and a light sill edge
+        g.fillStyle = `rgba(70,64,58,${0.04 + v * 0.06})`;
+        g.fillRect(x0, y0, bay, floor);
+        g.fillStyle = "rgba(40,38,36,0.35)";
+        g.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+        // glass: sky reflection bright at the top, darker toward the sill
+        const grd = g.createLinearGradient(0, wy, 0, wy + wh);
+        const k = 0.85 + tone * 0.25;
+        grd.addColorStop(0, `rgb(${Math.round(150 * k)},${Math.round(172 * k)},${Math.round(194 * k)})`);
+        grd.addColorStop(0.55, `rgb(${Math.round(92 * k)},${Math.round(110 * k)},${Math.round(130 * k)})`);
+        grd.addColorStop(1, `rgb(${Math.round(60 * k)},${Math.round(72 * k)},${Math.round(88 * k)})`);
+        g.fillStyle = grd;
+        g.fillRect(wx, wy, ww, wh);
+        // blinds drawn part way down in some rooms
+        if (blind < 0.3) {
+          g.fillStyle = `rgba(222,214,196,${0.75 + v * 0.2})`;
+          g.fillRect(wx, wy, ww, wh * (0.25 + blind * 2));
+          g.fillStyle = "rgba(0,0,0,0.08)";
+          for (let s = wy + 3; s < wy + wh * (0.25 + blind * 2); s += 3) g.fillRect(wx, s, ww, 1);
+        }
+        // frame, mullion and transom
+        g.fillStyle = "#3a3d42";
+        g.fillRect(wx, wy, ww, 2); g.fillRect(wx, wy + wh - 2, ww, 2);
+        g.fillRect(wx, wy, 2, wh); g.fillRect(wx + ww - 2, wy, 2, wh);
+        g.fillRect(wx + ww / 2 - 1, wy, 2, wh);
+        g.fillRect(wx, wy + 12, ww, 2);
+        g.fillStyle = "rgba(255,255,255,0.55)";
+        g.fillRect(wx - 3, wy + wh + 3, ww + 6, 2);
+      } else if (kind === "night") {
+        if (lit < 0.42) {
+          const warm = r() < 0.75;
+          g.fillStyle = warm ? `rgb(255,${190 + Math.round(r() * 40)},${110 + Math.round(r() * 60)})` : `rgb(${190 + Math.round(r() * 30)},215,255)`;
+          g.globalAlpha = 0.45 + v * 0.55;
+          g.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
+          if (blind < 0.3) { g.globalAlpha *= 0.45; g.fillRect(wx + 2, wy + 2, ww - 4, (wh - 4) * (0.25 + blind * 2)); }
+          g.globalAlpha = 1;
+          g.fillStyle = "#000";
+          g.fillRect(wx + ww / 2 - 1, wy, 2, wh);
+        }
+      } else {
+        // green = roughness, blue = metalness: glass is smooth and reflective, frames are
+        // painted metal, the stone between them is rough and dielectric
+        g.fillStyle = "rgb(0,130,40)";
+        g.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+        g.fillStyle = blind < 0.3 ? "rgb(0,90,150)" : `rgb(0,${Math.round(28 + tone * 30)},210)`;
+        g.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
+      }
+    }
+    if (kind === "day") {
+      // floor slab line: a soft horizontal shadow every storey
+      g.fillStyle = "rgba(60,56,50,0.22)";
+      g.fillRect(0, y0 + floor - 3, W, 3);
+    }
+  }
+  return tex(c, true, kind !== "surface");
+}
+
+// Leaf clusters for the tree crowns: a grey-scale map (multiplied by the tree's own green) and
+// the same image as a bump map, so a crown reads as many small leaves catching the light
+// instead of a smooth painted ball.
+export function foliageTexture() {
+  const [c, g] = canvas(256, 256);
+  const r = rng(23);
+  g.fillStyle = "#8c8c8c";
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2600; i++) {
+    const x = r() * 256, y = r() * 256, s = 2 + r() * 5, a = r() * Math.PI;
+    const l = Math.round(125 + r() * 130);
+    g.fillStyle = `rgb(${l},${l},${l})`;
+    g.save(); g.translate(x, y); g.rotate(a);
+    g.beginPath(); g.ellipse(0, 0, s, s * 0.45, 0, 0, Math.PI * 2); g.fill();
+    // wrap so the tile has no seam
+    g.restore();
+    for (const [dx, dy] of [[256, 0], [-256, 0], [0, 256], [0, -256]]) {
+      if (x + dx < -8 || x + dx > 264 || y + dy < -8 || y + dy > 264) continue;
+      g.save(); g.translate(x + dx, y + dy); g.rotate(a);
+      g.beginPath(); g.ellipse(0, 0, s, s * 0.45, 0, 0, Math.PI * 2); g.fill();
+      g.restore();
+    }
+  }
+  // gaps between clusters, where the light does not reach
+  for (let i = 0; i < 260; i++) {
+    g.fillStyle = `rgba(10,12,8,${0.25 + r() * 0.35})`;
+    g.beginPath(); g.arc(r() * 256, r() * 256, 1 + r() * 2.5, 0, Math.PI * 2); g.fill();
+  }
+  return tex(c, true, true);
 }
