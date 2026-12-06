@@ -55,9 +55,11 @@ const GradeShader = {
       vec3 edge = clamp(c - n, vec3(-0.05), vec3(0.05));
       c += edge * (uSharpen * (0.45 + 0.55 * amp) + uNightBloom * 0.16);
       // contrast around mid grey, then saturation
-      c = (c - 0.5) * (uContrast + uNightBloom * 0.035) + 0.5;
+      // Preserve already tone-mapped highlight and shadow detail instead of clipping bright lamps.
+      float toneWeight = 4.0 * clamp(y0, 0.0, 1.0) * (1.0 - clamp(y0, 0.0, 1.0));
+      c += (c - 0.5) * (uContrast - 1.0 + uNightBloom * 0.035) * toneWeight;
       float l2 = dot(c, LUMA);
-      c = mix(vec3(l2), c, uSaturation + uNightBloom * 0.05);
+      c = mix(vec3(l2), c, 1.0 + (uSaturation - 1.0 + uNightBloom * 0.05) * toneWeight);
       // lens vignette: darkens the very corners, keeps the centre untouched
       float dv = length(vUv - 0.5) * 1.4142;
       c *= 1.0 - uVignette * smoothstep(0.42, 1.0, dv);
@@ -75,6 +77,7 @@ export class PostFX {
   private bloomScale = 0.55;
   private pixelWidth = 1;
   private pixelHeight = 1;
+  private sized = false;
 
   constructor(private renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, samples = 4) {
     // a float, multisampled target: the scene keeps its clean antialiased edges while bloom works
@@ -117,13 +120,16 @@ export class PostFX {
 
   setSize(w: number, h: number, pixelRatio: number) {
     // Size the buffers once in physical pixels, including after a resolution change.
-    this.composer.setSize(Math.round(w * pixelRatio), Math.round(h * pixelRatio));
-    (this.grade.uniforms.uRes.value as THREE.Vector2).set(w * pixelRatio, h * pixelRatio);
+    const pw = Math.max(1, Math.round(w * pixelRatio)), ph = Math.max(1, Math.round(h * pixelRatio));
+    if (this.sized && pw === this.pixelWidth && ph === this.pixelHeight) return;
+    this.sized = true;
+    this.composer.setSize(pw, ph);
+    (this.grade.uniforms.uRes.value as THREE.Vector2).set(pw, ph);
     // Bloom is a blur: drawing it at 60% of the picture's pixels is invisible in the result and
     // takes a large slice off the most expensive pass, which is what a corner or a pack of cars
     // used to pay for.
-    this.pixelWidth = w * pixelRatio;
-    this.pixelHeight = h * pixelRatio;
+    this.pixelWidth = pw;
+    this.pixelHeight = ph;
     this.bloom.setSize(this.pixelWidth * this.bloomScale, this.pixelHeight * this.bloomScale);
   }
 
