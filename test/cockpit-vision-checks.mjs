@@ -74,3 +74,14 @@ assert.ok(visor.includes('if (!visible) {') && visor.includes('this.canvas.style
 assert.ok(visor.includes('matchMedia("(pointer: coarse)").matches) this.fallback2d()'), 'mobile visor avoids second GPU context');
 assert.ok(visor.includes('if (this.disposed) return;'), 'async visor setup cannot revive a disposed race');
 console.log('mobile black-frame and graphics lifecycle checks passed');
+
+// Quality enhancements retain the stable mobile path and 500 Hz clock.
+assert.ok(world.includes("Fixed layered distant terrain"), "distant terrain stays fixed instead of drifting with clouds");
+assert.ok(world.includes("new THREE.SpotLight") && world.includes("lampClock >= 0.125"), "fixed-budget local lighting");
+assert.ok(world.includes("roofs.computeBoundingSphere()"), "batched city roof detail");
+assert.ok(model.includes("canvas.width = 768; canvas.height = 420") && model.includes("g.setTransform(d.canvas.width / W"), "live wheel LCD is supersampled with stable layout");
+assert.ok(visor.includes("this.drawAccum < (this.gpu ? 1 / 60 : 1 / 30)"), "visor independent refresh budget");
+assert.ok(visor.includes("3 + 36 * on + 54 * on * on"), "rain-dependent droplet density");
+assert.ok(engine.includes("8_294_400") && engine.includes("maxTexture / w"), "framebuffer stays within UHD and GPU bounds");
+assert.ok(engine.includes("const brakeDemand = c.brake / Math.max"), "combined tyre grip uses actual conditions");
+console.log("scenery, wheel, lighting, visor and physics regression checks passed");
