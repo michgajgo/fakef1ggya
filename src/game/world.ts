@@ -85,6 +85,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // A small fixed light pool illuminates real car/body materials near actual fixtures.
   // No extra shadow maps and no changes to the number of lights during a race.
   const localLamps: THREE.SpotLight[] = [];
+  const coarseLighting = matchMedia("(pointer: coarse)").matches;
   const fixturePositions: { x: number; y: number; z: number; tx: number; ty: number; tz: number }[] = [];
   const nearestFixtures = [-1, -1];
   const nearestDistances = [Infinity, Infinity];
@@ -2293,7 +2294,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // sky bounce: from the far side of the sun, low over the horizon, so the shaded side of a
       // car keeps its shape instead of crushing to black
       fill.color.copy(k.hemiSky);
-      fill.intensity = k.hemiI * 0.34 + k.lamps * 0.12;
+      fill.intensity = k.hemiI * 0.26 + k.lamps * 0.12;
       fillOffset.set(-k.lightDir.x * 150, 120, -k.lightDir.z * 150);
       // standing water: invisible on a dry track, a mirror once the surface is wet, and hardest at
       // night where the only light in it is the sky, the lamps and the tail lights
@@ -2309,7 +2310,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         lampShaftMat.uniforms.uLamps.value = lampsOn;
         lampShaftMat.uniforms.uRain.value = k.rain;
         lampHaloMat.uniforms.uLamps.value = lampsOn * (0.75 + 0.5 * k.dark);
-        lampShafts.visible = k.lamps > 0.03;
+        lampShafts.visible = k.lamps > 0.03 && !coarseLighting;
         lampHalo.visible = k.lamps > 0.03;
       }
       // The far mountains and the cloud deck are drawn without fog, so a thick rain mist has to
