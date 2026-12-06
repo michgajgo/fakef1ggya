@@ -5,6 +5,7 @@ import { PhoneWheel, neutralWheel, normalizeWheelCode, type WheelStatus } from "
 export default function Controller() {
   const [code, setCode] = useState(() => normalizeWheelCode(location.hash.slice(1)));
   const [status, setStatus] = useState<WheelStatus>("offline");
+  const [verify, setVerify] = useState("");
   const link = useRef<PhoneWheel | null>(null);
   const state = useRef(neutralWheel());
   const [steer, setSteer] = useState(0);
@@ -23,11 +24,12 @@ export default function Controller() {
     link.current?.send(s);
   };
   function connect() {
-    if (code.length !== 32) return;
-    link.current?.close(); state.current = neutralWheel(); clear();
+    if (code.length !== 6) return;
+    link.current?.close(); setVerify(""); state.current = neutralWheel(); clear();
     const p = new PhoneWheel(code, false); link.current = p;
     setStatus(p.status);
-    p.onStatus = s => { setStatus(s); if (s === "offline") clear(); };
+    p.onVerify = setVerify;
+    p.onStatus = s => { setStatus(s); if (s === "offline") { setVerify(""); clear(); } };
   }
   async function enableGyro() {
     sensor.current.enabled = false; clear();
@@ -109,8 +111,9 @@ export default function Controller() {
     </header>
     {!online ? <section className="m-auto w-full max-w-md space-y-4 rounded-xl border border-white/10 bg-white/5 p-5">
       <p>주행 기기에서 스마트폰 핸들을 선택한 뒤 연결 코드를 입력하세요. 두 기기는 같은 Wi-Fi일 필요가 없어요. LTE·5G 또는 다른 Wi-Fi에서도 인터넷 연결이 있으면 사용할 수 있어요.</p>
-      <input aria-label="연결 코드" className="w-full rounded bg-black p-3 font-mono text-sm" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={code} placeholder="32자리 연결 코드" onChange={e => setCode(normalizeWheelCode(e.target.value))} />
-      <button className="w-full rounded bg-[#e10600] py-3 font-bold disabled:opacity-40" disabled={code.length !== 32} onClick={connect}>{status === "offline" ? "핸들 연결" : "다시 연결"}</button>
+      <input aria-label="연결 코드" className="w-full rounded bg-black p-3 font-mono text-sm" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={code} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} placeholder="6자리 연결 코드" onChange={e => setCode(normalizeWheelCode(e.target.value))} />
+      <button className="w-full rounded bg-[#e10600] py-3 font-bold disabled:opacity-40" disabled={code.length !== 6} onClick={connect}>{status === "offline" ? "핸들 연결" : "다시 연결"}</button>
+      {verify && status === "connecting" && <div className="rounded-lg border border-green-400/40 p-3 text-center"><p className="text-xs">아이패드에도 아래 확인 번호가 표시됩니다. 같은 번호인지 확인한 뒤 아이패드에서 연결 허용을 누르세요.</p><div className="my-2 font-mono text-3xl tracking-[.2em] text-green-300">{verify}</div></div>}
       <p className="text-xs text-[#aab2c3]">같은 네트워크에서는 직접 연결을 시도하고, 다른 네트워크에서는 암호화된 인터넷 중계를 사용해요. 연결이 실패하면 인터넷 연결을 확인하고 주행 화면에서 새 코드를 만들어 주세요.</p>
     </section> : <section className="flex flex-1 flex-col justify-center gap-3 landscape:flex-row landscape:items-center">
       <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2">
