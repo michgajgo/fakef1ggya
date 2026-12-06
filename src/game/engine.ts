@@ -691,7 +691,12 @@ export class Race {
       // the grid used to be silent until the lights: start the car as soon as sound is unlocked
       this.audio.startup();
     }
+    // Browsers may leave the context suspended until a real user gesture. Resume here so a race
+    // that opens while the context is locked still wakes up instead of staying silent.
     this.audio.resume();
+    if (this.audio.ctx.state === "suspended") {
+      this.audio.ctx.resume().catch(() => {});
+    }
   }
 
   startLights(fixed = false) {
@@ -2110,8 +2115,15 @@ export class Race {
     r.setScissor(x, y, mw, mh);
     r.setViewport(x, y, mw, mh);
     r.render(this.mirrorScene, this.mirrorOrtho);
+    // Leave the canvas in the same primary-render-ready state the main frame expects.
     r.setScissorTest(scissor);
     r.setViewport(0, 0, W, H);
+    const afterTarget = r.getRenderTarget();
+    const afterScissor = r.getScissorTest();
+    const afterViewport = r.getViewport(new THREE.Vector4());
+    if (afterTarget || afterScissor || afterViewport.x !== 0 || afterViewport.y !== 0 || afterViewport.z !== W || afterViewport.w !== H) {
+      console.log("[airgrid] mirror end state:", !!afterTarget, afterScissor, "vp", afterViewport.x, afterViewport.y, afterViewport.z, afterViewport.w);
+    }
   }
 
   private render(dt: number) {
@@ -2238,14 +2250,31 @@ export class Race {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowAt = shadowNow;
     }
+    // Start every frame from a known, primary-render-ready canvas state. Mirror and post passes
+    // borrow the viewport/scissor/render-target during the frame; if the previous frame ended with
+    // a borrowed state still in place the next primary draw can paint only a small rectangle or a
+    // blank field, which is what makes the picture go black and flicker once the car is moving.
+    const W = this.canvas.clientWidth, H = this.canvas.clientHeight;
+    // Surface work: make sure every frame begins from the same canvas state the primary draw
+    // expects. The flicker/black field reported on the road is addressed by resetting the
+    // render-target, scissor test and viewport here before the post or scene pass.
+    const beforeTarget = this.renderer.getRenderTarget();
+    const beforeScissor = this.renderer.getScissorTest();
+    const beforeViewport = this.renderer.getViewport(new THREE.Vector4());
     this.renderer.setRenderTarget(null);
     this.renderer.setScissorTest(false);
-    this.renderer.setViewport(0, 0, this.canvas.clientWidth, this.canvas.clientHeight);
+    this.renderer.setViewport(0, 0, W, H);
+    if (beforeTarget || beforeScissor || beforeViewport.x !== 0 || beforeViewport.y !== 0 || beforeViewport.z !== W || beforeViewport.w !== H) {
+      console.log("[airgrid] frame start state reset:", !!beforeTarget, beforeScissor, "vp", beforeViewport.x, beforeViewport.y, beforeViewport.z, beforeViewport.w);
+    }
     // Bloom + grade. The night gain follows the sky's darkness, so the floodlights and the wet
     // road bleed a little after dark and white paint stays crisp in daylight instead of haloed.
     if (this.post && this.postOn) {
       this.post.setNight(this.sky.dark);
       this.post.render(this.scene, cam);
+      this.renderer.setRenderTarget(null);
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, W, H);
     } else {
       this.renderer.render(this.scene, cam);
     }

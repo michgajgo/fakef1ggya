@@ -162,7 +162,17 @@ export class EngineAudio {
     this.o1.start(); this.o2.start(); this.o3.start(); this.o4.start(); this.turbo.start(); this.rainLfo.start(); noise.start();
   }
 
-  resume() { this.wantRun = true; if (this.ctx.state !== "running") this.ctx.resume().catch(() => {}); }
+  resume() {
+    this.wantRun = true;
+    const before = this.ctx.state;
+    if (this.ctx.state !== "running") this.ctx.resume().catch(() => {});
+    // Help diagnose a silent race: log the context state around the resume so a suspended start
+    // that never wakes up is visible in the console instead of just going quiet.
+    const after = this.ctx.state;
+    if (before !== "running" || after !== "running") {
+      console.log("[airgrid] EngineAudio.resume:", before, "->", after);
+    }
+  }
 
   // Positions in world metres, the listener at the cockpit camera and its forward direction on
   // the ground plane. The browser's panner does the direction and the distance law for us.
