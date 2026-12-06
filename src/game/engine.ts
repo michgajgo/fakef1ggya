@@ -231,7 +231,7 @@ const speedCap = (team: number, drs: boolean) =>
   TEAMS[team]?.id === "apex" ? (drs ? TOP_SPEED_DRS : TOP_SPEED) : drs ? RIVAL_TOP_DRS : RIVAL_TOP;
 export class Race {
   track: Track;
-  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: false, drs: false };
+  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: false, drs: false, fastSteer: false };
   phase: Hud["phase"] = "grid";
   onHud?: (h: Hud) => void;
   onLap?: (lap: LapEntry) => void;
@@ -1579,7 +1579,7 @@ export class Race {
     // in a straight line. Nothing steers the car now but the driver.
     // The wheel answers the hands a little quicker, so a corner is caught with one clean input
     // instead of the car taking half a second to build its turn-in.
-    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (21 + 9 * turnIn)));
+    c.steer += (steer - c.steer) * (1 - Math.exp(-dt * (this.input.fastSteer ? 105 : 21 + 9 * turnIn)));
     const kCmd = -c.steer * kMax;
     // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a
     // little. Only real braking pressure takes front grip away now, so a light trail of brake
