@@ -32,7 +32,12 @@ try {
   await on.click(); await p.waitForFunction(()=>starts>0 && contexts.some(c=>c.state==='running'));
   assert.equal(await p.evaluate(()=>navigator.audioSession.type),'ambient');
   // WebKit may expose a suspension without delivering a MediaSession pause action.
-  await p.evaluate(()=>contexts.at(-1).suspend()); await on.waitFor(); await interruptions();
+  await p.evaluate(async()=>{
+    const loaded=performance.getEntriesByType('resource').find(e=>new URL(e.name).pathname==='/src/game/audio.ts');
+    const a=await import(loaded.name); const ctx=contexts.at(-1);
+    // Simulate WebKit delaying notification until an incoming radio call.
+    ctx.onstatechange=null; await ctx.suspend(); a.playWeatherRadio();
+  }); await on.waitFor(); await interruptions();
   assert.equal(await p.evaluate(()=>contexts.every(c=>c.state==='closed')),true);
   await on.click(); await p.waitForFunction(()=>contexts.some(c=>c.state==='running'));
   await p.evaluate(()=>window.dispatchEvent(new Event('pagehide'))); await interruptions();
