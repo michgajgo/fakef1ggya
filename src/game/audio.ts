@@ -37,6 +37,7 @@ export const soundPaused = () => paused;
 const listeners = new Set<() => void>();
 export function observeSound(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
 const engines = new Set<EngineAudio>();
+const played = new WeakSet<AudioContext>();
 let ownsControls = false;
 function mayPlay() { return !paused && audioForeground(); }
 export function setSoundPaused(value: boolean, persist = true) {
@@ -54,6 +55,7 @@ function watchContext(ctx: AudioContext) {
   let ran = ctx.state === "running";
   const running = () => {
     ran = true;
+    played.add(ctx);
     if (ownsControls || !mayPlay()) return;
     ownsControls = true;
     // Accept pause/stop if the OS nevertheless exposes controls; never install a play handler.
@@ -64,6 +66,16 @@ function watchContext(ctx: AudioContext) {
     else if (ran && ctx.state !== "closed" && mayPlay()) setSoundPaused(true, false);
   };
   if (ran) running();
+}
+// WebKit updates state before dispatching statechange. An incoming radio cue in
+// that interval must not open a second output or resume the interrupted one.
+function mayStartOutput() {
+  if (!mayPlay()) return false;
+  const interrupted = (c: AudioContext) => String(c.state) === "interrupted" || (played.has(c) && c.state === "suspended");
+  if ((clipCtx && interrupted(clipCtx)) || Array.from(engines).some(e => interrupted(e.ctx))) {
+    setSoundPaused(true, false); return false;
+  }
+  return true;
 }
 export class EngineAudio {
   ctx: AudioContext;
@@ -242,7 +254,7 @@ export class EngineAudio {
   }
 
   resume() {
-    if (this.closed || !mayPlay()) return;
+    if (this.closed || !mayStartOutput()) return;
     if (!audioForeground()) { this.pauseForBackground(); return; }
     if (!micOpen) setSessionType("ambient");
     this.level();
@@ -571,7 +583,7 @@ function loadClip(name: string) {
   return p;
 }
 function wakeClips() {
-  if (!mayPlay()) return null;
+  if (!mayStartOutput()) return null;
   const ctx = clipContext();
   if (!ctx || !audioForeground()) return null;
   if (!micOpen) setSessionType("ambient");
