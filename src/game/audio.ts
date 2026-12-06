@@ -183,13 +183,16 @@ export class EngineAudio {
     this.lp.Q.value = 0.95;
     this.eng = ctx.createGain();
     this.eng.gain.value = 0;
-    this.o1 = ctx.createOscillator(); this.o1.type = "sawtooth";
-    this.o2 = ctx.createOscillator(); this.o2.type = "sawtooth"; this.o2.detune.value = 14;
-    this.o3 = ctx.createOscillator(); this.o3.type = "square";
+    // Original harmonic spectra, not samples from a commercial game. The firing
+    // fundamental is the V6 pulse; the lower mechanical order supplies body.
+    const wave = (harmonics: number[]) => ctx.createPeriodicWave(new Float32Array(harmonics.length), new Float32Array(harmonics));
+    this.o1 = ctx.createOscillator(); this.o1.setPeriodicWave(wave([0,1,0.57,0.39,0.24,0.18,0.11,0.08,0.04,0.025]));
+    this.o2 = ctx.createOscillator(); this.o2.setPeriodicWave(wave([0,0.75,0.28,0.62,0.19,0.34,0.13,0.16,0.07])); this.o2.detune.value = 3;
+    this.o3 = ctx.createOscillator(); this.o3.setPeriodicWave(wave([0,1,0.18,0.12,0.04]));
     const g3 = ctx.createGain(); g3.gain.value = 0.12;
     // An octave above the body note: the hard, bright edge of a V6 that a pair of saws alone
     // cannot make. Quiet enough that it adds bite without turning into a buzz.
-    this.o4 = ctx.createOscillator(); this.o4.type = "sawtooth"; this.o4.detune.value = -6;
+    this.o4 = ctx.createOscillator(); this.o4.setPeriodicWave(wave([0,1,0.45,0.22,0.12,0.05])); this.o4.detune.value = -3;
     const g4 = ctx.createGain(); g4.gain.value = 0.08;
     this.o1.connect(drive); this.o2.connect(drive); this.o3.connect(g3).connect(drive); this.o4.connect(g4).connect(drive);
     shaper.connect(this.lp).connect(this.rasp).connect(this.eng).connect(this.master);
@@ -318,22 +321,23 @@ export class EngineAudio {
     if (t - this.lastCtl < 1 / 60) return;
     this.lastCtl = t;
     const f = (rpm / 60) * 3; // 6 cylinders, 3 firings per revolution
-    this.o1.frequency.setTargetAtTime(f / 2, t, 0.02);
-    this.o2.frequency.setTargetAtTime(f / 2, t, 0.02);
-    this.o3.frequency.setTargetAtTime(f / 4, t, 0.02);
-    this.o4.frequency.setTargetAtTime(f, t, 0.02);
+    this.o1.frequency.setTargetAtTime(f, t, 0.016);
+    this.o2.frequency.setTargetAtTime(f / 2, t, 0.018);
+    this.o3.frequency.setTargetAtTime(f / 3, t, 0.02);
+    this.o4.frequency.setTargetAtTime(f * 2, t, 0.018);
     // open the filter further up the revs than before: the old 4 kHz ceiling at full throttle
     // filed the top off the note and made it sound muffled through a phone speaker
-    this.lp.frequency.setTargetAtTime(620 + throttle * 3200 + rpm * 0.12, t, 0.04);
+    this.lp.frequency.setTargetAtTime(780 + throttle * 3500 + rpm * 0.16, t, 0.035);
     // the rasp sits an octave and a half above the firing frequency and climbs with the revs
-    this.rasp.frequency.setTargetAtTime(380 + f * 1.7, t, 0.05);
+    this.rasp.frequency.setTargetAtTime(420 + f * 1.8, t, 0.045);
+    this.rasp.gain.setTargetAtTime(0.8 + throttle * 2.8, t, 0.055);
     // a gear change owns the gain for a moment, so the cut is heard instead of being
     // overwritten by the next frame's target and smeared into a wobble
     // the exhaust is the sound of the game: idle is clearly audible and full throttle is loud
     if (t >= this.cutUntil) this.eng.gain.setTargetAtTime(0.2 + throttle * 0.34, t, 0.05);
     this.windF.frequency.setTargetAtTime(180 + Math.min(90, speed) * 4.5, t, 0.1);
     this.wind.gain.setTargetAtTime(Math.min(0.045, (speed / 95) ** 2 * 0.045), t, 0.18);
-    this.hiss.gain.setTargetAtTime(0, t, 0.3);
+    this.hiss.gain.setTargetAtTime(Math.min(0.012, (speed / 95) ** 2 * 0.012) * (0.7 + wetness * 0.3), t, 0.18);
     // tyre scrub: a band that rises with the slide, so a lock-up is a squeal and a small slip is a hiss
     // a wide, soft band: a narrow high-Q peak here squealed like an electrical hiss when the
     // tyres slid a little on every corner
