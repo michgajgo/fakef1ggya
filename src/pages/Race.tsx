@@ -6,7 +6,7 @@ import { WEATHER, fmtClock, parseHour, parseWeather, partOfDay, randomStartHour,
 import { Race, type Hud } from "../game/engine";
 import { Vision, type Sensitivity, type VisionState } from "../game/vision";
 import { TeamRadio, type RadioMode, type VoiceStatus } from "../game/voice";
-import { playBoxBox, prepareRadioAudio, startMusic, stopMusic, stopRadioAudio, audioForeground, onAudioForeground, observeSound, soundPaused, setSoundPaused, restoreWantedTheme } from "../game/audio";
+import { playBoxBox, prepareRadioAudio, startMusic, stopMusic, stopRadioAudio, audioForeground, onAudioForeground, observeSound, soundPaused, setSoundPaused, restoreWantedTheme, beginRaceAudioIntent } from "../game/audio";
 import { COMPOUNDS, type Compound } from "../game/tires";
 import { LEVELS, parseLevel, parseRaceLaps, type Level } from "../game/settings";
 import { Room, normalizeCode, validCode, type RoomPlayer, type RoomStatus } from "../lib/multiplayer";
@@ -461,7 +461,7 @@ export default function RacePage() {
     if (silverstone) startMusic(0.32);
     else stopMusic();
     r.enableAudio();
-    r.audio?.mute(muted);
+    r.audio?.mute(soundPaused());
     if (practice && inRoom) r.startPractice();
     // a guest room drops the lights on a fixed clock so every screen starts together
     else r.startLights(inRoom);
@@ -476,6 +476,7 @@ export default function RacePage() {
   // Microphone -> camera -> calibrated grip -> start. Keyboard bypasses camera only.
   async function go() {
     if (check || raceRef.current?.phase !== "grid") return;
+    beginRaceAudioIntent();
     raceRef.current?.enableAudio();
     prepareRadioAudio();
     if (voiceCheck) { setCheck("voice"); return; }
@@ -646,6 +647,7 @@ export default function RacePage() {
   function toggleReady() {
     const next = !myReady;
     if (next) {
+      beginRaceAudioIntent();
       raceRef.current?.enableAudio(); // this click is the one that unlocks race sound
       if (control === "camera" && cam !== "on") void startCamera();
     }
