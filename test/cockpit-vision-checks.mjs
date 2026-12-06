@@ -138,3 +138,6 @@ assert.ok(engine.includes("One ordered neighbour pass") && engine.includes("riva
 assert.ok(world.includes("fanClock >= 1 / 15") && world.includes("instanceMatrix.addUpdateRange"), "bounded crowd update traffic");
 assert.ok(engine.includes("this.fps < target * 0.65 ? 0.75 : 1.5"), "earlier adaptive quality response");
 console.log("cross-network wheel, quiet rain, and adaptive race performance checks passed");
+
+assert.ok(model.includes("shadow.visible = false") && !model.includes("contactShadowTexture"), "vehicle contact shadows are not rendered");
+assert.ok(!engine.includes("setShadowSize(") && !engine.includes("shadowHz"), "no adaptive shadow allocation or update scheduler");
