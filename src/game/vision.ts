@@ -103,6 +103,7 @@ export class Vision {
   private pose?: PoseLandmarker;
   private stream?: MediaStream;
   private running = false;
+  private generation = 0;
   private busy = false;
   // GPU is the default; ?cpuvision forces the CPU path (slow or missing graphics drivers)
   prefer: "GPU" | "CPU" = /cpuvision/.test(location.search) ? "CPU" : "GPU";
@@ -173,6 +174,9 @@ export class Vision {
   setSensitivity(s: Sensitivity) { this.maxAngle = SENSITIVITY[s]; }
 
   async start(onStatus: (msg: string) => void) {
+    const generation = ++this.generation;
+    const ensureActive = () => { if (generation !== this.generation) { this.stop(); throw new DOMException("카메라 시작이 취소됐어요", "AbortError"); } };
+    try {
     onStatus("카메라 권한을 요청하고 있어요");
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
@@ -186,17 +190,22 @@ export class Vision {
       if ((e as DOMException)?.name !== "OverconstrainedError") throw e;
       this.stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
     }
+    ensureActive();
     this.video.srcObject = this.stream;
     await this.video.play();
+    ensureActive();
     onStatus("손 인식 모델을 불러오고 있어요");
     const ok = await this.startWorker().catch(() => false);
+    ensureActive();
     if (!ok) {
       onStatus("손 인식 모델을 불러오고 있어요 (호환 모드)");
       await this.startMain();
+      ensureActive();
     }
     this.state.ready = true;
     this.running = true;
     this.pump();
+    } catch (error) { this.stop(); throw error; }
   }
 
   private startWorker() {
@@ -673,12 +682,15 @@ export class Vision {
   }
 
   stop() {
+    ++this.generation;
     this.running = false;
     this.busy = false;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.worker?.terminate();
     this.hand?.close();
     this.pose?.close();
+    this.stream = undefined; this.worker = undefined; this.hand = undefined; this.pose = undefined;
+    this.video.srcObject = null;
   }
 }
 

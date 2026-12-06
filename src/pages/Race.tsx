@@ -427,8 +427,8 @@ export default function RacePage() {
   async function startCamera() {
     if (visionRef.current?.state.ready) return true;
     setCam("loading");
+    const v = new Vision();
     try {
-      const v = new Vision();
       visionRef.current = v;
       await v.start(setCamMsg);
       v.setSensitivity(sens);
@@ -436,7 +436,9 @@ export default function RacePage() {
       setCamMsg("");
       return true;
     } catch (e) {
-      visionRef.current = null;
+      v.stop();
+      if (visionRef.current === v) visionRef.current = null;
+      if ((e as DOMException)?.name === "AbortError") return false;
       setCam("error");
       const err = e as DOMException;
       setCamMsg(
