@@ -99,7 +99,7 @@ vec2 wsRipples( vec2 p, float t ) {
 // How much light a soaked surface gives back against a dry one, and how smooth it gets
 const WET_ALBEDO = 0.34;
 const DAMP_ROUGHNESS = 0.20;
-const PUDDLE_ROUGHNESS = 0.075;
+const PUDDLE_ROUGHNESS = 0.045;
 
 export function applyWetRoad(material: THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {
@@ -126,6 +126,19 @@ uniform float uWetTime;
 uniform vec3 uTail[4];
 uniform float uTailOn;
 ${NOISE_GLSL}
+// One-bounce analytic ray tracing against finite light-source proxies. No extra render target.
+float wsTraceEmitter(vec3 origin, vec3 dir, vec3 center, float radius, float rough) {
+  vec3 oc = center - origin;
+  float t = dot(oc, dir);
+  if (t <= 0.0 || t > 180.0) return 0.0;
+  float d2 = max(0.0, dot(oc, oc) - t*t);
+  float footprint = radius + t * (0.009 + rough * 0.10);
+  float discriminant = footprint*footprint - d2;
+  if (discriminant <= 0.0) return 0.0;
+  float hit = t - sqrt(discriminant);
+  if (hit < 0.0) return 0.0;
+  return smoothstep(0.0, footprint*footprint, discriminant) * radius / max(radius, footprint);
+}
 vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, float wet, float rough) {
   vec3 ray = fixture - vWetP;
   float d2 = max(dot(ray, ray), 1.0);
@@ -137,7 +150,9 @@ vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, float wet, float rou
   float attenuation = (240.0 * downwardBeam + 26.0 * smoothstep(-0.02, 0.5, L.y)) / (72.0 + d2);
   float glossy = max(0.0, dot(reflect(-L, surface), viewDir));
   float specular = pow(glossy, mix(64.0, 11.0, rough));
-  return vec2(max(0.0, dot(L, surface)), specular * wet) * attenuation;
+  float traced = 0.0;
+  if (wet > 0.02) traced = wsTraceEmitter(vWetP, reflect(-viewDir, surface), fixture, 0.85, rough);
+  return vec2(max(0.0, dot(L, surface)), (specular + 3.4 * traced) * min(wet, 1.0)) * attenuation;
 }`,
       )
       .replace(
@@ -198,7 +213,7 @@ float broadWet = 0.0;
 if (uCircuitLights > 0.001) {
   vec3 sight = normalize(cameraPosition - vWetP);
   vec3 surface = normalize(transpose(mat3(viewMatrix)) * normal);
-  float fresnel = 0.05 + 0.90 * pow(1.0 - clamp(dot(surface, sight), 0.0, 1.0), 5.0);
+  float fresnel = 0.025 + 0.975 * pow(1.0 - clamp(dot(surface, sight), 0.0, 1.0), 5.0);
   vec2 lit = fixtureLight(vLampA, sight, surface, uWet, roughnessFactor)
            + fixtureLight(vLampB, sight, surface, uWet, roughnessFactor);
   vec3 lampColor = uCircuitLights * vec3(1.0, 0.94, 0.83);
@@ -215,7 +230,9 @@ if (uTailOn > 0.001) {
     vec3 H = normalize(L + sight);
     float glossy = pow(max(dot(surface, H), 0.0), 90.0);
     float pool = 1.0 / (1.0 + d2 * 0.45);
-    reflectedLight.directSpecular += vec3(1.0, 0.05, 0.02) * glossy * pool * uTailOn * 7.5;
+    float traced = 0.0;
+    if (uWet > 0.02) traced = wsTraceEmitter(vWetP, reflect(-sight, surface), uTail[i], 0.13, roughnessFactor);
+    reflectedLight.directSpecular += vec3(1.0, 0.05, 0.02) * (glossy * pool * 7.5 + traced * 2.8) * uTailOn * min(1.0, uWet + 0.08);
     reflectedLight.directDiffuse += vec3(0.55, 0.02, 0.01) * pool * 0.16 * uTailOn;
   }
 }`)
@@ -268,6 +285,6 @@ if (uTailOn > 0.001) {
 }`,
       );
   };
-  material.customProgramCacheKey = () => "wet-road-rubber-v5";
+  material.customProgramCacheKey = () => "wet-road-analytic-ray-v6";
   material.needsUpdate = true;
 }
