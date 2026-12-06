@@ -12,6 +12,8 @@ import { LEVELS, type Level } from "./settings";
 import { Crew, Debris, Rain, Smoke, Spray, Sparks, Splash } from "./fx";
 import { setTailLights } from "./wetshader";
 import { Ghosts, type RemoteCar } from "./ghosts";
+import { PostFX } from "./postfx";
+import { installVolumetricFog } from "./fog";
 
 export type RaceOptions = {
   circuit: CircuitMeta["id"];
@@ -416,6 +418,23 @@ export class Race {
   private tmpLook = new THREE.Vector3();
   private tmpJitter = new THREE.Vector3();
   private tmpEye = new THREE.Vector3();
+  // the final picture: HDR bloom and the colour grade. Built after the first resize has measured
+  // the screen; `?nopost` or a machine that cannot hold the frame rate falls back to a direct draw
+  private post: PostFX | null = null;
+  private postOn = !/nopost/.test(location.search);
+  private postDrops = 0;
+  // three nearest rivals, reused every frame: the audio placement used to allocate an array, 21
+  // small objects and a sort on every rendered frame, and that garbage is a hitch the eye sees
+  private nearBuf: { x: number; y: number; z: number; speed: number; throttle: number; d: number }[] = [
+    { x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
+    { x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
+    { x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
+  ];
+  private nearOut: { x: number; y: number; z: number; speed: number; throttle: number; d: number }[] = [];
+  // the last few frames' CPU time. The quality decision reads the median, not the mean, so one
+  // long frame (a texture upload, a shader compile, a garbage collection) cannot be mistaken for
+  // a machine that is really too slow, and the picture does not step down and up around it.
+  private workHist: number[] = [];
   // 1 at the lights, 0 once the car is away: the starting view looks a little further up
   // DRS state for the player
   private drsOn = false;
@@ -474,8 +493,14 @@ export class Race {
     );
     this.mirrorQuad.frustumCulled = false;
     this.mirrorScene.add(this.mirrorQuad);
+    // the fog chunk must be replaced before the first material compiles
+    installVolumetricFog();
     this.world = buildWorld(this.scene, this.track, r);
     this.world.setShadowSize(this.shadowSize);
+    // HDR bloom and grade: the bright things in an HDR scene (lamps, glints, the wet road) bleed
+    // into their neighbours the way a camera lens does, and the grade puts the contrast back that
+    // the tone map flattens. A phone-class GPU gets no extra multisampling here.
+    if (this.postOn) this.post = new PostFX(r, this.scene, this.camera, this.opts.perf ? 0 : 2);
     this.weather = opts.weather ?? "clear";
     this.startRain = WEATHER[this.weather].rain;
     this.rainRate = this.surfaceWater = this.startRain;
@@ -732,6 +757,9 @@ export class Race {
     }
     this.lines = Math.min(this.lines, this.lineCap);
     this.renderer.setDrawingBufferSize(w, h, Math.min(dpr, this.lines / h));
+    // the composer's buffers follow the drawing buffer, not the CSS size: one pixel per drawn
+    // pixel, so bloom never softens the picture it is added to
+    this.post?.setSize(w, h, this.renderer.getPixelRatio());
     this.visor.resize(w, h);
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
     if (this.mirrorRT) {
@@ -801,8 +829,14 @@ export class Race {
       } else this.shadowSlowT = Math.max(0, this.shadowSlowT - 0.25);
       if (this.phase !== "grid") {
         // A dip has to last to count: one slow quarter second is a corner, a shader compile or a
-        // texture upload, not a machine that cannot hold the frame rate.
-        const slowNow = this.workMs > budget * 0.92 || this.fps < target * 0.9;
+        // texture upload, not a machine that cannot hold the frame rate. The reading is the
+        // median CPU time of the last two dozen frames, so a lone spike cannot move it.
+        let med = this.workMs;
+        if (this.workHist.length > 4) {
+          const sorted = this.workHist.slice().sort((a, b) => a - b);
+          med = sorted[sorted.length >> 1];
+        }
+        const slowNow = med > budget * 0.92 || this.fps < target * 0.9;
         this.slowT = slowNow ? this.slowT + 0.25 : 0;
         // A drop reallocates the whole drawing buffer, which is a visible flash. It is worth it
         // only for a machine that is clearly failing, so the dip must last five seconds and the
@@ -819,6 +853,11 @@ export class Race {
           // bought with fewer lines, not by dropping to a blurry 540-line image.
           const floor = this.opts.perf ? 720 : 960;
           if (this.lines > floor) { this.lines = Math.max(floor, this.lines - step); this.resize(); }
+          // Bloom is the most expensive full-screen pass. A machine that is already failing gives
+          // it up (a smaller blur buffer first, then the whole post chain) before it loses the
+          // resolution the road's detail lives in.
+          this.post?.reduceBloomCost();
+          if (++this.postDrops >= 4) { this.postOn = false; this.post?.setEnabled(false); }
         } else if (!slowNow && this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
           // Sharpness comes back when the frames fit again, but only after a long calm spell and
           // at most once a minute: the old quick raise/lower cycle was itself a slow flicker.
@@ -846,7 +885,10 @@ export class Race {
     this.lastRender = now;
     this.render(this.renderAcc);
     this.fpsN++; // Count rendered frames, not animation callbacks.
-    this.workMs += (performance.now() - work0 - this.workMs) * 0.08;
+    const work = performance.now() - work0;
+    this.workMs += (work - this.workMs) * 0.08;
+    this.workHist.push(work);
+    if (this.workHist.length > 24) this.workHist.shift();
     this.renderAcc = 0;
   };
 
@@ -1720,8 +1762,10 @@ export class Race {
         // side by side: shove apart sideways, twitch the heading, rock the bodies
         const dir = Math.sign(dd || 1);
         A.d -= dir * penD * 0.35; B.d += dir * penD * 0.35;
-        const closing = (A.vd - B.vd) * dir;
-        const J = Math.max(0, 1.6 + closing * 0.5);
+        // how fast the two are really closing on each other sideways, from each car's own motion
+        // this step: a car leaning on another hard shoves more than one resting against it
+        const closing = Math.max(0, (lat[A.idx] - lat[B.idx]) * dir);
+        const J = 1.4 + Math.min(6, closing) * 0.65;
         // wheel against wheel: the car further back clips its wing on the other's tyre
         const back = ds > 0 ? A : B, other = back === A ? B : A;
         const squeeze = (lat[A.idx] - lat[B.idx]) * dir;
@@ -1729,19 +1773,33 @@ export class Race {
         // The sideways shove above runs every step so the cars cannot overlap, but the impulses
         // may only land on a fresh touch. Adding the shove and the visual yaw on all 120 steps a
         // second made a rival alongside buzz and shake violently; one impulse per contact instead.
+        // A contact near a nose turns that car away, a contact near a rear turns it into the
+        // other car: the couple is what separates a real sideways brush from a soft wall.
+        const couple = Math.max(-1, Math.min(1, ds / 5.4)) * dir;
         if (fresh) {
           A.vd -= dir * J * 0.5; B.vd += dir * J * 0.5;
           for (const [c, sg] of [[A, -dir], [B, dir]] as [Car, number][]) {
-            if (c.player) c.psi += sg * 0.025; else c.yawKick += sg * 0.05;
-            c.rollV += -sg * 0.9;
+            const kick = sg * (0.025 + closing * 0.008) + (c === A ? couple : -couple) * 0.012;
+            if (c.player) c.psi += Math.max(-0.06, Math.min(0.06, kick));
+            else c.yawKick += Math.max(-0.12, Math.min(0.12, kick * 2));
+            c.rollV += -sg * (0.8 + closing * 0.12);
           }
         }
-        A.v *= 1 - 0.6 * dt; B.v *= 1 - 0.6 * dt;
+        A.v *= 1 - (0.45 + closing * 0.05) * dt; B.v *= 1 - 0.45 * dt;
         hard = J;
       } else {
         const [back, front] = ds > 0 ? [A, B] : [B, A];
         back.s -= penS * 0.6; front.s += penS * 0.4;
         const hit = Math.max(0, back.v - front.v);
+        // The nose rarely lands dead centre. The struck car is pushed off line and the car behind
+        // loses a little of its steering, so a rear-end tap reads as contact instead of a bump
+        // that only changes the speed numbers.
+        if (fresh) {
+          const off = Math.max(-1.3, Math.min(1.3, front.d - back.d));
+          front.vd += off * Math.min(2.4, 0.6 + hit * 0.1);
+          back.vd -= off * 0.35;
+          if (front.player) front.psi += off * 0.006; else front.yawKick += off * 0.02;
+        }
         // nose into a gearbox: the front wing of the car behind, the rear wing of the car ahead
         if (hit > 3) {
           const amt = (hit - 3) * 0.055 * hurtK, off = front.d - back.d;
@@ -2183,21 +2241,41 @@ export class Race {
     this.renderer.setRenderTarget(null);
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, this.canvas.clientWidth, this.canvas.clientHeight);
-    this.renderer.render(this.scene, cam);
+    // Bloom + grade. The night gain follows the sky's darkness, so the floodlights and the wet
+    // road bleed a little after dark and white paint stays crisp in daylight instead of haloed.
+    if (this.post && this.postOn) {
+      this.post.setNight(this.sky.dark);
+      this.post.render(this.scene, cam);
+    } else {
+      this.renderer.render(this.scene, cam);
+    }
     // The visor is ahead of the lens: it is drawn over the finished frame, never into the scene.
     this.visor.draw(mode === "dash", dt, this.rainRate, Math.abs(this.player.v));
     if (this.audio) {
       cam.getWorldDirection(this.tmpLook);
-      const near = this.cars
-        .filter((c) => c !== this.player && c.pit === "none")
-        .map((c) => {
-          const o = c.rig.root.position;
-          const dx = o.x - cam.position.x, dy = o.y - cam.position.y, dz = o.z - cam.position.z;
-          return { x: o.x, y: o.y, z: o.z, speed: Math.abs(c.v), throttle: Math.min(1, Math.abs(c.v) / 60), d: dx * dx + dy * dy + dz * dz };
-        })
-        .sort((a, b) => a.d - b.d)
-        .slice(0, 3);
-      this.audio.placeRivals(near, cam.position.x, cam.position.y, cam.position.z, this.tmpLook.x, this.tmpLook.z);
+      // The three nearest rivals, selected in place: no filter/map/sort allocation per frame.
+      const buf = this.nearBuf;
+      let n = 0;
+      for (const c of this.cars) {
+        if (c === this.player || c.pit !== "none") continue;
+        const o = c.rig.root.position;
+        const dx = o.x - cam.position.x, dy = o.y - cam.position.y, dz = o.z - cam.position.z;
+        const d = dx * dx + dy * dy + dz * dz;
+        let slot: (typeof buf)[number];
+        if (n < 3) slot = buf[n++];
+        else {
+          let worst = 0;
+          if (buf[1].d > buf[worst].d) worst = 1;
+          if (buf[2].d > buf[worst].d) worst = 2;
+          if (d >= buf[worst].d) continue;
+          slot = buf[worst];
+        }
+        slot.x = o.x; slot.y = o.y; slot.z = o.z;
+        slot.speed = Math.abs(c.v); slot.throttle = Math.min(1, Math.abs(c.v) / 60); slot.d = d;
+      }
+      this.nearOut.length = n;
+      for (let k = 0; k < n; k++) this.nearOut[k] = buf[k];
+      this.audio.placeRivals(this.nearOut, cam.position.x, cam.position.y, cam.position.z, this.tmpLook.x, this.tmpLook.z);
     }
     // rear-view mirror, drawn as a second small viewport at the top of the same canvas
     if (showMirror) this.renderMirror(root, fwd, refreshMirror, shadowNow);
@@ -2370,6 +2448,8 @@ export class Race {
     document.removeEventListener("visibilitychange", this.resetFrameClock);
     this.resizeObs.disconnect();
     this.visor.dispose();
+    this.post?.dispose();
+    this.post = null;
     this.world.dispose();
     this.smoke.dispose();
     this.sparks.dispose();

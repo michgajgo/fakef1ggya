@@ -105,10 +105,10 @@ export function applyWetRoad(material: THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared);
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute vec3 lampA, lampB; varying vec3 vLampA, vLampB; attribute float lineOffset; varying float vLineOffset; varying vec3 vWetP;")
+      .replace("#include <common>", "#include <common>\nattribute vec3 lampA, lampB; varying vec3 vLampA, vLampB; attribute float lineOffset; varying float vLineOffset; varying vec3 vWetP; attribute vec3 roadDir; varying vec3 vRoadDir; varying vec2 vRoadUv;")
       .replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nvLampA = lampA; vLampB = lampB; vLineOffset = lineOffset; vWetP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;",
+        "#include <begin_vertex>\nvLampA = lampA; vLampB = lampB; vLineOffset = lineOffset; vWetP = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz; vRoadDir = roadDir; vRoadUv = uv;",
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -117,6 +117,8 @@ export function applyWetRoad(material: THREE.MeshStandardMaterial): void {
 varying vec3 vWetP;
 varying float vLineOffset;
 varying vec3 vLampA, vLampB;
+varying vec3 vRoadDir;
+varying vec2 vRoadUv;
 uniform float uCircuitLights;
 uniform float uWet;
 uniform float uRain;
@@ -150,11 +152,13 @@ float broadWet = 0.0;
   broadWet = wsNoise( wp / 9.0 );
   float fine = wsNoise( wp / 2.3 );
   // a damp road dries unevenly; a soaked one is evenly wet
-  float wet = clamp( uWet * (1.0 - 0.26 * line) * ( 1.0 + ( 0.22 * broadWet + 0.08 * fine ) * ( 1.0 - uWet ) ), 0.0, 1.35 );
+  // the racing line is swept clean by every car and drains faster: it dries before the rest of
+  // the road, which is exactly what a real racing line looks like in a drying session
+  float wet = clamp( uWet * (1.0 - 0.58 * line) * ( 1.0 + ( 0.22 * broadWet + 0.08 * fine ) * ( 1.0 - uWet ) ), 0.0, 1.35 );
   float level = clamp( ( uWet - 0.55 ) / 0.45, 0.0, 1.0 );
   // where the water stands: broad hollows, broken into shorelines by the finer unevenness
   float relief = 0.5 + 0.34 * broadWet + 0.16 * fine;
-  float puddle = smoothstep( 0.66, 0.79, relief ) * level * (1.0 - 0.55 * line);
+  float puddle = smoothstep( 0.66, 0.79, relief ) * level * (1.0 - 0.90 * line);
   float soak = smoothstep( 0.0, 0.55, wet );
   float luma = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
   // water in the pores: darker and a little more saturated, less light scattered back out white
@@ -170,7 +174,25 @@ float broadWet = 0.0;
   // the roughness map's own variation only nudges the wet result
   roughnessFactor = mix( roughnessFactor, roughnessFactor * ( 0.92 + 0.16 * fine ), soak * 0.5 );
   }
-}`,
+}
+// ---- asphalt: the road's own surface, dry or wet --------------------------------------------
+// The aggregate is not a uniform matte sheet. Seen at a shallow angle the sheen is stretched along
+// the direction of travel; the wheel tracks are polished smoother than the crown between them; a
+// tar seam crosses the ribbon every 24 m. None of this is in the tile texture, so it cannot repeat.
+{
+  vec3 sight = normalize( vWetP - cameraPosition );
+  vec3 rd = vec3( vRoadDir.x, 0.0, vRoadDir.z ) + vec3( 1e-4 );
+  float along = abs( dot( normalize( vec2( sight.x, sight.z ) + 1e-4 ), normalize( vec2( rd.x, rd.z ) + 1e-4 ) ) );
+  float dry = clamp( 1.0 - uWet * 1.5, 0.0, 1.0 );
+  float track = 1.0 - smoothstep( 0.6, 2.8, abs( vLineOffset ) );
+  roughnessFactor *= mix( 1.0, 0.88 + 0.12 * along, dry * 0.6 );
+  roughnessFactor = mix( roughnessFactor, roughnessFactor * 0.88, track * dry * 0.55 );
+  float seamDist = vRoadUv.y * 9.0;
+  float seam = smoothstep( 0.975, 0.999, fract( seamDist / 24.0 ) ) * ( 1.0 - smoothstep( 0.02, 0.09, fwidth( seamDist ) ) );
+  diffuseColor.rgb *= 1.0 - 0.42 * seam;
+  roughnessFactor = mix( roughnessFactor, roughnessFactor * 0.9, seam );
+}
+`,
       )
       .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
 if (uCircuitLights > 0.001) {
@@ -228,9 +250,24 @@ if (uTailOn > 0.001) {
     normal = normalize( normal - mat3( viewMatrix ) * vec3( slope.x, 0.0, slope.y ) );
   }
   }
+  // The aggregate itself: chips of stone standing proud of the binder. It is far finer than the
+  // tiled normal map, so it is derived in world space and faded out once a pixel is wider than a
+  // stone (otherwise it would shimmer into noise at the end of a straight). Water covers it.
+  {
+    vec2 gp2 = vWetP.xz;
+    float foot2 = max( fwidth( gp2.x ), fwidth( gp2.y ) );
+    float fade2 = 1.0 - smoothstep( 0.006, 0.03, foot2 );
+    float dry2 = clamp( 1.0 - uWet * 1.6, 0.0, 1.0 );
+    if ( fade2 * dry2 > 0.01 ) {
+      vec2 q = gp2 / 0.27;
+      float h0 = wsNoise( q );
+      vec2 g2 = vec2( wsNoise( q + vec2( 0.65, 0.0 ) ) - h0, wsNoise( q + vec2( 0.0, 0.65 ) ) - h0 );
+      normal = normalize( normal - mat3( viewMatrix ) * vec3( g2.x, 0.0, g2.y ) * ( 0.22 * fade2 * dry2 ) );
+    }
+  }
 }`,
       );
   };
-  material.customProgramCacheKey = () => "wet-road-rubber-v4";
+  material.customProgramCacheKey = () => "wet-road-rubber-v5";
   material.needsUpdate = true;
 }

@@ -24,8 +24,8 @@ const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uRes: { value: new THREE.Vector2(1, 1) },
-    uVignette: { value: 0.075 },
-    uSharpen: { value: 0.34 },
+    uVignette: { value: 0.06 },
+    uSharpen: { value: 0.30 },
     uContrast: { value: 1.025 },
     uSaturation: { value: 1.06 },
     uNightBloom: { value: 0.0 },
@@ -72,7 +72,7 @@ export class PostFX {
   private bloom: UnrealBloomPass;
   private grade: ShaderPass;
   private enabled = true;
-  private bloomScale = 0.6;
+  private bloomScale = 0.55;
   private pixelWidth = 1;
   private pixelHeight = 1;
 
@@ -96,7 +96,11 @@ export class PostFX {
     this.composer.addPass(new RenderPass(scene, camera));
     // only the genuinely hot things bloom: a sunlit white wall sits around 1.0 in linear light, so
     // the threshold is set well above it and only glints, lamps, LED boards and the wet road catch
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.19, 0.40, 1.55);
+    // A natural bloom is mostly a wide, faint halo with a small hot core, not a uniform glow. The
+    // threshold sits above white paint (about 1.0 in linear light), so only lamps, glints, LED
+    // boards, the wet road and sparks bleed; the strength is low enough that a white kerb keeps
+    // its edge, and the wide radius is what makes the halo feel like a lens rather than a blur.
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.145, 0.55, 1.3);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.grade = new ShaderPass(GradeShader);
@@ -144,12 +148,12 @@ export class PostFX {
     // linear light), so the white kerbs, line markings, gloves and the steering wheel no longer
     // get the shader blur that used to sit on every white surface after dark. The floodlights, LED
     // panels and the taillights are many times brighter than white, so they still bleed.
-    this.bloom.strength = 0.10 + 0.10 * k;
-    this.bloom.radius = 0.22 + 0.06 * k;
-    this.bloom.threshold = 1.75 - 0.08 * k;
+    this.bloom.strength = 0.11 + 0.085 * k;
+    this.bloom.radius = 0.44 + 0.16 * k;
+    this.bloom.threshold = 1.5 - 0.3 * k;
     (this.grade.uniforms.uContrast as { value: number }).value = 1.025 - 0.03 * k;
     (this.grade.uniforms.uSaturation as { value: number }).value = 1.06 + 0.015 * k;
-    (this.grade.uniforms.uVignette as { value: number }).value = 0.075 - 0.025 * k;
+    (this.grade.uniforms.uVignette as { value: number }).value = 0.06 - 0.02 * k;
     (this.grade.uniforms.uNightBloom as { value: number }).value = k * 1.2;
   }
 

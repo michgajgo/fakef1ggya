@@ -168,6 +168,14 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   sun.shadow.radius = 2.2;
   scene.add(sun, sun.target);
   const sunOffset = new THREE.Vector3(0, 220, 0);
+  // A second, shadowless light from the opposite side of the sky stands in for the light that
+  // bounces off the ground and the far barriers. Real sunlight never arrives alone: the sky is a
+  // huge soft source, and without it the shaded side of a car is flat black. It follows the sky
+  // colour, so it turns blue towards dusk and warm under the floodlights, and it costs one
+  // unshadowed directional light (no extra pass, no extra map).
+  const fill = new THREE.DirectionalLight(0xbcd8ff, 0.3);
+  const fillOffset = new THREE.Vector3(0, 130, 0);
+  scene.add(fill, fill.target);
 
   // ---------- ground
   const groundTex = cfg.ground === "city" ? T.concreteTexture("#3a3d44") : cfg.ground === "sand" ? T.concreteTexture("#b89a6c") : T.grassTexture(cfg.grass[0], cfg.grass[1]);
@@ -566,6 +574,54 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     offsets[v] = coords.getX(v) * 11 - track.raceD[k];
   }
   roadGeo.setAttribute("lineOffset", new THREE.BufferAttribute(offsets, 1));
+  // The road's own tangent at every vertex, for the asphalt shader: the sheen of tarmac is
+  // stretched along the direction of travel, which cannot be read from a tiled normal map.
+  const roadDirs = new Float32Array(coords.count * 3);
+  for (let v = 0; v < coords.count; v++) {
+    const k = Math.round(coords.getY(v) * 9 / track.step) % n;
+    const h = track.heading(k * track.step);
+    roadDirs[v * 3] = Math.sin(h);
+    roadDirs[v * 3 + 2] = Math.cos(h);
+  }
+  roadGeo.setAttribute("roadDir", new THREE.BufferAttribute(roadDirs, 3));
+
+  // ---------- standing water where the camber collects it
+  // The per-pixel wet shader paints a film and water in the hollows, but a real circuit also has
+  // individual pools that hold the sky like a mirror. They sit off the racing line (which stays
+  // drier) and grow as the surface water builds. All of them are one merged mesh, so even a
+  // soaked track pays a single draw call for them.
+  const puddleMat = keep(new THREE.MeshPhysicalMaterial({
+    color: 0x0b1317, roughness: 0.03, metalness: 0, envMapIntensity: 2.0,
+    transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  }));
+  const puddleGeos: THREE.BufferGeometry[] = [];
+  const pick = (k: number) => { const x = Math.sin(k * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+  const puddleAt = { x: 0, y: 0, z: 0, hx: 0, hz: 0 };
+  for (let i = 0; i < 54; i++) {
+    const s = ((i + pick(i) * 0.8) / 54) * track.length;
+    const side = i % 2 ? 1 : -1;
+    const line = track.sample(track.raceD, s);
+    const room = Math.max(0.5, track.hw - 2.0 - Math.abs(line));
+    const d = line + side * (1.6 + pick(i + 7.3) * room);
+    if (Math.abs(d) > track.hw - 1.4) continue;
+    const q = track.pos(s, d, puddleAt);
+    const g = new THREE.CircleGeometry(1, 18);
+    // long and shallow: water follows the seam it sits in, it is never a round pond
+    g.scale(0.5 + pick(i + 2.1) * 0.8, 0.9 + pick(i + 4.7) * 1.9, 1);
+    g.rotateX(-Math.PI / 2);
+    g.rotateY(track.heading(s) + (pick(i + 9.4) - 0.5) * 0.45);
+    g.translate(q.x, q.y + 0.028, q.z);
+    puddleGeos.push(g);
+  }
+  const puddleMesh = puddleGeos.length ? mergeGeometries(puddleGeos, false) : null;
+  for (const g of puddleGeos) g.dispose();
+  const puddles = keep(new THREE.Mesh(puddleMesh ?? new THREE.BufferGeometry(), puddleMat));
+  puddles.name = "Standing water";
+  puddles.renderOrder = 1;
+  puddles.visible = false;
+  scene.add(puddles);
+  let puddleShow = 0;
   // run-off between the kerb and the wall
   // painted run-off: its own aggregate-and-paint-wear tile, tinted per vertex, so a green apron
   // looks like weathered paint over tarmac rather than a flat green slab
@@ -2101,6 +2157,16 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       hemi.color.copy(k.hemiSky); hemi.groundColor.copy(k.hemiGround); hemi.intensity = k.hemiI;
       sun.color.copy(k.sun); sun.intensity = k.sunI;
       sunOffset.copy(k.lightDir).multiplyScalar(220);
+      // sky bounce: from the far side of the sun, low over the horizon, so the shaded side of a
+      // car keeps its shape instead of crushing to black
+      fill.color.copy(k.hemiSky);
+      fill.intensity = k.hemiI * 0.34 + k.lamps * 0.12;
+      fillOffset.set(-k.lightDir.x * 150, 120, -k.lightDir.z * 150);
+      // standing water: invisible on a dry track, a mirror once the surface is wet, and hardest at
+      // night where the only light in it is the sky, the lamps and the tail lights
+      const stand = Math.max(0, Math.min(1, (wetness - 0.20) / 0.34));
+      puddleShow = Math.min(1, stand * (0.7 + 0.5 * k.rain));
+      puddleMat.envMapIntensity = 1.05 + 1.25 * k.dark + 0.55 * k.lamps;
       for (const [m, night, day] of glows) m.emissiveIntensity = day + (night - day) * k.lamps;
       if (lampShafts && lampShaftMat && lampHalo && lampHaloMat) {
         // one clock for the drifting haze and the fixture halo, wrapped so the float never grows
@@ -2172,6 +2238,10 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       guideClock.value += dt;
       sun.position.copy(focus).add(sunOffset);
       sun.target.position.copy(focus);
+      fill.position.copy(focus).add(fillOffset);
+      fill.target.position.copy(focus);
+      puddleMat.opacity = 0.72 * puddleShow;
+      puddles.visible = puddleShow > 0.01;
       sky.position.copy(focus);
       clouds.position.set(focus.x, 0, focus.z); // sky layer travels with the camera, like the sky dome
       // The deck is not a painted sky: it drifts. A slow turn of the whole layer moves the puffs

@@ -1,9 +1,10 @@
 import * as THREE from "three";
+import { canvasTexture, makeCanvas, type Scratch } from "./offscreen";
 
+// Painted on an OffscreenCanvas: none of these textures is ever displayed as a DOM element, so
+// keeping them out of the document saves layout work and a layer per texture (see offscreen.ts).
 function canvas(w: number, h: number) {
-  const c = document.createElement("canvas");
-  c.width = w; c.height = h;
-  return [c, c.getContext("2d")!] as const;
+  return makeCanvas(w, h);
 }
 
 function rng(seed: number) {
@@ -11,8 +12,8 @@ function rng(seed: number) {
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
 
-function tex(c: HTMLCanvasElement, repeat = true, srgb = true) {
-  const t = new THREE.CanvasTexture(c);
+function tex(c: Scratch, repeat = true, srgb = true) {
+  const t = canvasTexture(c);
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 16; // three clamps to what the GPU supports
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;

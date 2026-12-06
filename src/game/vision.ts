@@ -116,7 +116,7 @@ export class Vision {
   private lastVideoTime = -1;
   // a fast filter: a real turn reaches the car within a frame or two, while the
   // frame-to-frame tremble of a still hand is still taken out
-      private angleF = new OneEuro(6.5, 0.55, 1.9);
+      private angleF = new OneEuro(8.5, 0.7, 1.9);
   // last raw angles: a median of three drops single-frame tracking spikes
   private rawHist: number[] = [];
   // when the angle source changes (two hands <-> one hand) the new estimate is blended in, not jumped to
@@ -580,10 +580,12 @@ export class Vision {
       }
       this.af2 = this.af1; this.af1 = af;
       s.jitter = this.jit;
-      const PLAY = clamp(this.jit * 1.1, 1.2, 3.5);
+      // Less backlash than before: the tracker is filtered well enough that 0.9° of play is
+      // invisible on a still hand, and every degree of play is a degree of steering lag.
+      const PLAY = clamp(this.jit * 1.05, 0.9, 3.2);
       if (a > this.held + PLAY) this.held = a - PLAY; else if (a < this.held - PLAY) this.held = a + PLAY;
       a = this.held;
-      const dead = clamp(1.8 + this.jit * 0.6, 1.8, 4.0);
+      const dead = clamp(1.5 + this.jit * 0.55, 1.5, 3.6);
       // A slightly wider exit threshold keeps noisy hands from alternating between
       // straight ahead and tiny turns at the edge of the neutral zone.
       this.wheelCentered = Math.abs(a) <= dead + (this.wheelCentered ? 0.8 : 0);

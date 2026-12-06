@@ -293,10 +293,13 @@ export default function RacePage() {
         const firmTurn = v.source === "hands" && Math.abs(want) > 0.15;
         // the hands turn the wheel at the speed they turn: fast enough that the on-screen wheel
         // and the car answer the same movement in the same frame, still damped against jitter
-        const follow = 1 - Math.exp(-dt * (firmTurn ? 46 : 34));
+        // A clearly tracked, deliberate turn is followed almost instantly (a time constant of
+        // about 14 ms), so the wheel on screen and the front tyres answer the same hand movement
+        // in the same frame; small corrections keep a little more damping against tracker noise.
+        const follow = 1 - Math.exp(-dt * (firmTurn ? 72 : 54));
         const next = st.s + (want - st.s) * follow;
         // a single glitched reading cannot swing the whole wheel in one frame
-        const step = Math.max(0.05, dt * (firmTurn ? 16 : 11));
+        const step = Math.max(0.06, dt * (firmTurn ? 28 : 18));
         st.s = want === 0 && Math.abs(next) < 0.004 ? 0 : Math.max(st.s - step, Math.min(st.s + step, next));
       }
       // the pad only takes over when it is actually being used, so a resting controller never
