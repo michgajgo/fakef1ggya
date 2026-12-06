@@ -8,7 +8,13 @@ import sourceFiles from "./scripts/source-files.mjs";
 export default defineConfig({
   // GitHub Pages serves the site under /<repo-name>/ ; the deploy workflow sets BASE_PATH.
   base: process.env.BASE_PATH || "/",
-  plugins: [react(), tailwindcss(), sourceFiles()],
+  plugins: [react(), tailwindcss(), sourceFiles(), {
+    name: "fakef1-share-metadata",
+    transformIndexHtml(html) {
+      const target = process.env.BASE_PATH ? `https://michgajgo.github.io${process.env.BASE_PATH}` : "https://fakef1-quality-preview.baze.cloud/";
+      return html.replaceAll("__FAKEF1_SHARE_BASE__", target);
+    },
+  }],
   build: {
     // 아이패드/아이폰 사파리는 모두 WebKit 이고, 구형 기기는 최신 문법을 해석하지 못해
     // 흰 화면이 된다. 문법을 Safari 14 수준까지 낮춰서 같은 파일이 더 많은 기기에서 실행되게 한다.

@@ -4,6 +4,8 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import type { Pass } from "three/examples/jsm/postprocessing/Pass.js";
+import type { RaceMetrics, RacePass } from "./raceMetrics";
 
 /*
  * The last step of the picture: bloom on the bright things (sun glints, floodlights, the LED
@@ -78,6 +80,7 @@ export class PostFX {
   private pixelWidth = 1;
   private pixelHeight = 1;
   private sized = false;
+  private metrics: RaceMetrics | null = null;
 
   constructor(private renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, samples = 4) {
     // a float, multisampled target: the scene keeps its clean antialiased edges while bloom works
@@ -96,7 +99,7 @@ export class PostFX {
     // The output pass shades a full-screen triangle, so resolving MSAA and depth here is wasted.
     this.composer.writeBuffer.samples = 0;
     this.composer.writeBuffer.depthBuffer = false;
-    this.composer.addPass(new RenderPass(scene, camera));
+    this.addPass(new RenderPass(scene, camera), "scene");
     // only the genuinely hot things bloom: a sunlit white wall sits around 1.0 in linear light, so
     // the threshold is set well above it and only glints, lamps, LED boards and the wet road catch
     // A natural bloom is mostly a wide, faint halo with a small hot core, not a uniform glow. The
@@ -104,18 +107,33 @@ export class PostFX {
     // boards, the wet road and sparks bleed; the strength is low enough that a white kerb keeps
     // its edge, and the wide radius is what makes the halo feel like a lens rather than a blur.
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.145, 0.55, 1.3);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
+    this.addPass(this.bloom, "bloom");
+    this.addPass(new OutputPass(), "output");
     this.grade = new ShaderPass(GradeShader);
-    this.composer.addPass(this.grade);
+    this.addPass(this.grade, "grade");
   }
 
-  render(scene: THREE.Scene, camera: THREE.Camera) {
+  private addPass(pass: Pass, name: RacePass) {
+    const render = pass.render.bind(pass);
+    pass.render = (renderer, write, read, dt, mask) => {
+      const metrics = this.metrics;
+      if (!metrics) return render(renderer, write, read, dt, mask);
+      const label = name === "scene" && renderer.shadowMap.needsUpdate ? "scene+shadow" : name;
+      const start = metrics.begin(label);
+      try { render(renderer, write, read, dt, mask); }
+      finally { metrics.end(label, start); }
+    };
+    this.composer.addPass(pass);
+  }
+
+  render(scene: THREE.Scene, camera: THREE.Camera, metrics: RaceMetrics | null) {
     if (!this.enabled) {
       this.renderer.render(scene, camera);
       return;
     }
-    this.composer.render();
+    this.metrics = metrics;
+    try { this.composer.render(); }
+    finally { this.metrics = null; }
   }
 
   setSize(w: number, h: number, pixelRatio: number) {
@@ -134,7 +152,8 @@ export class PostFX {
   }
 
   // a machine that cannot hold the frame rate loses the bloom before it loses its resolution
-  reduceBloomCost() {
+  reduceBloomCost(skip = false) {
+    if (skip) { this.bloom.enabled = false; return; }
     if (this.bloomScale <= 0.25) return;
     this.bloomScale = 0.25;
     this.bloom.setSize(this.pixelWidth * this.bloomScale, this.pixelHeight * this.bloomScale);

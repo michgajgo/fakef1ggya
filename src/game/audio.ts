@@ -61,7 +61,7 @@ export class EngineAudio {
   private readonly ambienceOffsets = [[-7, 3, 2], [7, 3, -2], [0, 7, -8]];
   // The nearest cars are heard in space too. Each has its own HRTF panner, so a car on the left
   // is heard on the left and one fifty metres back arrives quieter and behind the driver.
-  private rivals: { o: OscillatorNode; f: BiquadFilterNode; g: GainNode; p: PannerNode }[] = [];
+  private rivals: { o: OscillatorNode; f: BiquadFilterNode; g: GainNode; p: PannerNode; id: number; distance: number }[] = [];
 
   constructor() {
     // the browser's default buffer: asking for the smallest one made a busy tablet underrun
@@ -80,7 +80,7 @@ export class EngineAudio {
       p.refDistance = 8; p.maxDistance = 180; p.rolloffFactor = 1.3;
       o.connect(f).connect(g).connect(p).connect(this.master);
       o.start();
-      this.rivals.push({ o, f, g, p });
+      this.rivals.push({ o, f, g, p, id: -1, distance: 0 });
     }
     // A gentle glue, not a wall. The old -12 dB / 8:1 limiter was working on almost every
     // sample, which pumped the mix and took the edge off the exhaust. This catches the peaks
@@ -210,39 +210,50 @@ export class EngineAudio {
     }).catch(() => {});
   }
 
-  // Positions in world metres, the listener at the cockpit camera and its forward direction on
-  // the ground plane. The browser's panner does the direction and the distance law for us.
-  placeRivals(list: { x: number; y: number; z: number; speed: number; throttle: number }[], x: number, y: number, z: number, fx: number, fz: number) {
+  // Listener axes follow the actual lens, including pitch and roll (no planar approximation).
+  placeRivals(list: { id: number; x: number; y: number; z: number; speed: number; throttle: number }[],
+    x: number, y: number, z: number, fx: number, fy: number, fz: number, ux: number, uy: number, uz: number) {
+    if (!audioForeground() || this.ctx.state !== "running") return;
     const t = this.ctx.currentTime;
-    if (t - this.lastSpatial < 1 / 60) return;
+    const dt = t - this.lastSpatial;
+    if (dt < 1 / 60) return;
     this.lastSpatial = t;
     const l = this.ctx.listener;
-    const horizontal = Math.hypot(fx, fz) || 1; fx /= horizontal; fz /= horizontal;
+    const rx = fy * uz - fz * uy, ry = fz * ux - fx * uz, rz = fx * uy - fy * ux;
     for (let i = 0; i < this.ambiencePanners.length; i++) {
       const p = this.ambiencePanners[i], [ox, oy, oz] = this.ambienceOffsets[i];
-      const px = x - fz * ox + fx * oz, pz = z + fx * ox + fz * oz, py = y + oy;
+      const px = x + rx * ox + ux * oy + fx * oz;
+      const py = y + ry * ox + uy * oy + fy * oz;
+      const pz = z + rz * ox + uz * oy + fz * oz;
       if (p.positionX) { p.positionX.setTargetAtTime(px, t, 0.045); p.positionY.setTargetAtTime(py, t, 0.045); p.positionZ.setTargetAtTime(pz, t, 0.045); }
       else p.setPosition(px, py, pz);
     }
     if (l.positionX) {
       l.positionX.setTargetAtTime(x, t, 0.02); l.positionY.setTargetAtTime(y, t, 0.02); l.positionZ.setTargetAtTime(z, t, 0.02);
-      l.forwardX.setTargetAtTime(fx, t, 0.02); l.forwardY.setTargetAtTime(0, t, 0.02); l.forwardZ.setTargetAtTime(fz, t, 0.02);
-      l.upX.value = 0; l.upY.value = 1; l.upZ.value = 0;
+      l.forwardX.setTargetAtTime(fx, t, 0.02); l.forwardY.setTargetAtTime(fy, t, 0.02); l.forwardZ.setTargetAtTime(fz, t, 0.02);
+      l.upX.setTargetAtTime(ux, t, 0.02); l.upY.setTargetAtTime(uy, t, 0.02); l.upZ.setTargetAtTime(uz, t, 0.02);
     } else {
-      l.setPosition(x, y, z); l.setOrientation(fx, 0, fz, 0, 1, 0);
+      l.setPosition(x, y, z); l.setOrientation(fx, fy, fz, ux, uy, uz);
     }
-    this.rivals.forEach((v, i) => {
-      const c = list[i];
-      if (!c) { v.g.gain.setTargetAtTime(0, t, 0.12); return; }
+    // A rival crossing the top-three selection order must not borrow another car's pitch/position.
+    for (const v of this.rivals) if (!list.some((c) => c.id === v.id)) v.id = -1;
+    for (const v of this.rivals) {
+      const c = v.id < 0 ? list.find((c) => !this.rivals.some((other) => other.id === c.id)) : list.find((c) => c.id === v.id);
+      if (!c) { v.g.gain.setTargetAtTime(0, t, 0.12); continue; }
+      const distance = Math.hypot(c.x - x, c.y - y, c.z - z);
+      const delta = distance - v.distance;
+      const radial = v.id === c.id && dt < 0.12 && Math.abs(delta) < dt * 120 ? Math.max(-45, Math.min(45, delta / dt)) : 0;
+      if (v.id !== c.id) { v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(0, t); }
+      v.id = c.id;
+      v.distance = distance;
       if (v.p.positionX) {
         v.p.positionX.setTargetAtTime(c.x, t, 0.02); v.p.positionY.setTargetAtTime(c.y, t, 0.02); v.p.positionZ.setTargetAtTime(c.z, t, 0.02);
       } else v.p.setPosition(c.x, c.y, c.z);
-      const dx = c.x - x, dy = c.y - y, dz = c.z - z;
-      const d = Math.max(6, Math.hypot(dx, dy, dz));
-      v.o.frequency.setTargetAtTime(52 + c.speed * 2.4 + c.throttle * 46, t, 0.06);
+      const d = Math.max(6, distance);
+      v.o.frequency.setTargetAtTime((52 + c.speed * 2.4 + c.throttle * 46) * 343 / (343 + radial), t, 0.06);
       v.f.frequency.setTargetAtTime(420 + c.throttle * 2100 + c.speed * 7, t, 0.08);
       v.g.gain.setTargetAtTime(0.085 * Math.min(1, 16 / d) * (0.35 + 0.65 * c.throttle), t, 0.09);
-    });
+    }
   }
 
   update(rpm: number, throttle: number, speed: number, slip: number, crowd: number, brake: number, wetness: number) {
@@ -453,6 +464,7 @@ export class EngineAudio {
     if (this.closed || this.ctx.state === "closed") return;
     const t = this.ctx.currentTime;
     this.master.gain.cancelScheduledValues(t);
+    this.master.gain.value = 0; // The OS may suspend before another audio quantum applies automation.
     this.master.gain.setValueAtTime(0, t);
     void this.ctx.suspend().catch(() => {});
   }

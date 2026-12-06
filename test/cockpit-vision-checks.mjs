@@ -67,7 +67,7 @@ assert.ok(engine.includes('this.postOn = this.postOn && supportsHdr'), 'HDR post
 const mirror = engine.slice(engine.indexOf('private renderMirror('), engine.indexOf('private render(dt: number)'));
 assert.ok(mirror.includes('r.autoClear = false;') && mirror.includes('r.autoClear = autoClear;'), 'mirror overlay preserves the main framebuffer');
 assert.ok(mirror.includes('finally {') && mirror.includes('r.setScissor(0, 0, W, H);'), 'mirror restores full viewport/scissor');
-assert.ok(engine.includes('if (!this.post || !this.postOn) this.renderer.render(this.scene, cam);'), 'direct draw remains available after post failure');
+assert.match(engine, /if \(!this\.post \|\| !this\.postOn\) \{[\s\S]*?this\.renderer\.render\(this\.scene, cam\);/, 'direct draw remains available after post failure');
 assert.ok(engine.includes('webglcontextrestored') && engine.includes('isContextLost()'), 'context recovery guards');
 assert.ok(engine.includes('size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio'), 'unchanged canvas buffers are not reset');
 assert.ok(visor.includes('if (!visible) {') && visor.includes('this.canvas.style.visibility = "hidden"'), 'visor hidden outside dashboard');
@@ -92,6 +92,7 @@ const panels = read("../src/pages/racePanels.tsx");
 const postfx = read("../src/game/postfx.ts");
 assert.ok(wetShader.includes("float wsTraceEmitter") && wetShader.includes("sqrt(discriminant)"), "finite emitter ray intersection");
 assert.ok(wetShader.includes("reflect(-viewDir, surface)") && wetShader.includes("reflect(-sight, surface)"), "wet road reflects fixture and rear light rays");
+assert.ok(wetShader.includes("wsFilm * falloff") && wetShader.includes("float puddle = wsPuddle"), "reflection and normals use shared wetness masks");
 assert.ok(panels.includes('pl-[max(4px,env(safe-area-inset-left))]') && !panels.includes("md:pl-44"), "touch steering aligned left");
 assert.ok(audio.includes("ambiencePanners") && audio.includes('pan.panningModel = "HRTF"'), "directional rain ambience");
 assert.ok(engine.includes("shadowNow - this.lastAudioSpatial >= 1000 / 60"), "spatial scene sampling independent of 240 Hz rendering");
