@@ -47,7 +47,7 @@ const onboardMounts = {
   // local left, height, forward, aim height, aim distance, vertical FOV
   tcam: [0, 1.42, -0.50, 0.40, 6.8, 66],
   // Driver eye behind and above the wheel, not a close-up of the LCD. Keep the road and halo visible.
-  dash: [0, 0.955, 0.055, 0.17, 6.5, 53],
+  dash: [0, 0.955, -0.015, 0.24, 6.5, 57],
 } as const;
 export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts;
 export const CAM_NAMES: Record<CamMode, string> = {
@@ -825,13 +825,13 @@ export class Race {
       this.lines = this.opts.perf
         ? Math.min(this.lineCap, 1000)
         : this.touchDisplay
-          ? Math.min(this.lineCap, Math.round(h * Math.min(dpr, 1.4)))
+          ? Math.min(this.lineCap, Math.round(h * Math.min(dpr, 1.15)))
           : this.lineCap;
     }
     this.lines = Math.min(this.lines, this.lineCap);
     // Respect GPU texture limits and UHD pixel budget while preserving adaptive native refresh.
     const maxTexture = this.renderer.capabilities.maxTextureSize;
-    const maxPixels = this.touchDisplay ? 2_764_800 : 8_294_400;
+    const maxPixels = this.touchDisplay ? 1_920_000 : 8_294_400;
     const ratio = Math.min(dpr, this.lines / h, maxTexture / w, maxTexture / h, Math.sqrt(maxPixels / (w * h)));
     const size = this.renderer.getSize(this.tmpSize);
     if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio) {
@@ -2148,13 +2148,13 @@ export class Race {
       // A steady lamp, not a 2 Hz strobe: the pulse read as the whole screen blinking, and a
       // brake light that never rests is easier to judge behind a car in the rain anyway.
       const warning = this.sky.dark > 0.5 || this.sky.rain > 0.001;
-      lm.emissiveIntensity = warning ? 6 + this.sky.dark * 4 : 0;
+      lm.emissiveIntensity = warning ? 9 + this.sky.dark * 5 : 0;
       const glow = c.rig.lightGlow.material as THREE.MeshBasicMaterial;
       // The red rain light is the only thing that tells you where a car is on a dark, wet straight,
       // so give it a wider halo in the dark and a little more in the rain. The plane is the same
       // draw call as before; only its scale and opacity change.
-      c.rig.lightGlow.scale.set(0.92 + this.sky.dark * 0.30, 1.15, 1);
-      glow.opacity = warning ? 0.24 + 0.20 * this.sky.dark : 0;
+      c.rig.lightGlow.scale.set(1.18 + this.sky.dark * 0.38, 1.38, 1);
+      glow.opacity = warning ? 0.38 + 0.25 * this.sky.dark : 0;
       c.rig.lightGlow.visible = glow.opacity > 0.02;
     }
   }
@@ -2187,7 +2187,7 @@ export class Race {
       else this.tailPts[i].set(0, -999, 0);
     }
     // Off on a dry day, full on a wet night; part-lit in the rain during the day.
-    const on = Math.max(0, Math.min(1, this.sky.dark * 0.9 + this.wetness * 0.65));
+    const on = Math.max(0, Math.min(1, this.sky.dark * 0.95 + this.wetness * 0.9));
     setTailLights(this.tailPts, on);
   }
 
@@ -2369,7 +2369,7 @@ export class Race {
     const showMirror = hasMirror(mode);
     // The mirror is a second full scene pass. On a tablet it runs at 12 Hz (10 when the frame is
     // under pressure): enough to read a car behind without paying for it on every other frame.
-    const mirrorHz = severe ? 8 : highRefresh && pressured ? 9 : pressured || this.opts.perf ? 10 : this.touchDisplay ? 12 : 24;
+    const mirrorHz = severe ? 5 : this.touchDisplay ? (pressured ? 6 : 10) : highRefresh && pressured ? 9 : pressured || this.opts.perf ? 10 : 24;
     const refreshMirror = showMirror && shadowNow - this.mirrorTime >= 1000 / mirrorHz - 0.5;
     // Start every frame from a known, primary-render-ready canvas state. Mirror and post passes
     // borrow the viewport/scissor/render-target during the frame; if the previous frame ended with
