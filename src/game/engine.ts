@@ -423,6 +423,8 @@ export class Race {
   private post: PostFX | null = null;
   private postOn = !/nopost/.test(location.search);
   private postDrops = 0;
+  // brake-disc temperature for the player's car: rises under braking, cools on the straight
+  private brakeHeat = 0;
   // three nearest rivals, reused every frame: the audio placement used to allocate an array, 21
   // small objects and a sort on every rendered frame, and that garbage is a hitch the eye sees
   private nearBuf: { x: number; y: number; z: number; speed: number; throttle: number; d: number }[] = [
@@ -2131,6 +2133,13 @@ export class Race {
     this.updateThunder(dt);
     this.placeCars(dt);
     this.updateTailLights();
+    // brake discs glow: they heat under a stop and fade over the next few seconds. Only the
+    // player's car carries the four discs, so this is one material write for the whole field.
+    if (p.rig.brakeMat) {
+      const want = Math.min(1, p.brake) * Math.min(1, Math.abs(p.v) / 40);
+      this.brakeHeat += (want - this.brakeHeat) * (1 - Math.exp(-dt * (want > this.brakeHeat ? 2.4 : 0.9)));
+      p.rig.brakeMat.emissiveIntensity = this.brakeHeat * (0.25 + 3.2 * this.sky.dark);
+    }
     this.ghosts.update(dt);
     for (let k = 0; k < 5; k++) this.world.startLights[k].emissiveIntensity = this.phase === "lights" && k < this.lightsOn ? 6 : 0;
     const root = p.rig.root;
@@ -2271,6 +2280,8 @@ export class Race {
     // road bleed a little after dark and white paint stays crisp in daylight instead of haloed.
     if (this.post && this.postOn) {
       this.post.setNight(this.sky.dark);
+      // lens layer: speed trail, sun flare and a hint of edge split, measured from the camera
+      this.post.setCinematic(cam, speedRatio, this.sky.sunDir, this.sky.dark, this.sky.rain, this.postDrops === 0 && !this.opts.perf);
       this.post.render(this.scene, cam);
       this.renderer.setRenderTarget(null);
       this.renderer.setScissorTest(false);

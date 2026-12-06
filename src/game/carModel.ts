@@ -794,6 +794,9 @@ export type CarRig = {
   // the meshes that actually cast a real shadow. The engine switches these off past 40 m so a
   // full grid does not put twenty-two cars into every shadow pass; the contact shadow stays.
   casters: THREE.Mesh[];
+  // the player's brake discs: dark carbon at rest, glowing orange after a hard stop at night.
+  // Rivals keep only the painted drum, so this costs four draws on one car.
+  brakeMat: THREE.MeshStandardMaterial | null;
 };
 
 export type CarLook = { primary: string; secondary: string; accent: string; helmet: string; name: string; livery?: string };
@@ -1120,6 +1123,24 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     wheels.push(spinW);
     if (w.front) steer.push(pivot);
   });
+  // Brake discs, player only: a circle in the wheel's spin group, facing outboard. It is
+  // symmetric around the spin axis, so it stays a disc while the wheel turns; at night the
+  // engine lifts its emissive as the brakes heat, and the bloom turns it into a hot ring.
+  let brakeMat: THREE.MeshStandardMaterial | null = null;
+  if (player) {
+    brakeMat = new THREE.MeshStandardMaterial({
+      color: 0x1c0f0a, emissive: 0xff3c0c, emissiveIntensity: 0, roughness: 0.42, metalness: 0.45, side: THREE.DoubleSide,
+    });
+    const discGeo = new THREE.CircleGeometry(0.142, 24);
+    discGeo.rotateY(Math.PI / 2);
+    WHEELS.forEach((w, k) => {
+      const disc = new THREE.Mesh(discGeo, brakeMat as THREE.MeshStandardMaterial);
+      disc.position.x = Math.sign(w.x) * (w.w * 0.5 + 0.015);
+      disc.castShadow = false;
+      disc.receiveShadow = false;
+      wheels[k].add(disc);
+    });
+  }
   // Swap every car onto the supplied 2025 shell once it has loaded. The procedural car is a
   // complete stand-in until then (and if the model is unavailable).
   const applyF1 = (source: THREE.Group, slick: THREE.Group) => {
@@ -1190,7 +1211,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     const m = o as THREE.Mesh;
     if (m.isMesh && m.castShadow) casters.push(m);
   });
-  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters, cockpitHalo };
+  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters, cockpitHalo, brakeMat };
 }
 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.
