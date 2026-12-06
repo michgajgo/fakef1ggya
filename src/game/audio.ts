@@ -458,49 +458,6 @@ export class EngineAudio {
     this.rainLfoGain.gain.setTargetAtTime(k * 0.008, t, 0.5);
   }
 
-  // Distant thunder: a few low rolls offset from the flash, with the closest strike adding a
-  // sharp crack on top. Everything is built from the shared noise buffer and torn down again.
-  thunder(power = 0.7, delay = 0.9) {
-    const ctx = this.ctx;
-    const t0 = ctx.currentTime + delay;
-    // A close strike gets a sharp crack and a sub-bass boom on top of the rolling noise, so the
-    // thunder that follows the flash has a hit at the front instead of only a distant rumble.
-    if (power > 0.7) {
-      const crack = ctx.createBiquadFilter();
-      crack.type = "highpass"; crack.frequency.value = 850;
-      const cg = ctx.createGain();
-      this.noise.connect(crack).connect(cg).connect(this.master);
-      cg.gain.setValueAtTime(0, t0);
-      cg.gain.linearRampToValueAtTime(0.26 * power, t0 + 0.012);
-      cg.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.36);
-      const sub = ctx.createOscillator(); sub.type = "sine";
-      sub.frequency.setValueAtTime(62, t0);
-      sub.frequency.exponentialRampToValueAtTime(28, t0 + 1.1);
-      const sg = ctx.createGain();
-      sg.gain.setValueAtTime(0.0001, t0);
-      sg.gain.linearRampToValueAtTime(0.20 * power, t0 + 0.07);
-      sg.gain.exponentialRampToValueAtTime(0.0008, t0 + 1.3);
-      sub.connect(sg).connect(this.master);
-      sub.start(t0); sub.stop(t0 + 1.35);
-      setTimeout(() => {
-        try { cg.disconnect(); crack.disconnect(); sg.disconnect(); sub.disconnect(); } catch { /* already gone */ }
-      }, 4200);
-    }
-    const rolls = 2 + Math.floor(Math.random() * 3);
-    for (let k = 0; k < rolls; k++) {
-      const t = t0 + k * (0.16 + Math.random() * 0.3);
-      const f = ctx.createBiquadFilter();
-      f.type = "lowpass"; f.frequency.value = 180 + Math.random() * 220; f.Q.value = 0.7;
-      const g = ctx.createGain();
-      const peak = (0.16 + Math.random() * 0.12) * Math.min(1, power);
-      this.noise.connect(f).connect(g).connect(this.master);
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(peak, t + 0.06);
-      g.gain.exponentialRampToValueAtTime(0.0008, t + 1.4 + Math.random() * 1.6);
-      setTimeout(() => { try { g.disconnect(); f.disconnect(); } catch { /* already gone */ } }, 4200);
-    }
-  }
-
   mute(m: boolean) { this.muted = m; this.level(); }
 
   // quieter while the engineer talks, so the voice stays clear
