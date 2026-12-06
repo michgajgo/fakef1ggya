@@ -85,3 +85,19 @@ assert.ok(visor.includes("3 + 36 * on + 54 * on * on"), "rain-dependent droplet 
 assert.ok(engine.includes("8_294_400") && engine.includes("maxTexture / w"), "framebuffer stays within UHD and GPU bounds");
 assert.ok(engine.includes("const brakeDemand = c.brake / Math.max"), "combined tyre grip uses actual conditions");
 console.log("scenery, wheel, lighting, visor and physics regression checks passed");
+
+// Wet-road reflection shader and graphics stability regressions (source checks, not GPU measurements).
+const wetShader = read("../src/game/wetshader.ts");
+const panels = read("../src/pages/racePanels.tsx");
+const postfx = read("../src/game/postfx.ts");
+assert.ok(wetShader.includes("float wsTraceEmitter") && wetShader.includes("sqrt(discriminant)"), "finite emitter ray intersection");
+assert.ok(wetShader.includes("reflect(-viewDir, surface)") && wetShader.includes("reflect(-sight, surface)"), "wet road reflects fixture and rear light rays");
+assert.ok(panels.includes('pl-[max(4px,env(safe-area-inset-left))]') && !panels.includes("md:pl-44"), "touch steering aligned left");
+assert.ok(audio.includes("ambiencePanners") && audio.includes('pan.panningModel = "HRTF"'), "directional rain ambience");
+assert.ok(engine.includes("shadowNow - this.lastAudioSpatial >= 1000 / 60"), "spatial scene sampling independent of 240 Hz rendering");
+assert.ok(world.includes("City facade cell") && world.includes("City roof cell"), "bounded city scenery chunks");
+assert.ok(world.includes("Math.round(sx / texel)") && world.includes("shadowFocus"), "light-space shadow stabilization");
+assert.ok(world.includes("gridCache.maxWall + margin"), "scenery clearance checks neighboring chunks");
+assert.ok(postfx.includes("pw === this.pixelWidth && ph === this.pixelHeight"), "unchanged HDR buffers not resized");
+assert.ok(engine.includes("this.touchDisplay ? 2 : 2.5"), "high-density desktop support with mobile budget");
+console.log("wet-road rays, spatial audio, touch controls, chunk and shadow checks passed");
