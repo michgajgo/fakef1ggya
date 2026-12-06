@@ -22,3 +22,13 @@ export function steeringValue(degrees: number, range: number) {
   const dead = 1.5;
   return Math.sign(degrees)*Math.min(1,Math.max(0,(Math.abs(degrees)-dead)/(Math.max(dead+1,range)-dead)));
 }
+
+// Gravity projected onto the screen plane provides a second steering reference when
+// orientation events are coalesced or alpha is unavailable. Reject nearly flat phones.
+export function gravityWheelAngle(x: number, y: number): number | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.hypot(x,y)<4) return null;
+  return Math.atan2(x,-y)*180/Math.PI;
+}
+export function signedAngleDelta(a:number,b:number) {
+  return ((a-b+540)%360+360)%360-180;
+}
