@@ -51,6 +51,12 @@ const FOLDER_NOTE: Record<string, string> = {
   "public/models/f1/CREDITS.txt": "차량과 타이어 원작자 및 라이선스",
   "public/draco": "3D 모델 압축 해제기 (Google Draco, Apache License 2.0)",
   "public/audio/f1-intro.mp3": "첫 화면부터 나오는 F1 배경 음악 (레이스를 시작하면 꺼져요)",
+  "public/audio/dragon-fish.mp3": "제작자가 보내 준 제작과정 화면 배경 음악",
+  "src/pages/Credits.tsx": "제작자와 게임을 만든 과정을 보여 주는 엔딩 크레딧",
+  "src/pages/credits.css": "제작과정 화면의 영화 엔딩 크레딧 움직임과 화면 스타일",
+  "test/competition-profile.mjs": "같은 조건의 22대 레이스에서 물리 처리 시간을 비교하는 시험",
+  "test/credits-browser.mjs": "제작과정 화면과 음악 제어를 확인하는 브라우저 시험",
+  "test/vision-cancel-browser.mjs": "카메라 권한 대기 중 화면을 나갈 때 장치가 정리되는지 확인하는 시험",
   "public/audio/box-box.mp3": "\"박스 박스\"라고 말했을 때 나오는 무전 음원",
   test: "점검 스크립트",
 };

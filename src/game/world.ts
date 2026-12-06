@@ -858,9 +858,11 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     // runs of ~250 posts (about 900 m of fence) with their own bounds, so the far side of the
     // lap is culled instead of drawn behind the camera
     const run = 250;
-    for (let start = 0; start < fencePosts.length; start += run) {
-      const chunk = fencePosts.slice(start, start + run + 1);
-      const own = Math.min(run, fencePosts.length - start);
+    for (const side of [1, -1]) {
+    const sidePosts = fencePosts.filter(f => f.side === side);
+    for (let start = 0; start < sidePosts.length; start += run) {
+      const chunk = sidePosts.slice(start, start + run + 1);
+      const own = Math.min(run, sidePosts.length - start);
       const posts = keep(new THREE.InstancedMesh(postGeo, metal, own));
       const rails = keep(new THREE.InstancedMesh(railGeo, metal, own * 2));
       let railCount = 0;
@@ -886,6 +888,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       posts.computeBoundingSphere(); rails.computeBoundingSphere();
       posts.name = "Fence posts"; rails.name = "Fence rails";
       scene.add(posts, rails);
+    }
     }
   }
 
