@@ -568,7 +568,7 @@ const files = new Map<string, Promise<ArrayBuffer | null>>();
 function preload(name: string) {
   let bytes = files.get(name);
   if (!bytes) {
-    bytes = fetch(BASE + name).then(r => { if (!r.ok) throw Error(); return r.arrayBuffer(); }).catch(() => { files.delete(name); return null; });
+    bytes = fetch(BASE + name).then(r => { if (!r.ok) throw Error(); return r.arrayBuffer(); }).catch(() => { if (files.get(name) === bytes) files.delete(name); return null; });
     files.set(name, bytes);
   }
   return bytes;
@@ -581,7 +581,7 @@ function loadClip(name: string) {
     p = preload(name)
       // callback form: older WebKit has no promise-returning decodeAudioData
       .then((data) => { if (!data) throw Error(); return new Promise<AudioBuffer>((res, rej) => ctx.decodeAudioData(data.slice(0), res, rej)); })
-      .catch(() => { clipBuffers.delete(name); return null; });
+      .catch(() => { if (clipBuffers.get(name) === p) clipBuffers.delete(name); return null; });
     clipBuffers.set(name, p);
   }
   return p;
@@ -602,6 +602,7 @@ let musicSrc: AudioBufferSourceNode | null = null;
 let musicWanted = false;
 // the level the theme is being faded to: the race at Silverstone keeps it under the engine
 let musicLevel = 0.8;
+let musicFile = "f1-intro.mp3";
 let disarm: (() => void) | undefined;
 // bumped every time the theme is started or faded, so an older fade stops touching the volume
 let musicEpoch = 0;
@@ -626,7 +627,8 @@ function musicSounding() {
   return Boolean(musicSrc && clipCtx?.state === "running");
 }
 
-export function startMusic(level = 0.8) {
+export function startMusic(level = 0.8, file = "f1-intro.mp3") {
+  if (musicFile !== file) { ++musicEpoch; killMusic(); musicFile = file; }
   musicLevel = Math.max(0, Math.min(0.8, level));
   musicWanted = true;
   if (!musicOn() || !mayPlay()) return;
@@ -659,7 +661,7 @@ function playMusic() {
   const ctx = wakeClips();
   if (!ctx) return;
   const epoch = musicEpoch;
-  void loadClip("f1-intro.mp3").then((buf) => {
+  void loadClip(musicFile).then((buf) => {
     if (!buf || epoch !== musicEpoch || !musicWanted || !mayPlay() || ctx !== clipCtx) return;
     if (!musicGain) {
       musicGain = ctx.createGain();
@@ -691,6 +693,8 @@ function killMusic() {
 // A long, smooth fade (2.6 s, eased at both ends) so it never cuts out mid-phrase.
 export function stopMusic(fadeMs = 2600) {
   disarm?.();
+  // The credits track is several minutes long; don't retain its decoded buffer after leaving.
+  if (musicFile === "dragon-fish.mp3") { clipBuffers.delete(musicFile); files.delete(musicFile); }
   const ctx = clipCtx, g = musicGain, src = musicSrc;
   // a second call while the fade runs keeps the first one going
   if (!musicWanted && src && fadeMs > 0) return;

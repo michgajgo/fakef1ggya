@@ -6,6 +6,7 @@ import { lazy, Suspense } from "react";
 
 const Race = lazy(() => import("./pages/Race"));
 const Source = lazy(() => import("./pages/Source"));
+const Credits = lazy(() => import("./pages/Credits"));
 
 // Every page of the app is listed here, and only here. main.tsx builds the router from this
 // array and exposes it as window.__baze.routes so the BAZE preview can list the pages.
@@ -20,6 +21,7 @@ export const routes: RouteObject[] = [
       { index: true, element: <Home /> },
       { path: "/race/:id", element: <Suspense fallback={<div className="fixed inset-0 bg-[#0d0f14]" />}><Race /></Suspense> },
       { path: "/source", element: <Suspense fallback={<div className="fixed inset-0 bg-[#101218]" />}><Source /></Suspense> },
+      { path: "/credits", element: <Suspense fallback={<div className="fixed inset-0 bg-black" />}><Credits /></Suspense> },
       { path: "*", element: <Home /> },
     ],
   },

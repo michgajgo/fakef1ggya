@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Braces, Volume2, VolumeX } from "lucide-react";
+import { Braces, Clapperboard, Volume2, VolumeX } from "lucide-react";
 import { findDriver, CIRCUITS, DRIVERS, GRID_SIZE, TEAMS, type Team } from "../game/circuits";
 import { outlinePath } from "../game/outline";
 import { LEVELS, RACE_LAP_OPTIONS } from "../game/settings";
 import { COMPOUNDS, TIRES, type Compound } from "../game/tires";
 import { randomStartHour, randomWeather } from "../game/sky";
 import { Room, makeRoomCode, normalizeCode, validCode, type RoomPlayer, type RoomSettings, type RoomStatus } from "../lib/multiplayer";
-import { musicOn, setMusicOn, startMusic, observeSound } from "../game/audio";
+import { musicOn, setMusicOn, startMusic, stopMusic, observeSound } from "../game/audio";
 
 // "1:36.123", without pulling the race engine into the home screen
 const fmtLap = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, "0")}`;
@@ -208,6 +208,9 @@ export default function Home() {
               </button>
               <Link to="/source" className="lg-btn inline-flex h-9 items-center gap-1.5 px-3 text-sm font-semibold">
                 <Braces className="h-4 w-4" aria-hidden="true" /> 소스코드
+              </Link>
+              <Link to="/credits" onClick={() => { stopMusic(0); startMusic(0.8, "dragon-fish.mp3"); }} className="lg-btn inline-flex h-9 items-center gap-1.5 px-3 text-sm font-semibold">
+                <Clapperboard className="h-4 w-4" aria-hidden="true" /> 제작과정
               </Link>
             </div>
           </div>
