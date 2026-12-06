@@ -27,6 +27,8 @@ assert.ok(vision.includes("poseInterval"), "pose budget separated from hand trac
 const haloTopY=1.22-y, haloTopZ=0.94-z;
 const haloScreen=0.5-(haloTopY*Math.cos(pitch)-haloTopZ*Math.sin(pitch))/(2*(haloTopY*Math.sin(pitch)+haloTopZ*Math.cos(pitch))*tan);
 assert.ok(haloScreen>0 && haloScreen<0.25 && model.includes("V(0,1.22,0.94)"), "upper 3D halo projects into top quarter of dash view");
+assert.ok(model.includes("handsSpin.rotation.z = angle") && model.includes("setFromUnitVectors(up,direction.normalize())") && engine.includes("p.rig.updateHands(p.rig.wheel.rotation.z)"), "gloves follow wheel and articulated sleeves");
+assert.ok(engine.includes("p.rig.cockpitHands.visible = insideHead && !this.orbit"), "hands dashboard only");
 console.log("cockpit framing static regression passed", {top,bottom,haloScreen});
 
 // Native 240 Hz scheduling regression. This verifies code policy, not GPU throughput.
@@ -52,6 +54,7 @@ const world = read("../src/game/world.ts");
 const visor = read("../src/game/visor.ts");
 const webgpu = read("../src/game/webgpu.ts");
 const audio = read("../src/game/audio.ts");
+assert.ok(audio.includes("ctx.createPeriodicWave") && audio.includes("this.o1.frequency.setTargetAtTime(f, t"), "original V6 firing-order harmonic audio");
 const tires = read("../src/game/tires.ts");
 assert.ok(visor.includes("@fragment") && visor.includes("WGSL"), "the visor water is a WGSL pass");
 assert.ok(visor.includes('getContext("2d")'), "the visor falls back to the 2D canvas without WebGPU");
