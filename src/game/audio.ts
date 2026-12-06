@@ -25,14 +25,24 @@ function clearMediaSession() {
 }
 // Ambient game audio mixes with other apps and respects the device's silent setting.
 let micOpen = false;
+let micSwitchUntil = -Infinity;
+let micEpoch = 0;
+function micSwitching() { return performance.now() < micSwitchUntil; }
+function systemInterrupted() {
+  return (navigator as Navigator & { audioSession?: { state?: string } }).audioSession?.state === "interrupted";
+}
 function setSessionType(type: "play-and-record" | "ambient") {
   const s = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
   if (s && s.type !== type) try { s.type = type; } catch { /* not allowed here */ }
 }
 // called by the team radio when the microphone opens and closes
 export function audioSession(type: "play-and-record" | "ambient") {
-  micOpen = type === "play-and-record";
+  const next = type === "play-and-record";
+  if (micOpen === next) { setSessionType(type); return; }
+  micOpen = next;
+  micSwitchUntil = performance.now() + 3000;
   setSessionType(type);
+  scheduleMicRecovery();
 }
 const PREF = "airgrid.audioPaused";
 let paused = false;
@@ -51,6 +61,8 @@ export function setSoundPaused(value: boolean, persist = true) {
   for (const fn of listeners) fn();
 }
 function releaseOutput() {
+  ++micEpoch;
+  micSwitchUntil = -Infinity;
   for (const e of engines) e.close();
   releaseClips();
   clearMediaSession(); ownsControls = false;
@@ -67,19 +79,39 @@ function watchContext(ctx: AudioContext) {
   };
   ctx.onstatechange = function () {
     if (ctx.state === "running") running();
-    else if (ran && ctx.state !== "closed" && mayPlay()) setSoundPaused(true, false);
+    else if (ran && ctx.state !== "closed" && mayPlay() && !micSwitching()) setSoundPaused(true, false);
   };
   if (ran) running();
 }
 // WebKit updates state before dispatching statechange. An incoming radio cue in
 // that interval must not open a second output or resume the interrupted one.
 function mayStartOutput() {
-  if (!mayPlay()) return false;
+  if (!mayPlay() || systemInterrupted()) return false;
   const interrupted = (c: AudioContext) => String(c.state) === "interrupted" || (played.has(c) && c.state === "suspended");
   if ((clipCtx && interrupted(clipCtx)) || Array.from(engines).some(e => interrupted(e.ctx))) {
-    setSoundPaused(true, false); return false;
+    if (!micSwitching()) setSoundPaused(true, false);
+    return false;
   }
   return true;
+}
+// Microphone route changes can temporarily suspend both existing contexts. Do not turn a
+// permission/session transition into a permanent global mute. Only recover existing output,
+// never create a media element or restart after a background/explicit stop.
+function scheduleMicRecovery() {
+  const epoch = ++micEpoch;
+  for (const delay of [120, 400, 1000, 2200]) window.setTimeout(() => {
+    if (epoch !== micEpoch || !mayPlay() || systemInterrupted()) return;
+    for (const engine of engines) engine.recoverMicOutput();
+    const ctx = clipCtx;
+    if (ctx && ctx.state !== "running" && ctx.state !== "closed")
+      void ctx.resume().then(() => { if (!mayPlay()) void ctx.suspend().catch(() => {}); }).catch(() => {});
+  }, delay);
+}
+export function beginRaceAudioIntent() {
+  // A new, explicit Start click may clear a previous lifecycle hold, not a user mute.
+  if (!audioForeground()) return;
+  try { if (localStorage.getItem(PREF) === "1") return; } catch { if (paused) return; }
+  if (paused) setSoundPaused(false, false);
 }
 export class EngineAudio {
   ctx: AudioContext;
@@ -267,6 +299,14 @@ export class EngineAudio {
     }).catch(() => {});
   }
 
+  recoverMicOutput() {
+    if (this.closed || !mayPlay() || systemInterrupted() || !micSwitching()) return;
+    this.level();
+    if (this.ctx.state !== "running") void this.ctx.resume().then(() => {
+      if (!this.closed && !mayPlay()) this.pauseForBackground();
+    }).catch(() => {});
+  }
+
   // Listener axes follow the actual lens, including pitch and roll (no planar approximation).
   placeRivals(list: { id: number; x: number; y: number; z: number; speed: number; throttle: number }[],
     x: number, y: number, z: number, fx: number, fy: number, fz: number, ux: number, uy: number, uz: number) {
@@ -314,6 +354,7 @@ export class EngineAudio {
   }
 
   update(rpm: number, throttle: number, speed: number, slip: number, crowd: number, brake: number, wetness: number) {
+    if (this.closed || this.ctx.state !== "running" || !mayPlay()) return;
     const t = this.ctx.currentTime;
     if (t - this.lastCtl < 1 / 60) return;
     this.lastCtl = t;
@@ -780,7 +821,8 @@ function releaseClips() {
 }
 export function exitRaceAudio() {
   musicWanted = false;
-  setSoundPaused(true, false);
+  // Normal navigation/finish is resource cleanup, not a user mute preference.
+  releaseOutput();
 }
 export function restoreWantedTheme() { if (musicWanted && musicOn()) startMusic(musicLevel); }
 function syncAudioLifecycle() {
@@ -796,10 +838,15 @@ function syncAudioLifecycle() {
 }
 clearMediaSession(); setSessionType("ambient");
 if (appleMobile) {
-  const holdOutput = () => { if (!paused && (engines.size || clipCtx)) setSoundPaused(true, false); };
+  const holdOutput = () => {
+    if (!paused && (engines.size || clipCtx) && !micSwitching()) setSoundPaused(true, false);
+  };
   navigator.mediaDevices?.addEventListener?.("devicechange", holdOutput);
   const session = (navigator as Navigator & {audioSession?: EventTarget & {state?: string}}).audioSession;
-  session?.addEventListener?.("statechange", () => { if (session.state === "interrupted") holdOutput(); });
+  session?.addEventListener?.("statechange", () => {
+    if (session.state === "interrupted") holdOutput();
+    else if (micSwitching() && mayPlay()) scheduleMicRecovery();
+  });
 }
 document.addEventListener("visibilitychange", syncAudioLifecycle);
 window.addEventListener("pagehide", () => { pageActive = false; syncAudioLifecycle(); });

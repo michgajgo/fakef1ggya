@@ -116,3 +116,14 @@ assert.ok(engine.includes("if (!audioForeground()) { this.last = this.previousRa
 assert.ok(voice.includes("if (!this.want || !audioForeground()) return;"), "background mic cannot reopen itself");
 assert.ok(racePage.includes("onAudioForeground(active =>") && racePage.includes("radio.stop();\n        keys.current = {};"), "race stops mic and held controls on lock");
 console.log("foreground-only iPad audio lifecycle regression checks passed");
+
+// Race-load and iPad sound regressions (source guards, not measured FPS or hardware sound tests).
+assert.ok(engine.includes("One ordered neighbour pass") && engine.includes("const ownSoon = this.dSoon(c, dt)"), "one rival scan for tow, gaps and side clearance");
+assert.ok(engine.includes("rivalLodPressure") && engine.includes("this.rivalLodStable += 0.25"), "rival LOD cannot flap when adaptation counters reset");
+assert.ok(world.includes("fanClock >= 1 / 15") && world.includes("instanceMatrix.addUpdateRange"), "crowd traffic bounded by time and changed ranges");
+assert.ok(audio.includes("beginRaceAudioIntent") && racePage.includes("beginRaceAudioIntent();"), "explicit race start clears stale lifecycle hold");
+assert.ok(audio.includes("localStorage.getItem(PREF) === \"1\"") && audio.includes("!micSwitching()"), "respect user mute without converting mic transitions into permanent mute");
+assert.ok(audio.includes("epoch !== micEpoch || !mayPlay() || systemInterrupted()"), "recovery is bounded to an active foreground session");
+assert.ok(audio.includes("if (appleMobile) return;") && !audio.includes("new Audio("), "keep iPad Now Playing media-element avoidance");
+assert.ok(audio.includes("musicWanted = false;\n  // Normal navigation/finish") && audio.includes("releaseOutput();"), "race teardown is not persistent user mute");
+console.log("race performance and microphone interruption regressions passed");

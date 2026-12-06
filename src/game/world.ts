@@ -102,13 +102,13 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   let fanArm: THREE.InstancedMesh | null = null;
   let fanFlag: THREE.InstancedMesh | null = null;
   let fanCap: THREE.InstancedMesh | null = null;
-  let fanFrame = 0;
+  let fanClock = 1;
   const fanDummy = new THREE.Object3D();
   // garage shutters that roll up while a car is stopped in that box
   const pitDoors: { mesh: THREE.Mesh; closedY: number; open: number }[] = [];
   // tree cells with a detailed and a cheap set; update() picks one per cell from the car's spot
   const treeLods: { near: THREE.InstancedMesh; far: THREE.InstancedMesh; x: number; z: number }[] = [];
-  let treeLodFrame = 0, treeLodX = Infinity, treeLodZ = Infinity;
+  let treeLodClock = 1, treeLodX = Infinity, treeLodZ = Infinity;
   const wet = <M extends THREE.MeshStandardMaterial>(m: M) => (wets.push([m, m.roughness, m.color.clone()]), m);
   const cx = (track.minX + track.maxX) / 2, cz = (track.minZ + track.maxZ) / 2;
   const span = Math.max(track.maxX - track.minX, track.maxZ - track.minZ);
@@ -2412,7 +2412,9 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // detailed trees within ~200 m of the car (distance to the cell's edge, with a margin so a
       // cell on the boundary does not flip back and forth), the cheap set beyond
       // (re-checked at once after a jump: a reset to the track or a camera cut)
-      if (treeLods.length && (treeLodFrame++ % 12 === 0 || Math.hypot(focus.x - treeLodX, focus.z - treeLodZ) > 40)) {
+      treeLodClock += dt;
+      if (treeLods.length && (treeLodClock >= 0.2 || (focus.x - treeLodX) ** 2 + (focus.z - treeLodZ) ** 2 > 1600)) {
+        treeLodClock %= 0.2;
         treeLodX = focus.x; treeLodZ = focus.z;
         for (const c of treeLods) {
           const dx = Math.max(0, Math.abs(focus.x - c.x) - 160), dz = Math.max(0, Math.abs(focus.z - c.z) - 160);
@@ -2466,13 +2468,17 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // the crowd bobs as the cars go by; only the people within sight are redrawn, every
       // fourth frame, so a full barrier of them costs almost nothing
       if (fanBody && fanHead && fanArm && fanFlag && fanCap) {
-        fanFrame++;
-        if (fanFrame % 4 === 0) {
+        fanClock += dt;
+        // Crowd animation stays at 15 Hz at both 60 and 240 FPS, not 4x the CPU/GPU traffic.
+        if (fanClock >= 1 / 15) {
+          fanClock %= 1 / 15;
           const t = performance.now() / 1000;
+          let first = fans.length, last = -1;
           for (let k = 0; k < fans.length; k++) {
             const f = fans[k];
             const dx = f.x - focus.x, dz = f.z - focus.z;
             if (dx * dx + dz * dz > 120 * 120) continue;
+            first = Math.min(first, k); last = k;
             const bob = Math.sin(t * 3.2 + f.ph) * 0.08 + Math.sin(t * 1.9 + f.ph * 2.1) * 0.04;
             fanDummy.rotation.set(0, f.yaw, bob * 0.3);
             fanDummy.scale.setScalar(f.sc);
@@ -2513,11 +2519,14 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
               fanFlag.setMatrixAt(k, fanDummy.matrix);
             }
           }
-          fanBody.instanceMatrix.needsUpdate = true;
-          fanHead.instanceMatrix.needsUpdate = true;
-          fanArm.instanceMatrix.needsUpdate = true;
-          fanFlag.instanceMatrix.needsUpdate = true;
-          fanCap.instanceMatrix.needsUpdate = true;
+          // Upload only the modified contiguous range. If nobody is near, upload nothing.
+          if (last >= first) {
+            for (const mesh of [fanBody, fanHead, fanArm, fanFlag, fanCap]) {
+              const factor = mesh === fanArm ? 2 : 1;
+              mesh.instanceMatrix.addUpdateRange(first * 16 * factor, (last - first + 1) * 16 * factor);
+              mesh.instanceMatrix.needsUpdate = true;
+            }
+          }
         }
       }
     },
