@@ -14,14 +14,18 @@ export default function Controller() {
   const [gyro, setGyro] = useState<"off" | "waiting" | "ready" | "stale" | "denied">("off");
   const [degrees, setDegrees] = useState(0);
   const [range, setRange] = useState(60);
-  const sensor = useRef({ enabled: false, base: null as Quaternion | null, latest: null as Quaternion | null, last: -Infinity, shown: -Infinity, filtered: 0, range: 60, ready: false, needsCenter: false });
+  const [vibrationOn, setVibrationOn] = useState(true);
+  const vibrationEnabled = useRef(true);
+  const lastVibration = useRef(-Infinity);
+  const sensor = useRef({ enabled: false, base: null as Quaternion | null, latest: null as Quaternion | null, last: -Infinity, shown: -Infinity, filtered: 0, range: 60, ready: false, needsCenter: false, calibrating: false, samples: 0, since: 0 });
   const clear = () => {
     const s = state.current;
     s.steer = s.throttle = s.brake = 0; s.drs = false;
-    sensor.current.base = null; sensor.current.latest = null; sensor.current.last = -Infinity; sensor.current.ready = false; sensor.current.filtered = 0; sensor.current.needsCenter = false;
+    sensor.current.base = null; sensor.current.latest = null; sensor.current.last = -Infinity; sensor.current.ready = false; sensor.current.filtered = 0; sensor.current.needsCenter = false; sensor.current.calibrating = false; sensor.current.samples = 0;
     setSteer(0); setDegrees(0); setPedals({ throttle: 0, brake: 0 }); setDrs(false);
     setGyro(sensor.current.enabled ? "waiting" : "off");
-    link.current?.send(s);
+    link.current?.stopInput();
+    if (navigator.vibrate) navigator.vibrate(0);
   };
   function connect() {
     if (code.length !== 6) return;
@@ -29,6 +33,13 @@ export default function Controller() {
     const p = new PhoneWheel(code, false); link.current = p;
     setStatus(p.status);
     p.onVerify = setVerify;
+    p.onHaptic = (strength, impact) => {
+      if (!vibrationEnabled.current || !navigator.vibrate || document.visibilityState !== "visible" || !sensor.current.ready) return;
+      const now = performance.now();
+      if (!impact && now - lastVibration.current < 125) return;
+      lastVibration.current = now;
+      navigator.vibrate(impact ? Math.round(35 + strength * 100) : Math.round(10 + strength * 40));
+    };
     p.onStatus = s => { setStatus(s); if (s === "offline") { setVerify(""); clear(); } };
   }
   async function enableGyro() {
@@ -39,20 +50,23 @@ export default function Controller() {
       const api = DeviceOrientationEvent as typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> };
       if (api.requestPermission && await api.requestPermission() !== "granted") { setGyro("denied"); return; }
       sensor.current.enabled = true;
-      clear(); setGyro("waiting");
+      clear(); sensor.current.calibrating = true; setGyro("waiting");
     } catch { setGyro("denied"); }
   }
   function center() {
     const g = sensor.current;
     if (!g.enabled || !g.latest || performance.now() - g.last > 1000) return;
-    g.base = g.latest; g.filtered = 0; g.ready = true; g.needsCenter = false;
-    state.current.steer = 0; setSteer(0); setDegrees(0); setGyro("ready");
-    link.current?.send(state.current);
+    // Calibrate from a short stable burst, not an arbitrary first sample.
+    g.base = null; g.filtered = 0; g.ready = false; g.needsCenter = false; g.calibrating = true; g.samples = 0;
+    state.current.steer = state.current.throttle = state.current.brake = 0;
+    setSteer(0); setDegrees(0); setPedals({ throttle: 0, brake: 0 }); setGyro("waiting");
+    link.current?.stopInput();
   }
   useEffect(() => {
     function loseSensor() {
       const g = sensor.current;
-      g.ready = false; g.needsCenter = true; g.filtered = 0;
+      g.ready = false; g.needsCenter = true; g.filtered = 0; g.calibrating = false; g.samples = 0;
+      link.current?.stopInput();
       state.current.steer = state.current.throttle = state.current.brake = 0; state.current.drs = false;
       setSteer(0); setDegrees(0); setPedals({ throttle: 0, brake: 0 }); setDrs(false); setGyro("stale");
     }
@@ -65,18 +79,33 @@ export default function Controller() {
       const q = orientationQuaternion(e.alpha, e.beta, e.gamma);
       g.latest = q; g.last = now;
       if (g.needsCenter) return;
-      if (!g.base) { g.base = q; g.filtered = 0; }
+      if (g.calibrating || !g.base) {
+        // Require a stable hold for at least 90ms and three real sensor samples.
+        // Use quaternion dot product so forward/back wobble is also rejected.
+        const dot = g.base ? Math.abs(g.base.reduce((sum, v, i) => sum + v * q[i], 0)) : 0;
+        if (!g.base || dot < Math.cos(2.0 * Math.PI / 360)) {
+          g.base = q; g.since = now; g.samples = 1; return;
+        }
+        g.samples++;
+        if (now - g.since < 90 || g.samples < 3) return;
+        g.base = q; g.calibrating = false; g.filtered = 0; g.ready = true;
+        state.current.steer = 0; setSteer(0); setDegrees(0); setGyro("ready");
+        link.current?.send(state.current); return;
+      }
       const angle = wheelDegrees(g.base, q);
       if (angle === null) { loseSensor(); return; }
       const wasReady = g.ready;
       const target = steeringValue(angle, g.range);
       // Time-based short filter: tame sensor jitter without tying the wheel to render FPS.
       const dt = Math.min(0.1, Math.max(0.001, (now - previous) / 1000));
-      g.filtered += (target - g.filtered) * (1 - Math.exp(-dt * 55));
+      const delta = Math.abs(target - g.filtered);
+      // Real turns bypass smoothing; suppress only tiny sensor noise near steady angles.
+      g.filtered += (target - g.filtered) * (delta > 0.035 ? 1 : 1 - Math.exp(-dt * 110));
       if (Math.abs(target) < 0.0001 && Math.abs(g.filtered) < 0.004) g.filtered = 0;
       state.current.steer = g.filtered; g.ready = true;
       if (!wasReady) setGyro("ready");
-      if (now - g.shown >= 33) { g.shown = now; setSteer(g.filtered); setDegrees(angle); }
+      link.current?.send(state.current); // event-driven, no wait for the next UI/heartbeat tick
+      if (now - g.shown >= 16) { g.shown = now; setSteer(g.filtered); setDegrees(angle); }
     };
     window.addEventListener("deviceorientation", orientation);
     const t = window.setInterval(() => {
@@ -129,11 +158,11 @@ export default function Controller() {
         </div>
         <div className="text-xs tabular-nums text-[#aab2c3]">기기 회전 {Math.round(degrees)}° · 조향 {Math.round(steer * 100)}%</div>
         <div className="flex flex-wrap justify-center gap-2"><button className="rounded bg-white/10 px-3 py-2 text-sm" onClick={enableGyro}>{gyro === "ready" ? "센서 다시 켜기" : "자이로 센서 켜기"}</button><button className="rounded bg-white/10 px-3 py-2 text-sm" disabled={gyro !== "ready" && gyro !== "stale"} onClick={center}>중앙 보정</button><select aria-label="최대 조향 각도" className="rounded bg-[#252a33] px-2 text-sm" value={range} onChange={e => { const n = Number(e.target.value); sensor.current.range = n; setRange(n); }}><option value={45}>민감 ±45°</option><option value={60}>표준 ±60°</option><option value={90}>정밀 ±90°</option></select></div>
-        <div className="text-center text-xs text-[#aab2c3]" role="status">{gyro === "ready" ? "휴대폰 전체를 좌우로 돌려 조향하세요." : gyro === "denied" ? "동작 센서 권한이 없거나 미지원 브라우저입니다. HTTPS 및 브라우저 설정을 확인하세요." : gyro === "stale" ? "센서 신호 중단 · 휴대폰을 움직인 뒤 중앙 보정을 누르세요." : gyro === "waiting" ? "휴대폰을 가로로 똑바로 들고 센서 신호를 기다리세요." : "자이로 센서를 켜면 처음 자세를 중앙으로 잡습니다."}</div>
-        <div className="flex gap-2">{(["pit", "camera", "reset"] as const).map((k, i) => <button key={k} className="rounded-lg border border-white/20 bg-white/10 px-4 py-3 text-sm font-bold active:bg-white/30" onClick={() => { if (!sensor.current.ready || performance.now() - sensor.current.last > 1000) return; state.current[k]++; link.current?.send(state.current); }}>{["PIT", "시점", "복귀"][i]}</button>)}</div>
+        <div className="text-center text-xs text-[#aab2c3]" role="status">{gyro === "ready" ? "휴대폰 전체를 좌우로 돌려 조향하세요." : gyro === "denied" ? "동작 센서 권한이 없거나 미지원 브라우저입니다. HTTPS 및 브라우저 설정을 확인하세요." : gyro === "stale" ? "센서 신호 중단 · 휴대폰을 움직인 뒤 중앙 보정을 누르세요." : gyro === "waiting" ? "휴대폰을 중앙에 가만히 잡으세요. 자동으로 보정합니다." : "자이로 센서를 켜면 안정된 자세를 중앙으로 잡습니다."}</div>
+        <div className="flex flex-wrap justify-center gap-2"><button className="rounded-lg border border-white/20 px-3 py-3 text-sm" onClick={() => { const enabled = !vibrationEnabled.current; vibrationEnabled.current = enabled; setVibrationOn(enabled); if (navigator.vibrate) navigator.vibrate(enabled ? 20 : 0); }} disabled={typeof navigator.vibrate !== "function"}>{typeof navigator.vibrate !== "function" ? "진동 미지원" : vibrationOn ? "진동 ON" : "진동 OFF"}</button>{(["pit", "camera", "reset"] as const).map((k, i) => <button key={k} className="rounded-lg border border-white/20 bg-white/10 px-4 py-3 text-sm font-bold active:bg-white/30" onClick={() => { if (!sensor.current.ready || performance.now() - sensor.current.last > 1000) return; state.current[k]++; link.current?.send(state.current); }}>{["PIT", "시점", "복귀"][i]}</button>)}</div>
       </div>
       <div className="flex flex-1 items-stretch justify-center gap-3 landscape:max-w-[42vw]">
-        {(["brake", "throttle"] as const).map((k) => <button key={k} className={"min-h-24 flex-1 touch-none rounded-xl border text-lg font-bold " + (k === "throttle" ? "border-green-500/60 bg-green-950" : "border-red-500/60 bg-red-950")} style={{ opacity: pedals[k] ? 1 : 0.7 }} onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); pedal(k, 1); }} onPointerUp={() => pedal(k, 0)} onPointerCancel={() => pedal(k, 0)} onLostPointerCapture={() => pedal(k, 0)}>{k === "throttle" ? "가속" : "브레이크"}</button>)}
+        {(["brake", "throttle"] as const).map((k) => <button key={k} className={"min-h-24 flex-1 touch-none rounded-xl border text-lg font-bold " + (k === "throttle" ? "border-green-500/60 bg-green-950" : "border-red-500/60 bg-red-950")} style={{ opacity: pedals[k] ? 1 : 0.7 }} onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); pedal(k, 1); }} onPointerUp={() => pedal(k, 0)} onPointerCancel={() => pedal(k, 0)} onLostPointerCapture={() => pedal(k, 0)}>{k === "throttle" ? "자동 가속 · 수동 부스트" : "브레이크"}</button>)}
         <button className={"rounded-xl border border-yellow-500/50 px-3 font-bold " + (drs ? "bg-yellow-400 text-black" : "bg-white/10")} onClick={() => { if (!sensor.current.ready || performance.now() - sensor.current.last > 1000) return; state.current.drs = !state.current.drs; setDrs(state.current.drs); link.current?.send(state.current); }}>DRS</button>
       </div>
     </section>}

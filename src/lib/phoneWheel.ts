@@ -36,12 +36,18 @@ async function gather(pc: RTCPeerConnection) {
     pc.addEventListener("icegatheringstatechange", check); check();
   });
 }
-type Signal = { kind: string; pub?: string; h?: string; p?: string; sdp?: RTCSessionDescriptionInit; data?: WheelInput & {seq: number; at: number}; at?: number };
+type Signal = { kind: string; vibration?: { id: number; strength: number; impact: boolean }; pub?: string; h?: string; p?: string; sdp?: RTCSessionDescriptionInit; data?: WheelInput & {seq: number; at: number}; at?: number };
 export class PhoneWheel {
   status: WheelStatus = "waiting";
   input = neutralWheel();
   lastPacket = -Infinity;
   onStatus?: (s: WheelStatus) => void;
+  onHaptic?: (strength: number, impact: boolean) => void;
+  private vibrationId = 0;
+  private receivedVibration = 0;
+  private lastDirectSend = -Infinity;
+  private latestInput: WheelInput | null = null;
+  private flushTimer = 0;
   onVerify?: (code: string) => void;
   verifyCode = "";
   private approved = false;
@@ -203,6 +209,13 @@ export class PhoneWheel {
       this.lastSeen=now;this.setStatus("online");return;
     }
     if(!this.hostId||!this.phoneId||msg.h!==this.hostId||msg.p!==this.phoneId)return;
+    if(!this.host&&msg.kind==="haptic"&&msg.vibration) {
+      const v=msg.vibration;
+      if(Number.isSafeInteger(v.id)&&v.id>this.receivedVibration&&Number.isFinite(v.strength)) {
+        this.receivedVibration=v.id; this.onHaptic?.(clamp(v.strength,0,1),v.impact===true);
+      }
+      return;
+    }
     if(this.host&&msg.kind==="ready") {
       this.lastSeen=now;
       if(Number.isFinite(msg.at))this.clockOffset=Math.min(this.clockOffset,now-msg.at!);
@@ -258,16 +271,36 @@ export class PhoneWheel {
     if(ch){ch.onclose=null;ch.onerror=null;ch.close();}
     if(pc){pc.onconnectionstatechange=null;pc.close();}
   }
+  haptic(strength:number,impact:boolean) {
+    if(!this.host||!this.approved||this.status!=="online"||this.closed)return;
+    const msg:Signal={kind:"haptic",h:this.hostId,p:this.phoneId,vibration:{id:++this.vibrationId,strength:clamp(strength,0,1),impact}};
+    const ch=this.channel;
+    if(ch?.readyState==="open"&&ch.bufferedAmount < 2048){try{ch.send(JSON.stringify(msg));return;}catch{}}
+    void this.publish(msg,true);
+  }
+  stopInput() { clearTimeout(this.flushTimer); this.flushTimer=0; this.latestInput=null; }
   send(input:WheelInput) {
     if(this.host||this.closed||this.status!=="online")return;
+    this.latestInput={...input};
+    this.flushInput();
+  }
+  private flushInput() {
+    if(this.closed||!this.latestInput||this.status!=="online")return;
     const now=performance.now(),ch=this.channel;
-    const direct=ch?.readyState==="open";
+    const direct=ch?.readyState==="open"&&ch.bufferedAmount < 2048;
+    const wait=direct ? 1000/120-(now-this.lastDirectSend) : 1000/60-(now-this.lastRelay);
+    if(wait>1||(!direct&&this.relayBusy)) {
+      if(!this.flushTimer)this.flushTimer=window.setTimeout(()=>{this.flushTimer=0;this.flushInput();},Math.max(2,Math.ceil(wait)));
+      return;
+    }
+    if(!direct&&!this.active?.connected){this.latestInput=null;return;}
+    const input=this.latestInput;this.latestInput=null;
     const msg:Signal={kind:"input",h:this.hostId,p:this.phoneId,data:{...input,seq:++this.seq,at:now}};
-    if(direct&&ch.bufferedAmount < 2048){try{ch.send(JSON.stringify(msg));return;}catch{}}
-    // Keep a single in-flight encrypted packet. Never enqueue stale controller inputs.
-    if(this.relayBusy||now-this.lastRelay<1000/30-1||!this.active?.connected)return;
+    if(direct){try{ch.send(JSON.stringify(msg));this.lastDirectSend=now;return;}catch{}}
+    if(this.relayBusy||!this.active?.connected)return;
+    // Latest sample wins. No queue of historical steering packets.
     this.lastRelay=now;this.relayBusy=true;
-    void this.publish(msg,true).catch(()=>{}).finally(()=>{this.relayBusy=false;});
+    void this.publish(msg,true).finally(()=>{this.relayBusy=false;if(this.latestInput)this.flushInput();});
   }
   read(now=performance.now()) {
     return this.status==="online"&&now - this.lastPacket < 250 ? this.input : null;
@@ -275,7 +308,7 @@ export class PhoneWheel {
   private fail(){if(this.closed)return;this.close();this.setStatus("offline");}
   close(){
     if(this.closed)return;this.closed=true;this.lastPacket=-Infinity;this.input=neutralWheel();
-    clearTimeout(this.timeout);clearInterval(this.timer);
+    clearTimeout(this.timeout);clearInterval(this.timer);clearTimeout(this.flushTimer);this.latestInput=null;
     for(const client of this.clients)client.end(true);
     this.clients.clear();this.subscribed.clear();this.active=null;this.dropDirect();
   }

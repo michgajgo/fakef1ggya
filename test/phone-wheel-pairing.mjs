@@ -39,6 +39,15 @@ try{
  phone.send({...neutralWheel(),steer:.4,throttle:1});
  await until(()=>host.read()?.throttle===1);
  assert.equal(host.read().steer,.4);
+ let rumble=null;
+ phone.onHaptic=(strength,impact)=>{rumble={strength,impact};};
+ host.haptic(.8,true);
+ await until(()=>rumble!==null);
+ assert.deepEqual(rumble,{strength:.8,impact:true});
+ // Rapid updates must preserve the latest requested angle, not the first buffered angle.
+ for(let i=0;i<20;i++)phone.send({...neutralWheel(),steer:i/20});
+ await until(()=>host.read()?.steer===.95);
+ phone.stopInput();
  await new Promise(r=>setTimeout(r,280));
  assert.equal(host.read(),null);
  console.log("six-digit ECDH pairing, separate simulated networks via port 443, verified approval, input and timeout passed");
