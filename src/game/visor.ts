@@ -222,6 +222,7 @@ export class Visor {
   private ctx2d: CanvasRenderingContext2D | null = null;
   private gpu: GpuLayer | null | undefined; // undefined: still probing; null: no WebGPU
   private gpuTouched = false;
+  private disposed = false;
   private w = 1;
   private h = 1;
   private t = 0;
@@ -237,8 +238,11 @@ export class Visor {
     this.canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;";
     this.canvas.style.zIndex = "1";
     this.canvas.style.opacity = "0";
+    this.canvas.style.visibility = "hidden";
     host.appendChild(this.canvas);
-    void this.initGpu();
+    // Avoid a second GPU context on phone-class devices. Rain density is retained in the 2D path.
+    if (matchMedia("(pointer: coarse)").matches) this.fallback2d();
+    else void this.initGpu();
   }
 
   private async initGpu() {
@@ -249,12 +253,14 @@ export class Visor {
       requestGpu(),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 1400)),
     ]);
+    if (this.disposed) return;
     if (!gpu || this.gpu === null) { this.fallback2d(); return; }
     try {
       const device = gpu.device;
       const shader = device.createShaderModule({ code: WGSL });
       // never claim the GPU path for a pass that does not compile: the 2D layer is the floor
       const info = await shader.getCompilationInfo();
+      if (this.disposed) return;
       if (info.messages.some((m: { type: string }) => m.type === "error")) throw new Error("WGSL failed to compile");
       const ctx = this.canvas.getContext("webgpu") as any;
       if (!ctx) throw new Error("no webgpu canvas context");
@@ -284,6 +290,7 @@ export class Visor {
       this.gpu = { device, context: ctx, pipeline, buffer, bind, format: gpu.format };
       this.mode = "webgpu";
       this.resize(this.w, this.h);
+      void device.lost.then(() => { if (!this.disposed && this.gpu?.device === device) this.fallback2d(); });
     } catch {
       this.fallback2d();
     }
@@ -293,6 +300,9 @@ export class Visor {
   // WebGPU context already claimed this canvas, a fresh one takes its place (a canvas can only
   // ever hand out one kind of context).
   private fallback2d() {
+    if (this.disposed) return;
+    this.gpu?.buffer.destroy();
+    this.gpu?.context.unconfigure();
     this.gpu = null;
     if (this.gpuTouched) {
       const old = this.canvas;
@@ -300,6 +310,7 @@ export class Visor {
       this.canvas.setAttribute("aria-hidden", "true");
       this.canvas.style.cssText = old.style.cssText;
       old.replaceWith(this.canvas);
+      this.gpuTouched = false;
       this.resize(this.w, this.h);
     }
     this.setup2d();
@@ -314,8 +325,10 @@ export class Visor {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.w = Math.max(1, Math.round(w));
     this.h = Math.max(1, Math.round(h));
-    this.canvas.width = Math.max(1, Math.round(this.w * dpr));
-    this.canvas.height = Math.max(1, Math.round(this.h * dpr));
+    const bw = Math.max(1, Math.round(this.w * dpr)), bh = Math.max(1, Math.round(this.h * dpr));
+    if (this.canvas.width === bw && this.canvas.height === bh) return;
+    this.canvas.width = bw;
+    this.canvas.height = bh;
     if (this.gpu) {
       // a WebGPU canvas is resized through its backing store, which the configure() call follows
       this.gpu.context.configure({ device: this.gpu.device, format: this.gpu.format, alphaMode: "premultiplied" });
@@ -325,18 +338,28 @@ export class Visor {
 
   // strength: 0 dry .. 1 a proper downpour. Only the cockpit calls this with strength > 0.
   draw(visible: boolean, dt: number, rain: number, speed: number) {
-    const wanted = visible ? Math.min(1, Math.max(0, rain)) : 0;
+    if (this.disposed) return;
+    if (!visible) {
+      this.canvas.style.visibility = "hidden";
+      this.canvas.style.opacity = "0";
+      this.on = 0;
+      return;
+    }
+    const wanted = Math.min(1, Math.max(0, rain));
     this.on += (wanted - this.on) * Math.min(1, dt * 2.4);
     // how fast the air is pulling the water up the visor: 0 at rest, 1 at top speed
     this.speed += (Math.min(1, Math.max(0, speed / 90)) - this.speed) * Math.min(1, dt * 3);
     this.t += dt * (0.65 + Math.min(1.4, speed / 55));
     if (this.on < 0.01 || this.gpu === undefined) {
       if (this.canvas.style.opacity !== "0") this.canvas.style.opacity = "0";
+      this.canvas.style.visibility = "hidden";
       return;
     }
+    this.canvas.style.visibility = "visible";
     this.canvas.style.opacity = String(Math.min(1, this.on));
-    if (this.gpu) this.drawGpu();
-    else this.draw2d(dt);
+    if (this.gpu) {
+      try { this.drawGpu(); } catch { this.fallback2d(); this.draw2d(dt); }
+    } else this.draw2d(dt);
   }
 
   private drawGpu() {
@@ -539,6 +562,9 @@ export class Visor {
   }
 
   dispose() {
+    this.disposed = true;
+    this.gpu?.buffer.destroy();
+    this.gpu?.context.unconfigure();
     this.canvas.remove();
     this.drops.length = 0;
     this.gpu = null;

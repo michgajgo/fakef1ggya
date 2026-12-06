@@ -421,7 +421,22 @@ export class Race {
   // the final picture: HDR bloom and the colour grade. Built after the first resize has measured
   // the screen; `?nopost` or a machine that cannot hold the frame rate falls back to a direct draw
   private post: PostFX | null = null;
-  private postOn = !/nopost/.test(location.search);
+  // Mobile drivers may present a black frame from HDR/MSAA composer targets even when the mirror works.
+  // Keep the main scene on the default framebuffer for touch devices; retain desktop HDR when supported.
+  private postOn = !this.touchDisplay && !/nopost/.test(location.search);
+  private contextLost = false;
+  private onContextLost = (event: Event) => {
+    event.preventDefault();
+    this.contextLost = true;
+    this.postOn = false;
+  };
+  private onContextRestored = () => {
+    this.contextLost = false;
+    this.mirrorTime = -Infinity;
+    this.shadowAt = -Infinity;
+    this.resetFrameClock();
+    this.resize();
+  };
   private postDrops = 0;
   // three nearest rivals, reused every frame: the audio placement used to allocate an array, 21
   // small objects and a sort on every rendered frame, and that garbage is a hitch the eye sees
@@ -500,7 +515,11 @@ export class Race {
     // HDR bloom and grade: the bright things in an HDR scene (lamps, glints, the wet road) bleed
     // into their neighbours the way a camera lens does, and the grade puts the contrast back that
     // the tone map flattens. A phone-class GPU gets no extra multisampling here.
-    if (this.postOn) this.post = new PostFX(r, this.scene, this.camera, this.opts.perf ? 0 : 2);
+    this.postOn = this.postOn && supportsHdr;
+    if (this.postOn) {
+      try { this.post = new PostFX(r, this.scene, this.camera, 0); }
+      catch (error) { this.postOn = false; console.warn("PostFX unavailable; using direct rendering", error); }
+    }
     this.weather = opts.weather ?? "clear";
     this.startRain = WEATHER[this.weather].rain;
     this.rainRate = this.surfaceWater = this.startRain;
@@ -539,6 +558,8 @@ export class Race {
     this.visor = new Visor(canvas.parentElement ?? document.body);
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(canvas);
+    canvas.addEventListener("webglcontextlost", this.onContextLost);
+    canvas.addEventListener("webglcontextrestored", this.onContextRestored);
     this.resize();
     // Build every shader program while the loading card is still up. Without this the first
     // corner, the first rain shower or the first damaged wing compiles a new program mid-race and
@@ -739,6 +760,7 @@ export class Race {
     p.d = Math.max(-this.track.hw + 1.5, Math.min(this.track.hw - 1.5, p.d));
   }
 
+  private tmpSize = new THREE.Vector2();
   private resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
@@ -761,15 +783,26 @@ export class Race {
       this.lines = this.opts.perf ? Math.min(this.lineCap, 1000) : this.lineCap;
     }
     this.lines = Math.min(this.lines, this.lineCap);
-    this.renderer.setDrawingBufferSize(w, h, Math.min(dpr, this.lines / h));
+    const ratio = Math.min(dpr, this.lines / h);
+    const size = this.renderer.getSize(this.tmpSize);
+    if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio) {
+      this.renderer.setDrawingBufferSize(w, h, ratio);
+    }
     // the composer's buffers follow the drawing buffer, not the CSS size: one pixel per drawn
     // pixel, so bloom never softens the picture it is added to
-    this.post?.setSize(w, h, this.renderer.getPixelRatio());
+    if (this.postOn && this.post) {
+      try { this.post.setSize(w, h, this.renderer.getPixelRatio()); }
+      catch (error) { this.postOn = false; console.warn("PostFX resize failed", error); }
+    }
     this.visor.resize(w, h);
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
     if (this.mirrorRT) {
       const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = Math.min(1.5, this.renderer.getPixelRatio());
-      this.mirrorRT.setSize(Math.max(64, Math.round(mw * pr)), Math.max(16, Math.round(mh * pr)));
+      const rw = Math.max(64, Math.round(mw * pr)), rh = Math.max(16, Math.round(mh * pr));
+      if (this.mirrorRT.width !== rw || this.mirrorRT.height !== rh) {
+        this.mirrorRT.setSize(rw, rh);
+        this.mirrorTime = -Infinity;
+      }
     }
 
     this.camera.aspect = w / h;
@@ -794,6 +827,7 @@ export class Race {
   private frame = (now: number) => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.frame);
+    if (this.contextLost || this.renderer.getContext().isContextLost() || !this.canvas.clientWidth || !this.canvas.clientHeight) { this.last = this.previousRaf = now; return; }
     const interval = now - this.previousRaf;
     this.previousRaf = now;
     if (interval >= 3 && interval < 40) {
@@ -861,7 +895,7 @@ export class Race {
           // Bloom is the most expensive full-screen pass. A machine that is already failing gives
           // it up (a smaller blur buffer first, then the whole post chain) before it loses the
           // resolution the road's detail lives in.
-          this.post?.reduceBloomCost();
+          if (this.postOn) this.post?.reduceBloomCost();
           if (++this.postDrops >= 4) { this.postOn = false; this.post?.setEnabled(false); }
         } else if (!slowNow && this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
           // Sharpness comes back when the frames fit again, but only after a long calm spell and
@@ -2110,19 +2144,21 @@ export class Race {
         r.setScissorTest(scissor);
       }
     }
-    const scissor = r.getScissorTest();
-    r.setScissorTest(true);
-    r.setScissor(x, y, mw, mh);
-    r.setViewport(x, y, mw, mh);
-    r.render(this.mirrorScene, this.mirrorOrtho);
-    // Leave the canvas in the same primary-render-ready state the main frame expects.
-    r.setScissorTest(scissor);
-    r.setViewport(0, 0, W, H);
-    const afterTarget = r.getRenderTarget();
-    const afterScissor = r.getScissorTest();
-    const afterViewport = r.getViewport(new THREE.Vector4());
-    if (afterTarget || afterScissor || afterViewport.x !== 0 || afterViewport.y !== 0 || afterViewport.z !== W || afterViewport.w !== H) {
-      console.log("[airgrid] mirror end state:", !!afterTarget, afterScissor, "vp", afterViewport.x, afterViewport.y, afterViewport.z, afterViewport.w);
+    // The opaque mirror quad needs no clear or depth test. Never let its overlay clear the primary frame.
+    const autoClear = r.autoClear;
+    try {
+      r.setRenderTarget(null);
+      r.autoClear = false;
+      r.setScissorTest(true);
+      r.setScissor(x, y, mw, mh);
+      r.setViewport(x, y, mw, mh);
+      r.render(this.mirrorScene, this.mirrorOrtho);
+    } finally {
+      r.autoClear = autoClear;
+      r.setRenderTarget(null);
+      r.setScissorTest(false);
+      r.setScissor(0, 0, W, H);
+      r.setViewport(0, 0, W, H);
     }
   }
 
@@ -2258,26 +2294,29 @@ export class Race {
     // Surface work: make sure every frame begins from the same canvas state the primary draw
     // expects. The flicker/black field reported on the road is addressed by resetting the
     // render-target, scissor test and viewport here before the post or scene pass.
-    const beforeTarget = this.renderer.getRenderTarget();
-    const beforeScissor = this.renderer.getScissorTest();
-    const beforeViewport = this.renderer.getViewport(new THREE.Vector4());
     this.renderer.setRenderTarget(null);
     this.renderer.setScissorTest(false);
+    this.renderer.setScissor(0, 0, W, H);
     this.renderer.setViewport(0, 0, W, H);
-    if (beforeTarget || beforeScissor || beforeViewport.x !== 0 || beforeViewport.y !== 0 || beforeViewport.z !== W || beforeViewport.w !== H) {
-      console.log("[airgrid] frame start state reset:", !!beforeTarget, beforeScissor, "vp", beforeViewport.x, beforeViewport.y, beforeViewport.z, beforeViewport.w);
-    }
+    this.renderer.autoClear = true;
     // Bloom + grade. The night gain follows the sky's darkness, so the floodlights and the wet
     // road bleed a little after dark and white paint stays crisp in daylight instead of haloed.
     if (this.post && this.postOn) {
-      this.post.setNight(this.sky.dark);
-      this.post.render(this.scene, cam);
-      this.renderer.setRenderTarget(null);
-      this.renderer.setScissorTest(false);
-      this.renderer.setViewport(0, 0, W, H);
-    } else {
-      this.renderer.render(this.scene, cam);
+      try {
+        this.post.setNight(this.sky.dark);
+        this.post.render(this.scene, cam);
+      } catch (error) {
+        this.postOn = false;
+        console.warn("PostFX failed; using direct rendering", error);
+      } finally {
+        this.renderer.setRenderTarget(null);
+        this.renderer.setScissorTest(false);
+        this.renderer.setScissor(0, 0, W, H);
+        this.renderer.setViewport(0, 0, W, H);
+        this.renderer.autoClear = true;
+      }
     }
+    if (!this.post || !this.postOn) this.renderer.render(this.scene, cam);
     // The visor is ahead of the lens: it is drawn over the finished frame, never into the scene.
     this.visor.draw(mode === "dash", dt, this.rainRate, Math.abs(this.player.v));
     if (this.audio) {
@@ -2476,6 +2515,8 @@ export class Race {
     cancelAnimationFrame(this.raf);
     document.removeEventListener("visibilitychange", this.resetFrameClock);
     this.resizeObs.disconnect();
+    this.canvas.removeEventListener("webglcontextlost", this.onContextLost);
+    this.canvas.removeEventListener("webglcontextrestored", this.onContextRestored);
     this.visor.dispose();
     this.post?.dispose();
     this.post = null;
