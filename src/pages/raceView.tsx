@@ -41,6 +41,9 @@ export function RaceView() {
             <button onClick={() => raceRef.current?.endPractice()} className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs font-semibold sm:px-3 sm:text-sm">{tt ? "기록 세션 끝내기" : "연습 끝내기"}</button>
           )}
           <button onClick={() => raceRef.current?.toggleCamera()} aria-label="시점 바꾸기" className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm">{CAM_NAMES[hud?.camera ?? "tcam"]} ↻</button>
+          {phase === "racing" && (
+            <button onClick={() => raceRef.current?.resetCar()} aria-label="차를 트랙으로 옮기기" title="차를 트랙 가운데로 옮겨요" className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm">↺<span className="ml-1 hidden sm:inline">리셋</span></button>
+          )}
         </div>
         {(!hud || !hasMirror(hud.camera)) && (
           <div className="pointer-events-none absolute left-1/2 top-1 hidden -translate-x-1/2 text-[11px] tabular-nums text-white/45 md:block">{hud?.fps ?? 0} fps{hud ? ` · ${hud.res}p` : ""}</div>

@@ -80,7 +80,8 @@ assert.ok(world.includes("Fixed layered distant terrain"), "distant terrain stay
 assert.ok(world.includes("new THREE.SpotLight") && world.includes("lampClock >= 0.125"), "fixed-budget local lighting");
 assert.ok(world.includes("roofs.computeBoundingSphere()"), "batched city roof detail");
 assert.ok(model.includes("canvas.width = 768; canvas.height = 420") && model.includes("g.setTransform(d.canvas.width / W"), "live wheel LCD is supersampled with stable layout");
-assert.ok(visor.includes("this.drawAccum < (this.gpu ? 1 / 60 : 1 / 30)"), "visor independent refresh budget");
+assert.ok(visor.includes("this.drawAccum < (this.gpu ? 1 / 60 : this.coarse ? 1 / 20 : 1 / 30)"), "visor independent refresh budget");
+assert.ok(visor.includes("const dpr = this.coarse ? 1 : Math.min(2, window.devicePixelRatio || 1)"), "touch visor draws at CSS resolution");
 assert.ok(visor.includes("3 + 36 * on + 54 * on * on"), "rain-dependent droplet density");
 assert.ok(engine.includes("8_294_400") && engine.includes("maxTexture / w"), "framebuffer stays within UHD and GPU bounds");
 assert.ok(engine.includes("const brakeDemand = c.brake / Math.max"), "combined tyre grip uses actual conditions");
@@ -102,7 +103,7 @@ assert.ok(world.includes("sun.castShadow = false") && !world.includes("Barrier c
 assert.ok(world.includes("gridCache.maxWall + margin"), "scenery clearance checks neighboring chunks");
 assert.ok(postfx.includes("pw === this.pixelWidth && ph === this.pixelHeight"), "unchanged HDR buffers not resized");
 assert.ok(postfx.includes("new SMAAPass()") && postfx.indexOf("\"aa\"") < postfx.indexOf("\"grade\");"), "HDR path antialiased before the grade");
-assert.ok(engine.includes("this.touchDisplay ? 2 : 2.5"), "high-density desktop support with mobile budget");
+assert.ok(engine.includes("this.touchDisplay ? 1.6 : 2.5") && engine.includes("2_764_800"), "high-density desktop support with mobile budget");
 console.log("wet-road rays, spatial audio, touch controls, chunk and shadow checks passed");
 
 // Foreground-only audio regressions. These guard source policy; iPad hardware verification is separate.

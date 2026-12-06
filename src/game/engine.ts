@@ -332,6 +332,8 @@ export class Race {
   haptic = 0;
   private slip = 0;
   private tow = 0;
+  // seconds the player has been beached on the grass: a touch player has no keyboard reset
+  private stuckT = 0;
   private message = "";
   private messageT = 0;
   private camInit = false;
@@ -506,9 +508,12 @@ export class Race {
     this.hour = opts.startHour;
     // MSAA up to a 2x screen: a tablet used to get neither the extra pixels nor the smoothing,
     // which is what made the picture look soft and stepped at the same time
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" }));
+    // A tablet pays for multisampling across the whole 2-3 megapixel frame. At the slightly
+    // reduced pixel density touch screens now use, the browser's own downscale keeps edges clean
+    // and the fill saved is spent on holding 60 fps instead.
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.touchDisplay, powerPreference: "high-performance" }));
     if (this.metricsEnabled) this.metrics = new RaceMetrics(r);
-    this.reflectionBudget = this.touchDisplay || opts.perf ? 0.74 : 1;
+    this.reflectionBudget = this.touchDisplay || opts.perf ? 0.5 : 1;
     this.level = LEVELS[opts.difficulty] ?? LEVELS[2];
     this.pitNext = opts.tire === "medium" ? "hard" : "medium";
     r.toneMapping = THREE.AgXToneMapping;
@@ -562,7 +567,7 @@ export class Race {
     }
     this.mistSet = opts.mist ?? null;
     if (this.mistSet !== null) this.mist = this.mistSet;
-    this.rain = new Rain(this.scene, opts.perf ? 3600 : 6200);
+    this.rain = new Rain(this.scene, opts.perf ? 3000 : this.touchDisplay ? 3600 : 6200);
     this.spray = new Spray(this.scene);
     this.splash = new Splash(this.scene);
     let hsh = 0; for (const ch of meta.id) hsh = (hsh * 31 + ch.charCodeAt(0)) | 0;
@@ -789,6 +794,8 @@ export class Race {
     p.psi = 0;
     p.v = Math.max(0, Math.min(p.v, 8));
     p.d = Math.max(-this.track.hw + 1.5, Math.min(this.track.hw - 1.5, p.d));
+    this.stuckT = 0;
+    this.say("차를 트랙으로 옮겼어요");
   }
 
   private tmpSize = new THREE.Vector2();
@@ -799,7 +806,7 @@ export class Race {
     // ceiling is the screen's own resolution, so a high-density panel is drawn at close to one
     // device pixel per pixel instead of being blown up from 900 lines (which looked soft).
     // Allow dense desktop and ultrawide panels while retaining the existing UHD pixel cap.
-    const dpr = Math.min(window.devicePixelRatio || 1, this.touchDisplay ? 2 : 2.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.touchDisplay ? 1.6 : 2.5);
     // "프레임 우선" trades the top of the resolution range for headroom: the picture is still
     // sharp, but a weaker GPU cannot be pushed to the lines it will never hold.
     // The ceiling is the panel's own pixels: on an iPad Air that is 1640-2048 lines, so the
@@ -807,17 +814,24 @@ export class Race {
     // over a retina screen is what made the road look grainy, like sand.
     this.lineCap = this.opts.perf
       ? Math.max(1000, Math.min(1800, Math.round(h * dpr)))
-      : Math.max(1600, Math.min(3200, Math.round(h * dpr)));
+      : this.touchDisplay
+        ? Math.max(1200, Math.min(2400, Math.round(h * dpr)))
+        : Math.max(1600, Math.min(3200, Math.round(h * dpr)));
     if (!this.linesSet) {
       this.linesSet = true;
       // open sharp at the screen's own resolution; the frame-rate guard below gives lines back in
-      // one step if the machine really cannot hold it
-      this.lines = this.opts.perf ? Math.min(this.lineCap, 1000) : this.lineCap;
+      // one step if the machine really cannot hold it. A tablet opens one small step below its
+      // ceiling so the first corner is not the place the buffer has to drop.
+      this.lines = this.opts.perf
+        ? Math.min(this.lineCap, 1000)
+        : this.touchDisplay
+          ? Math.min(this.lineCap, Math.round(h * Math.min(dpr, 1.4)))
+          : this.lineCap;
     }
     this.lines = Math.min(this.lines, this.lineCap);
     // Respect GPU texture limits and UHD pixel budget while preserving adaptive native refresh.
     const maxTexture = this.renderer.capabilities.maxTextureSize;
-    const maxPixels = this.touchDisplay ? 3_686_400 : 8_294_400;
+    const maxPixels = this.touchDisplay ? 2_764_800 : 8_294_400;
     const ratio = Math.min(dpr, this.lines / h, maxTexture / w, maxTexture / h, Math.sqrt(maxPixels / (w * h)));
     const size = this.renderer.getSize(this.tmpSize);
     if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio) {
@@ -832,7 +846,9 @@ export class Race {
     this.visor.resize(w, h);
     // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
     if (this.mirrorRT) {
-      const mw = Math.round(w * 0.22), mh = Math.round(mw / 3.4), pr = Math.min(1.5, this.renderer.getPixelRatio());
+      // A tablet's mirror is an auxiliary view. It is drawn smaller and less densely there so the
+      // main picture keeps the fill; it still updates at a readable rate in the corner.
+      const mw = Math.round(w * (this.touchDisplay ? 0.19 : 0.22)), mh = Math.round(mw / 3.4), pr = Math.min(this.touchDisplay ? 1.2 : 1.5, this.renderer.getPixelRatio());
       const rw = Math.max(64, Math.round(mw * pr)), rh = Math.max(16, Math.round(mh * pr));
       if (this.mirrorRT.width !== rw || this.mirrorRT.height !== rh) {
         this.mirrorRT.setSize(rw, rh);
@@ -943,7 +959,7 @@ export class Race {
         } else if (!slowNow && this.workMs < budget * 0.55 && this.fps >= target * 0.97) {
           // Sharpness comes back when the frames fit again, but only after a long calm spell and
           // at most once a minute: the old quick raise/lower cycle was itself a slow flicker.
-          const reflectionCap = this.touchDisplay || this.opts.perf ? 0.74 : 1;
+          const reflectionCap = this.touchDisplay || this.opts.perf ? 0.62 : 1;
           if (++this.stableSeconds >= (this.touchDisplay ? 160 : 80) && (this.lines < this.lineCap || this.reflectionBudget < reflectionCap) && now - this.lastQualityDrop > 45000 && now - this.lastQualityUp > 60000) {
             this.stableSeconds = 0;
             this.lastQualityUp = now;
@@ -1661,6 +1677,13 @@ export class Race {
     // first metre past the strip so a wheel dropping off reads as one jolt, not a switch.
     const roughT = tr.meta.street ? 0 : Math.max(0, Math.min(1, (rimEdge - 0.6) / 1.0));
     c.rough += (roughT - c.rough) * Math.min(1, dt * 12);
+    // Beached in the run-off: a touch player has no R key and, in the rain, a damaged car can be
+    // too slow to climb back through the grass. After a few seconds at a crawl off the tarmac the
+    // car is put back on the road. A driver still moving, or reversing, keeps control.
+    if (c.player && this.phase === "racing" && !this.autopilot && off && Math.abs(c.v) < 1.2 && !this.input.reverse) {
+      this.stuckT += dt;
+      if (this.stuckT > 3.5) this.resetCar();
+    } else if (c.player) this.stuckT = 0;
   }
 
   private humanSteer(c: Car, dt: number) {
@@ -2344,7 +2367,9 @@ export class Race {
     const highRefresh = displayHz >= 165;
     const shadowNow = performance.now();
     const showMirror = hasMirror(mode);
-    const mirrorHz = severe ? 10 : highRefresh && pressured ? 12 : pressured || this.opts.perf ? 15 : this.touchDisplay ? 18 : 24;
+    // The mirror is a second full scene pass. On a tablet it runs at 12 Hz (10 when the frame is
+    // under pressure): enough to read a car behind without paying for it on every other frame.
+    const mirrorHz = severe ? 8 : highRefresh && pressured ? 9 : pressured || this.opts.perf ? 10 : this.touchDisplay ? 12 : 24;
     const refreshMirror = showMirror && shadowNow - this.mirrorTime >= 1000 / mirrorHz - 0.5;
     // Start every frame from a known, primary-render-ready canvas state. Mirror and post passes
     // borrow the viewport/scissor/render-target during the frame; if the previous frame ended with

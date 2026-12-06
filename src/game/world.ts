@@ -747,8 +747,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // Impact barriers, with catch fencing along street circuits and the main straight.
   const sponsor = keep(T.sponsorTexture());
   const wallMat = keep(new THREE.MeshStandardMaterial({ map: sponsor, roughness: 0.6, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: sponsor, emissiveIntensity: 0 }));
-  glow(wallMat, 0.25);
-  const topMat = keep(new THREE.MeshStandardMaterial({ color: track.meta.street ? 0xd9d9d9 : 0x9a9ea6, roughness: 0.8 }));
+  // A barrier that reads as a black void at night is the "invisible wall" a driver hits. Under
+  // the floodlights the sponsor boards catch a little light, and the white top cap becomes a
+  // continuous reflective line that shows the track edge in the dark and the rain.
+  glow(wallMat, 0.42);
+  const topMat = keep(new THREE.MeshStandardMaterial({ color: track.meta.street ? 0xe4e4e4 : 0xa8adb4, roughness: 0.72, emissive: 0xffffff, emissiveIntensity: 0 }));
+  glow(topMat, 0.3);
   const wall: Strip = { pos: [], uv: [] }, gridWall: Strip = { pos: [], uv: [], col: [] }, wallTop: Strip = { pos: [], uv: [] }, fence: Strip = { pos: [], uv: [] };
   const wallH = 1.05;
   // catch-fence posts: one every 3.6 m, a vertical tube with the top cranked in toward the track,

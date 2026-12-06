@@ -233,6 +233,10 @@ export class Visor {
   private made = 0;
   private drawAccum = 0;
   private readonly gpuUniforms = new Float32Array(8);
+  // Phones and tablets keep the 2D fallback: a second GPU context is not worth the risk there.
+  // The 2D layer is the expensive path (hundreds of gradients every frame), so it is drawn at one
+  // device pixel per CSS pixel and 20 Hz on touch instead of retina at 30 Hz.
+  private readonly coarse = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
   mode: "webgpu" | "2d" | "off" = "off";
 
   constructor(host: HTMLElement) {
@@ -325,7 +329,7 @@ export class Visor {
   }
 
   resize(w: number, h: number) {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = this.coarse ? 1 : Math.min(2, window.devicePixelRatio || 1);
     this.w = Math.max(1, Math.round(w));
     this.h = Math.max(1, Math.round(h));
     const bw = Math.max(1, Math.round(this.w * dpr)), bh = Math.max(1, Math.round(this.h * dpr));
@@ -364,7 +368,7 @@ export class Visor {
     // The overlay has its own refresh budget; rendering the road at 240 Hz does not need 240
     // full-screen water passes. Integrate all elapsed time so droplets move at the same speed.
     this.drawAccum += dt;
-    if (this.drawAccum < (this.gpu ? 1 / 60 : 1 / 30)) return;
+    if (this.drawAccum < (this.gpu ? 1 / 60 : this.coarse ? 1 / 20 : 1 / 30)) return;
     const elapsed = Math.min(0.1, this.drawAccum);
     this.drawAccum = 0;
     if (this.gpu) {
