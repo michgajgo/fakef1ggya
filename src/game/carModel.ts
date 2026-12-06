@@ -1002,10 +1002,12 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   let display: CarRig["display"] = null;
   if (player) {
     const canvas = document.createElement("canvas");
-    canvas.width = 256; canvas.height = 140;
+    // Supersample the live LCD, preserving its original logical layout and dimensions.
+    canvas.width = 768; canvas.height = 420;
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const controls = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.1, 1, 14).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({roughness: 0.56}), 12);
+    tex.anisotropy = 8; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
+    const controls = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1.1, 1, 24).rotateX(Math.PI / 2), new THREE.MeshPhysicalMaterial({roughness: 0.42, metalness: 0.18, clearcoat: 0.28, clearcoatRoughness: 0.25}), 12);
     const buttonPose = new THREE.Object3D();
     let index = 0;
     for (const side of [-1, 1]) {
@@ -1026,7 +1028,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     const encoders: G[] = [], hardware: G[] = [];
     for (const side of [-1, 1]) {
       const x = side * 0.047, y = -0.052;
-      encoders.push(new THREE.CylinderGeometry(0.013, 0.016, 0.012, 12).rotateX(Math.PI / 2).translate(x, y, -0.025));
+      encoders.push(new THREE.CylinderGeometry(0.013, 0.016, 0.012, 24).rotateX(Math.PI / 2).translate(x, y, -0.025));
       hardware.push(box(0.003, 0.009, 0.002, x, y + 0.004, -0.032));
       hardware.push(box(0.032, 0.09, 0.009, side * 0.115, 0.02, 0.032, 0.12, 0, side * 0.16));
       for (const height of [-0.04, 0.048]) {
@@ -1063,7 +1065,22 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
         live.rotation.y = Math.PI;
         live.position.set(center.x, center.y, box.min.z - 0.0006);
         base.add(live);
-        base.traverse(o => { if (o instanceof THREE.Mesh) { o.castShadow = false; o.receiveShadow = true; } });
+        base.traverse(o => {
+          if (!(o instanceof THREE.Mesh)) return;
+          o.castShadow = false; o.receiveShadow = true;
+          // Keep the licensed asset's original maps and material colors. Improve filtering and
+          // tame plastic-looking highlights without altering the model or controls.
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          for (const mat of mats) {
+            if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+            for (const map of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap]) {
+              if (!map || map instanceof THREE.CompressedTexture) continue;
+              map.anisotropy = 8; map.needsUpdate = true;
+            }
+            mat.roughness = Math.max(0.22, Math.min(0.94, mat.roughness));
+            mat.envMapIntensity = 0.95;
+          }
+        });
         spin.add(base);
         fallbackWheel.visible = false;
         return;
@@ -1196,12 +1213,17 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.
 export function drawDisplay(d: NonNullable<CarRig["display"]>, gear: string, speed: number, rpmFrac: number, warn: boolean, lap: number, last: number, best: number, wear: number) {
   const g = d.canvas.getContext("2d")!;
-  const W = d.canvas.width, H = d.canvas.height;
+  const W = 256, H = 140;
+  g.setTransform(d.canvas.width / W, 0, 0, d.canvas.height / H, 0, 0);
   g.fillStyle = "#05070a";
   g.fillRect(0, 0, W, H);
   const rpmWidth = (W - 16) * (0.08 + 0.92 * rpmFrac);
   g.fillStyle = "#10382c"; g.fillRect(8, 4, W - 16, 10);
-  g.fillStyle = rpmFrac > 0.9 ? "#fa524c" : "#16da8d"; g.fillRect(8, 4, rpmWidth, 10);
+  for (let i = 0; i < 16; i++) {
+    const x = 8 + i * 15;
+    g.fillStyle = i * 15 < rpmWidth ? (i > 12 ? "#ff514b" : i > 8 ? "#fbc54c" : "#16da8d") : "#102027";
+    g.fillRect(x, 4, 12, 10);
+  }
   g.fillStyle = "#4534ed"; g.fillRect(7, 32, 5, 96);
   const text = (value: string, x: number, y: number, size: number, color: string) => {
     g.fillStyle = color; g.font = "bold " + size + "px sans-serif"; g.fillText(value, x, y);
