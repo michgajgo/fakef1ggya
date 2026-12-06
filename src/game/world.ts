@@ -175,6 +175,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   sun.shadow.radius = 2.2;
   scene.add(sun, sun.target);
   const sunOffset = new THREE.Vector3(0, 220, 0);
+  const shadowFocus = new THREE.Vector3(), shadowRight = new THREE.Vector3(), shadowUp = new THREE.Vector3();
+  const shadowDir = new THREE.Vector3(), worldUp = new THREE.Vector3(0, 1, 0);
   // A second, shadowless light from the opposite side of the sky stands in for the light that
   // bounces off the ground and the far barriers. Real sunlight never arrives alone: the sky is a
   // huge soft source, and without it the shaded side of a car is flat black. It follows the sky
@@ -1888,26 +1890,35 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       if (mats.length >= cfg.buildings) break;
     }
     const bg = keep(new THREE.BoxGeometry(1, 1, 1));
-    const im = new THREE.InstancedMesh(bg, bMat, mats.length);
-    const col = new THREE.Color();
-    mats.forEach((m, k) => { im.setMatrixAt(k, m); col.setHSL(0.6 + rand() * 0.1, 0.15, 0.6 + rand() * 0.4); im.setColorAt(k, col); });
-    scene.add(im);
-    // Roof plant, parapets and stepped crowns: two batched draws, not hundreds of extra meshes.
     const roofMat = keep(new THREE.MeshStandardMaterial({ color: 0x69717a, roughness: 0.84, metalness: 0.16 }));
-    const roofs = new THREE.InstancedMesh(bg, roofMat, mats.length);
-    const penthouses = new THREE.InstancedMesh(bg, roofMat, mats.length);
-    const p = new THREE.Vector3(), q = new THREE.Quaternion(), sz = new THREE.Vector3();
-    mats.forEach((matrix, k) => {
-      matrix.decompose(p, q, sz);
-      tmp.quaternion.copy(q);
-      tmp.position.set(p.x, p.y + sz.y / 2 + 0.65, p.z);
-      tmp.scale.set(sz.x * 1.025, 1.3, sz.z * 1.025); tmp.updateMatrix(); roofs.setMatrixAt(k, tmp.matrix);
-      const plantH = 1.6 + (k % 5) * 0.72;
-      tmp.position.y += 0.65 + plantH / 2;
-      tmp.scale.set(sz.x * (0.28 + (k % 3) * 0.09), plantH, sz.z * 0.42); tmp.updateMatrix(); penthouses.setMatrixAt(k, tmp.matrix);
+    // Each city cell has its own bounds; cameras and the shadow pass can reject it independently.
+    const cells = new Map<string, number[]>();
+    const tints = mats.map(() => new THREE.Color().setHSL(0.6 + rand() * 0.1, 0.15, 0.6 + rand() * 0.4));
+    mats.forEach((m, k) => {
+      const key = Math.floor(m.elements[12] / 320) + "," + Math.floor(m.elements[14] / 320);
+      const cell = cells.get(key);
+      if (cell) cell.push(k); else cells.set(key, [k]);
     });
-    roofs.computeBoundingSphere(); penthouses.computeBoundingSphere();
-    scene.add(roofs, penthouses);
+    const p = new THREE.Vector3(), q = new THREE.Quaternion(), sz = new THREE.Vector3();
+    for (const cell of cells.values()) {
+      const im = keep(new THREE.InstancedMesh(bg, bMat, cell.length));
+      const roofs = keep(new THREE.InstancedMesh(bg, roofMat, cell.length));
+      const penthouses = keep(new THREE.InstancedMesh(bg, roofMat, cell.length));
+      cell.forEach((k, slot) => {
+        const matrix = mats[k];
+        im.setMatrixAt(slot, matrix); im.setColorAt(slot, tints[k]);
+        matrix.decompose(p, q, sz);
+        tmp.quaternion.copy(q);
+        tmp.position.set(p.x, p.y + sz.y / 2 + 0.65, p.z);
+        tmp.scale.set(sz.x * 1.025, 1.3, sz.z * 1.025); tmp.updateMatrix(); roofs.setMatrixAt(slot, tmp.matrix);
+        const plantH = 1.6 + (k % 5) * 0.72;
+        tmp.position.y += 0.65 + plantH / 2;
+        tmp.scale.set(sz.x * (0.28 + (k % 3) * 0.09), plantH, sz.z * 0.42); tmp.updateMatrix(); penthouses.setMatrixAt(slot, tmp.matrix);
+      });
+      im.computeBoundingSphere(); roofs.computeBoundingSphere(); penthouses.computeBoundingSphere();
+      im.name = "City facade cell"; roofs.name = "City roof cell"; penthouses.name = "City detail cell";
+      scene.add(im, roofs, penthouses);
+    }
   }
 
   // ---------- the horizon the real circuit actually has: its own city, its own mountains or
@@ -2225,7 +2236,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // swallow them as well: both are tinted into the fog colour as visibility closes down,
       // otherwise they would hang sharp and bright above a greyed-out circuit.
       const haze = Math.min(1, Math.max(0, 1 - k.fogFar / 2200));
-      farMat.color.copy(hillsCol).lerp(k.fog, 0.9 * haze).multiplyScalar(1 - 0.12 * haze);
+      // The final horizon tint below also applies rain haze.
       // Under the floodlights the whole circuit reads as lit rather than merely dark: the ambient
       // light takes on the lamps' colour and both lights get a little stronger. Two multiplies,
       // no extra light and no extra pass.
@@ -2249,7 +2260,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         m.color.copy(c).multiplyScalar(1 - 0.56 * wetness);
       }
       // far ridges fade into the horizon colour, darker at night
-      farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark);
+      farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark).lerp(k.fog, 0.9 * haze);
     },
     setShadowSize(size) {
       const s = Math.max(512, Math.min(3072, Math.round(size)));
@@ -2298,8 +2309,17 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       }
       guideFocus.value.copy(guideAt);
       guideClock.value += dt;
-      sun.position.copy(focus).add(sunOffset);
-      sun.target.position.copy(focus);
+      // Quantize the shadow camera in light-space texels rather than screen pixels.
+      // This avoids crawling edges as the player moves without adding a shadow pass.
+      shadowDir.copy(sunOffset).normalize();
+      shadowRight.crossVectors(worldUp, shadowDir);
+      if (shadowRight.lengthSq() < 1e-6) shadowRight.set(1, 0, 0); else shadowRight.normalize();
+      shadowUp.crossVectors(shadowDir, shadowRight).normalize();
+      const texel = 96 / Math.max(1, sun.shadow.mapSize.x);
+      const sx = focus.dot(shadowRight), sy = focus.dot(shadowUp);
+      shadowFocus.copy(focus).addScaledVector(shadowRight, Math.round(sx / texel) * texel - sx).addScaledVector(shadowUp, Math.round(sy / texel) * texel - sy);
+      sun.position.copy(shadowFocus).add(sunOffset);
+      sun.target.position.copy(shadowFocus);
       fill.position.copy(focus).add(fillOffset);
       fill.target.position.copy(focus);
       puddleMat.opacity = 0.72 * puddleShow;
@@ -2426,18 +2446,21 @@ function mulberry(a: number) {
   };
 }
 
-let gridCache: { track: Track; grid: Map<string, number[]> } | null = null;
+let gridCache: { track: Track; grid: Map<string, number[]>; maxWall: number } | null = null;
 function clearOfTrack(x: number, z: number, track: Track, margin: number, self: number) {
   if (!gridCache || gridCache.track !== track) {
     const grid = new Map<string, number[]>();
+    let maxWall = 0;
     for (let i = 0; i < track.n; i++) {
+      maxWall = Math.max(maxWall, track.wallL[i], track.wallR[i]);
       const k = `${Math.floor(track.px[i] / 50)},${Math.floor(track.pz[i] / 50)}`;
       (grid.get(k) ?? grid.set(k, []).get(k)!).push(i);
     }
-    gridCache = { track, grid };
+    gridCache = { track, grid, maxWall };
   }
   const gx = Math.floor(x / 50), gz = Math.floor(z / 50);
-  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+  const reach = Math.max(1, Math.ceil((gridCache.maxWall + margin) / 50));
+  for (let a = -reach; a <= reach; a++) for (let b = -reach; b <= reach; b++) {
     const list = gridCache.grid.get(`${gx + a},${gz + b}`);
     if (!list) continue;
     for (const i of list) {
