@@ -54,16 +54,19 @@ export default function RacePage() {
   const [control, setControl] = useState<"camera" | "keyboard" | "phone">(sp.get("control") === "phone" ? "phone" : sp.get("control") === "keyboard" ? "keyboard" : "camera");
   const [wheelCode, setWheelCode] = useState("");
   const [phoneStatus, setPhoneStatus] = useState<WheelStatus>("offline");
+  const [phoneReady, setPhoneReady] = useState(false);
   const phoneRef = useRef<PhoneWheel | null>(null);
   const [phoneVersion, setPhoneVersion] = useState(0);
   const [phoneCopied, setPhoneCopied] = useState(false);
   useEffect(() => {
+    setPhoneReady(false);
     if (control !== "phone") { setPhoneStatus("offline"); setWheelCode(""); return; }
     const code = makeWheelCode();
     const peer = new PhoneWheel(code, true);
     phoneRef.current = peer; setWheelCode(code); setPhoneStatus(peer.status); setPhoneCopied(false);
     peer.onStatus = setPhoneStatus;
-    return () => { peer.close(); if (phoneRef.current === peer) phoneRef.current = null; };
+    const health = window.setInterval(() => setPhoneReady(!!peer.read()), 150);
+    return () => { clearInterval(health); peer.close(); if (phoneRef.current === peer) phoneRef.current = null; };
   }, [control, phoneVersion]);
   function reconnectPhone() { setPhoneVersion(v => v + 1); }
   async function copyPhoneLink() { try { await navigator.clipboard.writeText(wheelLink(wheelCode)); setPhoneCopied(true); } catch { setPhoneCopied(false); } }
@@ -521,7 +524,7 @@ export default function RacePage() {
 
   // Microphone -> camera -> calibrated grip -> start. Keyboard bypasses camera only.
   async function go() {
-    if (check || raceRef.current?.phase !== "grid" || (control === "phone" && phoneStatus !== "online")) return;
+    if (check || raceRef.current?.phase !== "grid" || (control === "phone" && !phoneRef.current?.read())) return;
     raceRef.current?.enableAudio();
     prepareRadioAudio();
     if (voiceCheck) { setCheck("voice"); return; }
@@ -691,7 +694,7 @@ export default function RacePage() {
 
   function toggleReady() {
     const next = !myReady;
-    if (next && control === "phone" && phoneStatus !== "online") return;
+    if (next && control === "phone" && !phoneRef.current?.read()) return;
     if (next) {
       raceRef.current?.enableAudio(); // this click is the one that unlocks race sound
       if (control === "camera" && cam !== "on") void startCamera();
@@ -754,7 +757,7 @@ export default function RacePage() {
   }, []);
   const uiScale = vp.w ? Math.max(0.72, Math.min(1, vp.w / 1700, vp.h / 1000)) : 1;
 
-  const view = { wheelCode, phoneStatus, reconnectPhone, copyPhoneLink, phoneCopied, COMPOUNDS, LEVELS, WEATHER, allReady, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, mist, setMistLevel, setRainLevel, vis, visionRef, voiceCheck, voiceTest, vp, weather };
+  const view = { wheelCode, phoneStatus, phoneReady, reconnectPhone, copyPhoneLink, phoneCopied, COMPOUNDS, LEVELS, WEATHER, allReady, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, mist, setMistLevel, setRainLevel, vis, visionRef, voiceCheck, voiceTest, vp, weather };
   return (
     <RaceCtx.Provider value={view}>
       <RaceView />
