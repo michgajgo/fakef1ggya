@@ -530,7 +530,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const asphaltR = keep(T.asphaltRoughTexture());
   // a roughness map so the sheen of the sun moves across polished and coarse patches instead of
   // sitting flat on the whole road, and a little more relief from the stone normal map
-  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.20, 0.20), roughnessMap: asphaltR, vertexColors: true, roughness: 0.93, metalness: 0.03, color: 0xadb3bb })), 2);
+  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.26, 0.26), roughnessMap: asphaltR, vertexColors: true, roughness: 0.93, metalness: 0.03, color: 0xadb3bb })), 2);
   // the tarmac itself gets wet per pixel: water in the pores, a film, standing water in the hollows
   // with raindrop rings on it, so the sheen of the sky and the floods reflects off real puddles
   applyWetRoad(roadMat as THREE.MeshStandardMaterial);

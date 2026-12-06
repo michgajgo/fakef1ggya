@@ -69,7 +69,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   //    everything else and dim the far field.
   let cloud = fbm(sp * vec2f(5.4, 8.2) + vec2f(t * 0.018, -t * 0.012));
   let edge = smoothstep(0.0, 0.10, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
-  let filmA = rain * (0.018 + 0.045 * cloud) * (0.70 + 0.30 * edge);
+  let filmA = rain * (0.010 + 0.026 * cloud) * (0.70 + 0.30 * edge);
   rgb = rgb + vec3f(0.15, 0.20, 0.26) * filmA;
   a = max(a, filmA);
 
@@ -82,16 +82,16 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     q.y = q.y + t * (0.04 + 0.14 * fast);
     let cell = floor(q);
     let h = h21(cell + vec2f(f * 19.0, 3.7));
-    let keep = step(h, 0.62 + 0.33 * rain);
+    let keep = step(h, 0.38 + 0.24 * rain);
     let c = vec2f(h21(cell + vec2f(1.7, 0.0)), h21(cell + vec2f(4.3, 0.0)));
     let d = fract(q) - c;
     let r = (0.045 + 0.10 * h21(cell + vec2f(6.2, 2.3))) * (0.65 + 0.35 * rain);
     let dist = length(d);
     let body = keep * (1.0 - smoothstep(r * 0.35, r, dist));
     let spec = keep * (1.0 - smoothstep(0.0, r * 0.48, length(d - vec2f(-0.18, 0.22) * r)));
-    let wa = body * (0.020 + 0.028 * rain) + spec * (0.026 + 0.022 * rain);
-    rgb = rgb + vec3f(0.05, 0.075, 0.10) * body * (0.020 + 0.024 * rain);
-    rgb = rgb + vec3f(0.46, 0.59, 0.73) * spec * (0.026 + 0.022 * rain);
+    let wa = body * (0.013 + 0.018 * rain) + spec * (0.017 + 0.015 * rain);
+    rgb = rgb + vec3f(0.05, 0.075, 0.10) * body * (0.013 + 0.016 * rain);
+    rgb = rgb + vec3f(0.46, 0.59, 0.73) * spec * (0.017 + 0.015 * rain);
     a = max(a, wa);
   }
 
@@ -107,7 +107,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let cell = floor(q);
     let h1 = h21(cell + vec2f(f * 23.0, 7.0));
     let h2 = h21(cell + vec2f(f * 7.0, 19.0));
-    let keep = step(h1, 0.34 + 0.60 * rain);
+    let keep = step(h1, 0.19 + 0.34 * rain);
     let c = vec2f(fract(h1 * 7.31), fract(h2 * 5.17));
     let baseR = (0.055 + 0.16 * fract(h1 * 13.7)) * (0.70 + 0.52 * rain);
     var d = fract(q) - c;
@@ -120,11 +120,11 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let low = keep * smoothstep(baseR * 0.10, baseR * 0.95, length(d - vec2f(0.18, -0.55) * baseR)) * body;
     let tail = keep * (1.0 - smoothstep(0.0, baseR * 0.72, abs(d.x)))
       * smoothstep(0.0, 0.12, -d.y) * (1.0 - smoothstep(0.12, 0.78, -d.y));
-    let bodyA = body * (0.10 + 0.13 * rain);
-    let rimA = rim * (0.16 + 0.12 * rain);
-    let hiA = hi * (0.28 + 0.24 * rain);
-    let lowA = low * (0.055 + 0.045 * rain);
-    let tailA = tail * (0.024 + 0.030 * rain);
+    let bodyA = body * (0.070 + 0.090 * rain);
+    let rimA = rim * (0.110 + 0.080 * rain);
+    let hiA = hi * (0.220 + 0.180 * rain);
+    let lowA = low * (0.040 + 0.032 * rain);
+    let tailA = tail * (0.018 + 0.022 * rain);
     rgb = rgb + vec3f(0.035, 0.060, 0.085) * bodyA;
     rgb = rgb + vec3f(0.55, 0.70, 0.86) * rimA;
     rgb = rgb + vec3f(0.94, 0.985, 1.0) * hiA;
@@ -150,7 +150,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       + 0.10 * sin(sp.y * (8.5 + f * 3.0) - t * 0.55 + seed * 11.0);
     let across = abs(fract(cx) - wob);
     let width = (0.016 + 0.042 * seed) * (0.62 + 0.55 * rain);
-    let live = step(0.34, seed) * rain;
+    let live = step(0.55, seed) * rain;
     let strand = (1.0 - smoothstep(width, width * 2.3, across)) * live;
     let phase = fract(sp.y * (0.62 + f * 0.28) - t * (0.09 + 0.30 * fast) + seed * 8.0);
     let head = (1.0 - smoothstep(0.0, 0.10, phase)) * strand;
@@ -178,7 +178,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let c = vec2f(h21(cell + vec2f(1.7, 0.0)), h21(cell + vec2f(4.3, 0.0)));
     let d = length(fract(iq) - c);
     let r = (0.045 + 0.085 * h) * (0.60 + 0.55 * rain);
-    let live = step(0.52, h) * rain;
+    let live = step(0.66, h) * rain;
     let hit = (1.0 - smoothstep(0.0, r, d)) * (1.0 - phase) * (1.0 - phase) * live;
     let ring = (1.0 - smoothstep(0.0, 0.014, abs(d - r * (0.85 + phase * 1.8)))) * (1.0 - phase) * live;
     rgb = rgb + vec3f(0.78, 0.87, 0.98) * hit * 0.20;
@@ -207,7 +207,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   rgb = rgb + vec3f(0.10, 0.14, 0.19) * pool;
   a = max(a, pool);
 
-  let amount = 0.72 + 0.28 * rain;
+  let amount = 0.62 + 0.24 * rain;
   return vec4f(clamp(rgb * amount, vec3f(0.0), vec3f(1.0)), clamp(a * amount, 0.0, 1.0));
 }
 `;
@@ -378,7 +378,7 @@ export class Visor {
     ctx.fillRect(0, 0, W, H);
     // pinhead condensation: a texture, not snow. At speed the airflow strips the smallest
     // droplets away, so there are fewer of them and they crawl slowly instead of sitting still.
-    const motes = Math.round((70 - 40 * sp) * (0.55 + 0.45 * on));
+    const motes = Math.round((34 - 20 * sp) * (0.55 + 0.45 * on));
     ctx.fillStyle = `rgba(116,146,174,${0.018 + 0.020 * on})`;
     for (let i = 0; i < motes; i++) {
       const x = ((i * 73.17 + 11.3) % 1) * W;
@@ -390,7 +390,7 @@ export class Visor {
     }
 
     // 2. running strands: a wandering trail with a faster head and beads caught along it
-    const strands = 8 + Math.round(8 * on);
+    const strands = 5 + Math.round(4 * on);
     for (let i = 0; i < strands; i++) {
       const seed = (i * 0.618033 + 0.21) % 1;
       const speed = 0.055 + 0.16 * on + (i % 3) * 0.018;
@@ -446,7 +446,7 @@ export class Visor {
     }
 
     // 3. beads: a mix of sizes, each with a lens body, a bright meniscus and a wet tail
-    const want = Math.round(18 + 72 * on + 94 * on * on);
+    const want = Math.round(9 + 30 * on + 36 * on * on);
     while (this.drops.length < want) {
       this.made++;
       const big = this.made % 8 === 0;

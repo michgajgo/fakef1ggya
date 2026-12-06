@@ -6,7 +6,7 @@ import { WEATHER, fmtClock, parseHour, parseWeather, partOfDay, randomStartHour,
 import { Race, type Hud } from "../game/engine";
 import { Vision, type Sensitivity, type VisionState } from "../game/vision";
 import { TeamRadio, type RadioMode, type VoiceStatus } from "../game/voice";
-import { playBoxBox, prepareRadioAudio, stopMusic } from "../game/audio";
+import { playBoxBox, prepareRadioAudio, startMusic, stopMusic } from "../game/audio";
 import { COMPOUNDS, type Compound } from "../game/tires";
 import { LEVELS, parseLevel, parseRaceLaps, type Level } from "../game/settings";
 import { Room, normalizeCode, validCode, type RoomPlayer, type RoomStatus } from "../lib/multiplayer";
@@ -239,6 +239,7 @@ export default function RacePage() {
     // A plugged-in or paired gamepad drives the same inputs as the keyboard: left stick steers,
     // RT / A accelerates, LT / B brakes, Y opens DRS, LB asks for the pits, X changes the view.
     const padPrev = { pit: false, camera: false, reset: false };
+    let padRumble = 0;
     const padRead = () => {
       let pads: (Gamepad | null)[] = [];
       try { pads = navigator.getGamepads ? navigator.getGamepads() : []; } catch { return null; }
@@ -260,6 +261,7 @@ export default function RacePage() {
         pit: held(4),
         camera: held(2),
         reset: held(8),
+        gp,
       };
     };
     const tick = (now: number) => {
@@ -326,6 +328,16 @@ export default function RacePage() {
         padPrev.pit = pad.pit; padPrev.camera = pad.camera; padPrev.reset = pad.reset;
       }
       if (pad) {
+        // Force feedback: collisions and a kerb/off-track rumble through the pad's vibration
+        // motors. Phones and browsers without an actuator simply never call it.
+        const vib = (pad.gp as Gamepad & { vibrationActuator?: { playEffect?: (type: string, effect: Record<string, number>) => Promise<unknown> } }).vibrationActuator;
+        if (vib?.playEffect) {
+          const rough = Math.min(1, (r.haptic > 0.04 ? r.haptic : 0) + (r.offTrackNow && r.playerSpeed > 8 ? 0.16 + Math.min(0.30, r.playerSpeed / 420) : 0));
+          if (rough > 0.05 && now - padRumble > 80) {
+            padRumble = now;
+            void vib.playEffect("dual-rumble", { duration: 90, startDelay: 0, weakMagnitude: Math.min(1, rough * 0.85), strongMagnitude: Math.min(1, rough) }).catch(() => {});
+          }
+        }
         if (padLive) {
           steer = pad.steer;
           throttle = pad.throttle;
@@ -401,7 +413,11 @@ export default function RacePage() {
   function begin() {
     const r = raceRef.current;
     if (!r || r.phase !== "grid") return;
-    stopMusic();
+    // Silverstone keeps the F1 theme playing under the race, softer than on the home screen;
+    // everywhere else the theme fades away as before.
+    const silverstone = meta.id === "silverstone" || meta.id === "silverstone-movie" || meta.trackId === "silverstone";
+    if (silverstone) startMusic(0.32);
+    else stopMusic();
     r.enableAudio();
     r.audio?.mute(muted);
     if (practice && inRoom) r.startPractice();

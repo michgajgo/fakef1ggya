@@ -300,6 +300,12 @@ export class Race {
   private gear = 1;
   private rpm = 4000;
   private shake = 0;
+  // collision energy for controller force feedback: Race reads it each frame and pulses the pad
+  haptic = 0;
+  // the instant of the last lightning strike, so the flash can flicker and fade over the next
+  // second and a half instead of being a single bright frame
+  private boltAt = -1;
+  private boltSeed = 0;
   private slip = 0;
   private tow = 0;
   private message = "";
@@ -830,6 +836,8 @@ export class Race {
     if (this.phase !== "grid") this.hour = (this.hour + (dt * CLOCK_SPEED) / 3600) % 24;
     if (Math.abs(this.hour - this.skyT) > 0.004) this.updateSky();
     this.advancePhysics(dt);
+    this.haptic *= Math.exp(-dt * 5);
+    this.updateFlash();
     // The page is redrawn ten times a second: every React pass is a few milliseconds of main
     // thread, and at 144 fps that alone is a visible hiccup ten times a second.
     if (now - this.hudT > 125) { this.hudT = now; this.emitHud(); }
@@ -903,9 +911,30 @@ export class Race {
     this.nextBolt -= dt;
     if (this.nextBolt > 0) return;
     this.nextBolt = 12 + Math.random() * 22;
+    this.boltAt = this.tSec;
+    this.boltSeed = Math.random() * 12;
     this.audio?.thunder(0.45 + Math.random() * 0.5, 0.7 + Math.random() * 1.4);
   }
 
+  // A strike is not one frame of white: it is two or three flickers and a slow afterglow. The
+  // sky dome and the cloud deck take the light, the post grade brightens the whole picture a
+  // little, and thunder arrives with its delay from the audio side.
+  private updateFlash() {
+    if (this.boltAt < 0) return;
+    const age = this.tSec - this.boltAt;
+    if (age > 2.2) { this.boltAt = -1; this.world.setFlash(0); return; }
+    const marks = [0, 0.085, 0.19, 0.36, 0.62];
+    const gains = [1, 0.55, 0.9, 0.42, 0.2];
+    let f = 0;
+    for (let i = 0; i < marks.length; i++) {
+      if (age >= marks[i]) f = Math.max(f, gains[i] * Math.exp(-(age - marks[i]) * 7.5));
+    }
+    // a fast strobing wobble inside the flash: a real bolt's channel is not steady
+    f *= 0.8 + 0.2 * Math.sin(age * 78 + this.boltSeed);
+    this.world.setFlash(Math.max(0, f));
+  }
+
+  get offTrackNow() { const p = this.player; return Math.abs(p.d) > this.track.roadWidth(p.s, p.d) + 1.4; }
   private get wetGrip() { return 1 - this.surfaceWater * 0.16; }
   private get wetness() { return this.surfaceWater; }
   // Hot tarmac gives the rubber a little more bite and a cool night track a little less;
@@ -1513,6 +1542,7 @@ export class Race {
         this.sparks.emit(q.x, q.y + 0.2, q.z, 2, q.hx, q.hz, c.v * 0.6);
       }
       this.shake = into ? Math.min(1, 0.3 + hit * 3) : Math.max(this.shake, 0.1);
+      if (into) this.haptic = Math.max(this.haptic, Math.min(1, hit * 1.3 + c.v / 240));
       if (hit > 0.05 && c.v >= 0) { this.audio?.thud(0.2 + hit * 2); if (performance.now() - this.messageT > 2200 || this.message === "벽에 닿았어요") this.say("벽에 닿았어요"); if (this.autopilot || this.apLog) this.apStat.walls.push(Math.round(c.s % tr.length)); }
     }
     // kerb / white-line rumble: the wheels and the body feel the strip under them, and the camera
@@ -1739,6 +1769,7 @@ export class Race {
       }
       if (withPlayer && fresh) {
         this.shake = Math.max(this.shake, Math.min(1, 0.3 + hard * 0.25));
+        this.haptic = Math.max(this.haptic, Math.min(1, 0.12 + hard * 0.9));
         this.audio?.thud(Math.min(1, 0.3 + hard * 0.2));
         this.say("접촉!");
       }
@@ -1911,6 +1942,12 @@ export class Race {
       R.rearWing.rotation.x = THREE.MathUtils.lerp(R.rearWing.rotation.x, -c.dmg.rw * 0.30 + flutter * c.dmg.rw ** 2, bend);
       R.rearWing.rotation.z = THREE.MathUtils.lerp(R.rearWing.rotation.z, c.dmg.rw * 0.10, bend);
       R.wheel.rotation.z = c.steer * 1.5;
+      // The car's floor is low: off the racing line or over a kerb at speed the skid block and
+      // the plank throw a short, dense shower of sparks from under the middle of the car.
+      if (c.player && c.v > 22 && (this.offTrackNow || c.bump) && Math.random() < dt * 24) {
+        const q = tr.pos(c.s - 0.7, c.d);
+        this.sparks.emit(q.x, q.y + 0.05, q.z, 2 + (Math.random() < 0.35 ? 2 : 0), q.hx, q.hz, c.v * 0.5);
+      }
       if (c.v > 18 && Math.random() < dt * 14) {
         // a drooping wing scrapes the tarmac
         for (const k of ["fl", "fr"] as const) {
