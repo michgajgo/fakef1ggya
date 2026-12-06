@@ -434,17 +434,17 @@ export function RacePanels() {
 
       {/* touch controls */}
       {phase === "racing" && !camReady && (
-        <div className="absolute inset-x-0 bottom-32 flex items-end justify-between px-3 md:pr-4 [@media(max-height:640px)]:bottom-6 [@media(max-height:640px)]:px-6">
-          <div className="flex gap-3 md:pl-44">
+        <div className="absolute inset-x-0 bottom-32 flex items-end justify-between pl-[max(4px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))] pointer-events-none [@media(max-height:640px)]:bottom-6">
+          <div className="pointer-events-auto flex gap-2 touch-none">
             {([["ArrowLeft", "◀", "왼쪽"], ["ArrowRight", "▶", "오른쪽"]] as const).map(([code, label, aria]) => (
-              <button key={code} aria-label={aria} className="h-24 min-w-24 select-none rounded-full bg-white/15 px-5 text-2xl font-bold backdrop-blur active:bg-white/30"
+              <button key={code} aria-label={aria} className="h-[clamp(58px,12vw,96px)] w-[clamp(58px,12vw,96px)] select-none rounded-full bg-white/15 text-2xl font-bold backdrop-blur active:bg-white/30"
                 onTouchStart={(e) => { touched(e); keys.current[code] = true; }} onTouchEnd={() => { keys.current[code] = false; }} onTouchCancel={() => { keys.current[code] = false; }}>
                 {label}
               </button>
             ))}
           </div>
           {/* brake sits under DRS on the right thumb, where the other driving buttons are */}
-          <div className="flex flex-col items-center gap-3">
+          <div className="pointer-events-auto flex flex-col items-center gap-3 touch-none">
             {/* the car accelerates itself on a touch screen; this button is only a full-throttle
                 override for a driver who wants it */}
             <button aria-label="가속" className="h-24 min-w-24 select-none rounded-full bg-[#2bd46b]/40 px-5 text-lg font-bold text-[#06210f] backdrop-blur active:bg-[#2bd46b]/70"
