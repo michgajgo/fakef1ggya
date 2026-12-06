@@ -54,6 +54,7 @@ export class PhoneWheel {
   private lastRelay = -Infinity;
   private relayBusy = false;
   private rtcBusy = false;
+  private directAttempted = false;
   private offer: RTCSessionDescriptionInit | null = null;
   private answer: RTCSessionDescriptionInit | null = null;
   constructor(readonly code: string, readonly host: boolean) { void this.start().catch(() => this.fail()); }
@@ -98,10 +99,12 @@ export class PhoneWheel {
   private async publish(msg:Signal) {
     const key=this.key, client=this.client;
     if(this.closed||!key||!client?.connected)return;
-    const iv=crypto.getRandomValues(new Uint8Array(12));
-    const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(msg))));
-    if(!this.closed&&this.client===client&&client.connected)
-      client.publish(this.topic+(this.host?"/host":"/phone"),to64(iv)+"."+to64(encrypted),{qos:0,retain:false});
+    try {
+      const iv=crypto.getRandomValues(new Uint8Array(12));
+      const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(msg))));
+      if(!this.closed&&this.client===client&&client.connected)
+        client.publish(this.topic+(this.host?"/host":"/phone"),to64(iv)+"."+to64(encrypted),{qos:0,retain:false});
+    }catch{/* next heartbeat or fresh input; never queue */}
   }
   private async signal(raw:string) {
     if(this.closed||!this.key)return;
@@ -129,8 +132,8 @@ export class PhoneWheel {
     if(this.host&&msg.kind==="ready") {
       this.lastSeen=now;
       if(Number.isFinite(msg.at))this.clockOffset=Math.min(this.clockOffset,now-msg.at!);
-      const first=this.status!=="online";this.setStatus("online");
-      if(first)void this.setupDirect();
+      this.setStatus("online");
+      if(!this.directAttempted){this.directAttempted=true;void this.setupDirect();}
       return;
     }
     if(this.host&&msg.kind==="input"&&msg.data) {
