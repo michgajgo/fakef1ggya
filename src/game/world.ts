@@ -54,9 +54,6 @@ export type World = {
   setSky(sky: SkyState, wetness: number): void;
   // 0 none .. 1 a full lightning strike: lights the sky dome and the cloud deck
   setFlash(flash: number): void;
-  // drop the shadow map's resolution once when the frame budget is missed (no shader rebuild:
-  // only the render target is reallocated)
-  setShadowSize(size: number): void;
   // pit box garage shutter: 0 closed, 1 rolled up. Called every frame for the player's bay.
   setPitDoor(bay: number, open: number): void;
   dispose(): void;
@@ -164,23 +161,9 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const hemi = new THREE.HemisphereLight(0xbcd8ff, 0x4a5a32, 0.9);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffffff, 3);
-  // Soft dynamic shadows, but only over the stretch of road the player is on: the shadow camera
-  // follows the focus point and covers 96 m, which is where a car's shadow can actually be seen,
-  // instead of paying for the whole circuit. The engine lowers the map to 1024 if frames get long.
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(1536, 1536);
-  const sc = sun.shadow.camera;
-  sc.left = -48; sc.right = 48; sc.top = 48; sc.bottom = -48; sc.near = 1; sc.far = 500;
-  // an OrthographicCamera keeps its default 10x10 projection until this is called: without it
-  // the map only covered the few metres around the car, which is why the wall shadows were absent
-  sc.updateProjectionMatrix();
-  sun.shadow.bias = -0.00045;
-  sun.shadow.normalBias = 0.035;
-  sun.shadow.radius = 2.2;
+  sun.castShadow = false;
   scene.add(sun, sun.target);
   const sunOffset = new THREE.Vector3(0, 220, 0);
-  const shadowFocus = new THREE.Vector3(), shadowRight = new THREE.Vector3(), shadowUp = new THREE.Vector3();
-  const shadowDir = new THREE.Vector3(), worldUp = new THREE.Vector3(0, 1, 0);
   // A second, shadowless light from the opposite side of the sky stands in for the light that
   // bounces off the ground and the far barriers. Real sunlight never arrives alone: the sky is a
   // huge soft source, and without it the shaded side of a car is flat black. It follows the sky
@@ -348,7 +331,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     });
     mesh.computeBoundingSphere();
     // grandstands, garages and pit furniture throw their own shadow across the apron
-    mesh.castShadow = true;
+    mesh.castShadow = false;
     scene.add(mesh);
   };
   const unitCyl = keep(new THREE.CylinderGeometry(0.5, 0.5, 1, 14));
@@ -419,12 +402,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     const wl0 = Math.min(track.wallL[0], hw + 1.4), wr0 = Math.min(track.wallR[0], hw + 1.4);
     const beam = new THREE.Mesh(keep(new THREE.BoxGeometry(wl0 + wr0, 1.4, 0.8)), steel);
     beam.position.set((wl0 - wr0) / 2, 7.2, 0);
-    beam.castShadow = true;
+    beam.castShadow = false;
     gantry.add(beam);
     for (const x of [wl0, -wr0]) {
       const post = new THREE.Mesh(keep(new THREE.BoxGeometry(0.6, 7.6, 0.6)), steel);
       post.position.set(x, 3.8, 0);
-      post.castShadow = true;
+      post.castShadow = false;
       gantry.add(post);
     }
     const startLights: THREE.MeshStandardMaterial[] = [];
@@ -543,13 +526,6 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         sun.color.copy(k.sun); sun.intensity = k.sunI;
         sunOffset.copy(k.lightDir).multiplyScalar(220);
         for (const [m, night, day] of glows) m.emissiveIntensity = day + (night - day) * k.lamps;
-      },
-      setShadowSize(size) {
-        const s = Math.max(512, Math.min(2048, Math.round(size)));
-        if (sun.shadow.mapSize.x === s) return;
-        sun.shadow.mapSize.set(s, s);
-        sun.shadow.map?.dispose();
-        sun.shadow.map = null;
       },
       setPitDoor() {},
       setFlash(f) { skyMat.uniforms.flash.value = f; },
@@ -722,31 +698,6 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   }
   toMesh(lines, lineMat);
 
-  // Contact AO along the barrier foot. Real shadow maps still darken the road when the sun is
-  // low; this soft strip gives the wall a footprint all day, which is what stops a low barrier
-  // from looking as if it were painted onto the ground.
-  {
-    const aoMat = keep(new THREE.MeshBasicMaterial({
-      map: keep(T.ambientFadeTexture()), transparent: true, depthWrite: false,
-      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
-    }));
-    const ao: Strip = { pos: [], uv: [] };
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      for (const side of [1, -1]) {
-        const wa = side > 0 ? track.wallL[i] : track.wallR[i];
-        const wb = side > 0 ? track.wallL[j] : track.wallR[j];
-        const ia = Math.max(hw - 0.4, wa - 1.9), ib = Math.max(hw - 0.4, wb - 1.9);
-        if (wa - ia < 0.25) continue;
-        addQuad(ao, P(i, side * wa, 0.026), P(j, side * wb, 0.026), P(i, side * ia, 0.026), P(j, side * ib, 0.026),
-          [[0, 0], [0, 1], [1, 0], [1, 1]]);
-      }
-    }
-    const aoMesh = toMesh(ao, aoMat, false);
-    aoMesh.name = "Barrier contact AO";
-    aoMesh.renderOrder = 1;
-  }
-
   // Time trial guide: the racing line painted on the tarmac in yellow, like the tutorial line in
   // the official game. It follows the same racing line the AI and the assists use (a wide entry,
   // the apex, a wide exit), is wider and softer round the edge, and stays hidden until a time
@@ -832,7 +783,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     }
   }
   const wallMesh = toMesh(wall, wallMat);
-  wallMesh.castShadow = true;
+  wallMesh.castShadow = false;
   splitStrip(wallMesh, "Barrier section", stripSamples * 12);
   toMesh(gridWall, keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide })));
   toMesh(wallTop, topMat);
@@ -935,12 +886,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const beamLen = wl0 + wr0;
   const beam = new THREE.Mesh(keep(new THREE.BoxGeometry(beamLen, 1.4, 0.8)), steel);
   beam.position.set((wl0 - wr0) / 2, 7.2, 0);
-  beam.castShadow = true;
+  beam.castShadow = false;
   gantry.add(beam);
   for (const x of [wl0, -wr0]) {
     const post = new THREE.Mesh(keep(new THREE.BoxGeometry(0.6, 7.6, 0.6)), steel);
     post.position.set(x, 3.8, 0);
-    post.castShadow = true;
+    post.castShadow = false;
     gantry.add(post);
   }
   const startLights: THREE.MeshStandardMaterial[] = [];
@@ -1082,7 +1033,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     toMesh(lane, laneMat).name = "Pit service apron";
     toMesh(lines2, lineMat);
     const pwMat = keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.77 }));
-    toMesh(pitWall, pwMat).castShadow = true;
+    toMesh(pitWall, pwMat).castShadow = false;
     toMesh(pitTop, keep(new THREE.MeshStandardMaterial({ color: 0x696f73, roughness: 0.5 })));
     // speed-limit boards at both ends
     const lim = keep(T.boardTexture("80"));
@@ -1861,7 +1812,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
           mesh.computeBoundingBox();
           mesh.computeBoundingSphere();
           mesh.name = level ? "Vegetation cell" : "Vegetation cell (near)";
-          mesh.castShadow = level === 0;
+          mesh.castShadow = false;
           mesh.visible = level === 1;
           scene.add(mesh);
           return mesh;
@@ -2384,15 +2335,6 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // far ridges fade into the horizon colour, darker at night
       farMat.color.copy(hillsCol).multiplyScalar(0.35 + 0.65 * (1 - k.dark)).lerp(tmpC.copy(k.hor), 0.5 - 0.25 * k.dark).lerp(k.fog, 0.9 * haze);
     },
-    setShadowSize(size) {
-      const s = Math.max(512, Math.min(3072, Math.round(size)));
-      if (sun.shadow.mapSize.x === s) return;
-      sun.shadow.mapSize.set(s, s);
-      // the current target is allocated at the old size: drop it so three makes a new one. No
-      // material is rebuilt by this, so it cannot stall the shader programs mid-race.
-      sun.shadow.map?.dispose();
-      sun.shadow.map = null;
-    },
     setPitDoor(bay, open) {
       const d = pitDoors[bay];
       if (!d) return;
@@ -2445,17 +2387,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       }
       guideFocus.value.copy(guideAt);
       guideClock.value += dt;
-      // Quantize the shadow camera in light-space texels rather than screen pixels.
-      // This avoids crawling edges as the player moves without adding a shadow pass.
-      shadowDir.copy(sunOffset).normalize();
-      shadowRight.crossVectors(worldUp, shadowDir);
-      if (shadowRight.lengthSq() < 1e-6) shadowRight.set(1, 0, 0); else shadowRight.normalize();
-      shadowUp.crossVectors(shadowDir, shadowRight).normalize();
-      const texel = 96 / Math.max(1, sun.shadow.mapSize.x);
-      const sx = focus.dot(shadowRight), sy = focus.dot(shadowUp);
-      shadowFocus.copy(focus).addScaledVector(shadowRight, Math.round(sx / texel) * texel - sx).addScaledVector(shadowUp, Math.round(sy / texel) * texel - sy);
-      sun.position.copy(shadowFocus).add(sunOffset);
-      sun.target.position.copy(shadowFocus);
+      sun.position.copy(focus).add(sunOffset);
+      sun.target.position.copy(focus);
       fill.position.copy(focus).add(fillOffset);
       fill.target.position.copy(focus);
       puddleMat.opacity = 0.72 * puddleShow;
