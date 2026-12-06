@@ -446,6 +446,7 @@ export class Race {
     { x: 0, y: 0, z: 0, speed: 0, throttle: 0, d: Infinity },
   ];
   private nearOut: { x: number; y: number; z: number; speed: number; throttle: number; d: number }[] = [];
+  private lastAudioSpatial = -Infinity;
   // the last few frames' CPU time. The quality decision reads the median, not the mean, so one
   // long frame (a texture upload, a shader compile, a garbage collection) cannot be mistaken for
   // a machine that is really too slow, and the picture does not step down and up around it.
@@ -767,7 +768,8 @@ export class Race {
     // The scene is drawn at `lines` scanlines and the browser stretches it to the window. The
     // ceiling is the screen's own resolution, so a high-density panel is drawn at close to one
     // device pixel per pixel instead of being blown up from 900 lines (which looked soft).
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Allow dense desktop and ultrawide panels while retaining the existing UHD pixel cap.
+    const dpr = Math.min(window.devicePixelRatio || 1, this.touchDisplay ? 2 : 2.5);
     // "프레임 우선" trades the top of the resolution range for headroom: the picture is still
     // sharp, but a weaker GPU cannot be pushed to the lines it will never hold.
     // The ceiling is the panel's own pixels: on an iPad Air that is 1640-2048 lines, so the
@@ -2326,7 +2328,8 @@ export class Race {
     if (!this.post || !this.postOn) this.renderer.render(this.scene, cam);
     // The visor is ahead of the lens: it is drawn over the finished frame, never into the scene.
     this.visor.draw(mode === "dash", dt, this.rainRate, Math.abs(this.player.v));
-    if (this.audio) {
+    if (this.audio && shadowNow - this.lastAudioSpatial >= 1000 / 60 - 0.5) {
+      this.lastAudioSpatial = shadowNow;
       cam.getWorldDirection(this.tmpLook);
       // The three nearest rivals, selected in place: no filter/map/sort allocation per frame.
       const buf = this.nearBuf;
