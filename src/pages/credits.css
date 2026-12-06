@@ -7,7 +7,8 @@
 .credits-control:hover { background: #303136; }
 .credits-control:focus-visible, .credits-stage:focus-visible { outline: 2px solid #f1c98c; outline-offset: 3px; }
 .credits-stage { position: absolute; inset: 0; overflow: hidden; mask-image: linear-gradient(transparent 0%, black 14%, black 86%, transparent 100%); }
-.credits-roll { position: absolute; top: 38%; left: 0; width: 100%; text-align: center; padding: 0 1.5rem 30vh; animation: credits-up 110s linear forwards; word-break: keep-all; }
+.credits-roll { position: absolute; top: 45%; left: 0; width: 100%; text-align: center; padding: 0 1rem 30vh; animation: credits-up 40s linear forwards; word-break: keep-all; }
+.credits-line { margin: 0 0 3.5rem; color: #f1f0eb; font-size: clamp(19px, 2.5vw, 28px); font-weight: 600; line-height: 1.7; font-variant-numeric: tabular-nums; }
 .credits-paused { animation-play-state: paused; }
 .credits-all { overflow-y: auto; mask-image: none; padding-top: 6rem; }
 .credits-all .credits-roll { position: relative; top: auto; animation: none; padding-top: 3rem; }
