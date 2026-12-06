@@ -906,10 +906,10 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     // This dashboard-only rig uses the same chassis footprint with an upper hoop and central pillar.
     // Real halos are black composite with rubber padding, not body colour, and a driver-view pillar
     // is about as thick as a wrist. The painted, too-thick hoop was a tan pipe across the screen.
-    const finish = new THREE.MeshStandardMaterial({ color: 0x171a1f, roughness: 0.52, metalness: 0.22 });
-    const upper = tube([V(-0.29,0.81,-0.19), V(-0.31,1.06,0.03), V(-0.23,1.16,0.31), V(0,1.20,0.48), V(0.23,1.16,0.31), V(0.31,1.06,0.03), V(0.29,0.81,-0.19)], 0.021, 42, 12);
+    const finish = new THREE.MeshStandardMaterial({ color: team.color, roughness: 0.39, metalness: 0.28, envMapIntensity: 0.9 });
+    const upper = tube([V(-0.35,0.83,-0.19), V(-0.39,1.10,0.35), V(-0.32,1.19,0.83), V(0,1.22,0.94), V(0.32,1.19,0.83), V(0.39,1.10,0.35), V(0.35,0.83,-0.19)], 0.045, 32, 10);
     // Slim driver-view center strut; external halo and upper hoop remain unchanged.
-    const pillar = tube([V(0,0.68,0.88),V(0,0.83,0.72),V(0,1.19,0.48)],0.0105,20,12);
+    const pillar = tube([V(0,0.68,1.10),V(0,0.87,1.03),V(0,1.20,0.94)],0.016,16,10);
     add(cockpitHalo, merge([upper,pillar]), finish, false);
   }
   body.add(cockpitHalo);
@@ -962,7 +962,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const lightGlow = new THREE.Mesh(
     glowPlane,
     new THREE.MeshBasicMaterial({
-      map: rearGlowTexture(), color: 0xff2c18, transparent: true, opacity: 0, depthWrite: false,
+      map: rearGlowTexture(), color: 0xff1008, transparent: true, opacity: 0, depthWrite: false,
       blending: THREE.AdditiveBlending, toneMapped: false,
     }),
   );
