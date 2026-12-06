@@ -103,6 +103,7 @@ export class PhoneWheel {
     if (this.closed || this.busy) return;
     const msg = JSON.parse(new TextDecoder().decode(plain)) as Signal;
     if (msg.type === "hello" && this.host) { if (performance.now() - this.lastSignal > 300) { this.lastSignal = performance.now(); void this.publish(); } return; }
+    if (msg.type !== "offer" && msg.type !== "answer") return;
     const pc = this.pc;
     if (!pc || (this.host ? msg.type !== "answer" : msg.type !== "offer") || pc.remoteDescription) return;
     this.busy = true; this.setStatus("connecting");
