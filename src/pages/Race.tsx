@@ -277,6 +277,7 @@ export default function RacePage() {
     let revHold = 0;
     let remotePeer: PhoneWheel | null = null;
     let remotePit = 0, remoteCamera = 0, remoteReset = 0;
+    let phoneRumble = -Infinity, lastImpact = 0;
     // A plugged-in or paired gamepad drives the same inputs as the keyboard: left stick steers,
     // RT / A accelerates, LT / B brakes, Y opens DRS, LB asks for the pits, X changes the view.
     const padPrev = { pit: false, camera: false, reset: false };
@@ -330,9 +331,10 @@ export default function RacePage() {
       last = now;
       const r = raceRef.current;
       if (!r || !audioForeground()) return;
+      r.input.fastSteer = control === "phone";
       if (control === "phone") {
         const peer = phoneRef.current;
-        if (peer !== remotePeer) { remotePeer = peer; remotePit = remoteCamera = remoteReset = 0; revHold = 0; }
+        if (peer !== remotePeer) { remotePeer = peer; remotePit = remoteCamera = remoteReset = 0; revHold = 0; phoneRumble = -Infinity; lastImpact = 0; }
         const p = peer?.read(now);
         if (!p) {
           r.input.steer = 0; r.input.throttle = 0; r.input.brake = 0.55;
@@ -342,9 +344,19 @@ export default function RacePage() {
         r.input.steer = p.steer;
         r.input.throttle = p.brake > 0 ? 0 : p.throttle;
         r.input.brake = p.brake;
-        r.input.auto = false;
+        r.input.auto = p.brake < 0.05 && p.throttle < 0.05;
         revHold = p.brake > 0.5 && p.throttle < 0.05 && (r.playerSpeed < 0.4 || revHold > 0.45) ? revHold + dt : 0;
         r.input.reverse = revHold > 0.45;
+        if (r.input.reverse) r.input.auto = false;
+        const impact = r.haptic;
+        if (r.phase === "racing" && intensity > 0) {
+          if (impact > 0.16 && (impact > lastImpact + 0.06 || lastImpact <= 0.16) && now - phoneRumble >= 65) {
+            peer?.haptic(impact * intensity, true); phoneRumble = now;
+          } else if (impact <= 0.16 && r.hapticSurface > 0.065 && now - phoneRumble >= 140) {
+            peer?.haptic(r.hapticSurface * intensity, false); phoneRumble = now;
+          }
+        }
+        lastImpact = impact;
         r.input.drs = p.drs && p.brake === 0;
         if (p.pit > remotePit) { const reply = r.requestPit(); if (reply && radioOnRef.current) radioRef.current?.say(reply, mutedRef.current); }
         if (p.camera > remoteCamera) r.toggleCamera();
