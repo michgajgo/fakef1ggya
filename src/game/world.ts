@@ -223,12 +223,48 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
           diffuseColor.rgb *= 1.0 + band * 0.10 * vec3(1.0, 1.04, 0.9);`);
     };
   }
-  const ground = new THREE.Mesh(keep(new THREE.PlaneGeometry(span + 6000, span + 6000, groundSeg, groundSeg)), groundMat);
-  ground.rotation.x = -Math.PI / 2;
+  // The land follows the circuit's real terrain (track.groundAt): the verges meet the road at
+  // its own height on every climb and descent, and the valley around it rises and falls with it.
+  const G = (x: number, z: number) => (track.meta.model ? 0 : track.groundAt(x, z));
+  const groundGeo = keep(new THREE.PlaneGeometry(span + 6000, span + 6000, groundSeg, groundSeg));
+  groundGeo.rotateX(-Math.PI / 2);
+  const ground = new THREE.Mesh(groundGeo, groundMat);
   // A circuit with its own model brings its own valley floor; this plane only fills the far edge
   ground.position.set(cx, track.meta.model ? -72 : -0.06, cz);
   ground.receiveShadow = true;
   scene.add(ground);
+  if (!track.meta.model) {
+    // fine land only where it is seen up close; the far plane carries the same field beyond
+    const inPad = 320;
+    const ix0 = track.minX - inPad, ix1 = track.maxX + inPad, iz0 = track.minZ - inPad, iz1 = track.maxZ + inPad;
+    // the far plane sits a little under the near terrain, so the finer mesh always wins
+    const gp = groundGeo.attributes.position as THREE.BufferAttribute;
+    for (let k = 0; k < gp.count; k++) {
+      const x = gp.getX(k) + cx, z = gp.getZ(k) + cz;
+      const inside = x > ix0 && x < ix1 && z > iz0 && z < iz1;
+      gp.setY(k, G(x, z) - (inside ? 3 : 0.4));
+    }
+    groundGeo.computeVertexNormals();
+    const cell = 10;
+    const segX = Math.ceil((ix1 - ix0) / cell), segZ = Math.ceil((iz1 - iz0) / cell);
+    const near = keep(new THREE.PlaneGeometry(ix1 - ix0, iz1 - iz0, segX, segZ));
+    near.rotateX(-Math.PI / 2);
+    near.translate((ix0 + ix1) / 2, 0, (iz0 + iz1) / 2);
+    const np = near.attributes.position as THREE.BufferAttribute;
+    const nuv = near.attributes.uv as THREE.BufferAttribute;
+    for (let k = 0; k < np.count; k++) {
+      const x = np.getX(k), z = np.getZ(k);
+      np.setY(k, G(x, z));
+      // same texture scale and phase as the far plane
+      nuv.setXY(k, ((x - cx) / (span + 6000) + 0.5), (0.5 - (z - cz) / (span + 6000)));
+    }
+    near.computeVertexNormals();
+    const land = new THREE.Mesh(near, groundMat);
+    land.name = "Terrain";
+    land.position.y = -0.06;
+    land.receiveShadow = true;
+    scene.add(land);
+  }
 
   // ---------- ribbons along the track
   const P = (i: number, d: number, y: number) => {
@@ -798,15 +834,15 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const skirt: Strip = { pos: [], uv: [] };
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
-    if (track.py[i] < 0.2 && track.py[j] < 0.2) continue;
+    if (track.py[i] - track.gy[i] < 0.2 && track.py[j] - track.gy[j] < 0.2) continue;
     const wl = track.wallL[i] + 0.35, wr = track.wallR[i] + 0.35, wl1 = track.wallL[j] + 0.35, wr1 = track.wallR[j] + 0.35;
     addQuad(skirt, P(i, -wr, -1.2), P(j, -wr1, -1.2), P(i, wl, -1.2), P(j, wl1, -1.2), [[0, 0], [1, 0], [0, 1], [1, 1]]);
-    const open = track.py[i] > 7; // keep the deck open over the lower road
+    const open = track.py[i] - track.gy[i] > 7; // keep the deck open over the lower road
     for (const side of [1, -1]) {
       const wa = (side > 0 ? track.wallL[i] : track.wallR[i]) + 0.35, wb = (side > 0 ? track.wallL[j] : track.wallR[j]) + 0.35;
       const top0 = P(i, side * wa, wallH), top1 = P(j, side * wb, wallH);
-      const bot = open ? -1.2 : -track.py[i];
-      const bot1 = open ? -1.2 : -track.py[j];
+      const bot = open ? -1.2 : track.gy[i] - track.py[i];
+      const bot1 = open ? -1.2 : track.gy[j] - track.py[j];
       addQuad(skirt, P(i, side * wa, bot), P(j, side * wb, bot1), top0, top1, [[0, 0], [1, 0], [0, 1], [1, 1]]);
     }
   }
@@ -1714,13 +1750,13 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     waterGeo.rotateX(-Math.PI / 2);
     if (sea) {
       const water = new THREE.Mesh(waterGeo, waterMat);
-      water.position.set(sea.x, -0.45, sea.z);
+      water.position.set(sea.x, G(sea.x, sea.z) - 0.45, sea.z);
       water.scale.set(sea.r, 1, sea.r);
       water.name = "Coastline";
       scene.add(water);
     } else if (shore) {
       const water = new THREE.Mesh(waterGeo, waterMat);
-      water.position.set(shore.x, -0.05, shore.z);
+      water.position.set(shore.x, G(shore.x, shore.z) - 0.05, shore.z);
       water.rotation.y = Math.atan2(shore.hx, shore.hz);
       water.scale.set(shore.width, 1, shore.length);
       water.name = "Waterside sector";
@@ -1778,7 +1814,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     }
     const trunkAt = (sp: { x: number; z: number }, h: number, thick: number) => {
       tmp.rotation.set(0, 0, 0);
-      tmp.position.set(sp.x, h * 0.2, sp.z);
+      tmp.position.set(sp.x, G(sp.x, sp.z) + h * 0.2, sp.z);
       tmp.scale.set(thick, h * 0.4, thick);
       tmp.updateMatrix();
       return tmp.matrix.clone();
@@ -1789,7 +1825,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       const foliage: THREE.Matrix4[] = [], trunks: THREE.Matrix4[] = [];
       for (const sp of list) {
         const h = sp.h;
-        tmp.position.set(sp.x, h * 0.55, sp.z);
+        tmp.position.set(sp.x, G(sp.x, sp.z) + h * 0.55, sp.z);
         tmp.rotation.set(0, rand() * 6, 0);
         const s = h * (0.35 + rand() * 0.15);
         tmp.scale.set(s, h * 0.55, s);
@@ -1822,7 +1858,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       for (const sp of list) {
         const h = style === "cypress" ? 9 + rand() * 5 : sp.h * (1.15 + rand() * 0.5);
         tmp.rotation.set(0, rand() * 6, 0);
-        tmp.position.set(sp.x, style === "cypress" ? h * 0.5 : h * 0.6, sp.z);
+        tmp.position.set(sp.x, G(sp.x, sp.z) + (style === "cypress" ? h * 0.5 : h * 0.6), sp.z);
         tmp.scale.set(h * (style === "cypress" ? 0.14 : 0.24), h * (style === "cypress" ? 0.96 : 0.8), h * (style === "cypress" ? 0.14 : 0.24));
         tmp.updateMatrix(); crowns.push(tmp.matrix.clone());
         trunks.push(trunkAt(sp, h * 0.9, 0.8));
@@ -1846,12 +1882,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         const h = 9 + rand() * 7;
         const lean = (rand() - 0.5) * 0.16;
         tmp.rotation.set(lean, rand() * 6.28, lean * 0.6);
-        tmp.position.set(x, h * 0.5, z);
+        tmp.position.set(x, G(x, z) + h * 0.5, z);
         tmp.scale.set(1.1, h, 1.1);
         tmp.updateMatrix(); trunks.push(tmp.matrix.clone());
         for (let f = 0; f < 7; f++) {
           const a = (f / 7) * Math.PI * 2 + rand() * 0.5;
-          tmp.position.set(x + Math.cos(a) * 2.4, h - 0.5 + rand() * 0.7, z + Math.sin(a) * 2.4);
+          tmp.position.set(x + Math.cos(a) * 2.4, G(x, z) + h - 0.5 + rand() * 0.7, z + Math.sin(a) * 2.4);
           tmp.rotation.set(0, a, 1.05 + rand() * 0.3);
           tmp.scale.set(1.7, 4.4 + rand() * 1.4, 0.5);
           tmp.updateMatrix(); fronds.push(tmp.matrix.clone());
@@ -1883,7 +1919,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         const dc = Math.hypot(bx - cx, bz - cz) / span;
         const h = 18 + rand() * (dc < 0.6 ? 150 : 70) * (rand() < 0.15 ? 1.8 : 1);
         const w = 18 + rand() * 18, d = 18 + rand() * 18;
-        tmp.position.set(bx, h / 2, bz); tmp.scale.set(w, h, d); tmp.rotation.set(0, 0, 0); tmp.updateMatrix();
+        tmp.position.set(bx, G(bx, bz) - 1 + h / 2, bz); tmp.scale.set(w, h, d); tmp.rotation.set(0, 0, 0); tmp.updateMatrix();
         mats.push(tmp.matrix.clone());
         if (mats.length >= cfg.buildings) break;
       }
@@ -1946,7 +1982,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       for (let k = 0; k < count; k++) {
         const t = count > 1 ? k / (count - 1) : 0.5;
         const h = sc.height * (0.35 + 0.75 * Math.sin(Math.PI * t)) * (0.6 + b() * 0.7);
-        tmp.position.set(at.x + (b() - 0.5) * 950, h / 2 - 4, at.z + (b() - 0.5) * 700);
+        { const bx = at.x + (b() - 0.5) * 950, bz = at.z + (b() - 0.5) * 700; tmp.position.set(bx, G(bx, bz) + h / 2 - 4, bz); }
         tmp.rotation.set(0, b() * 0.5, 0);
         tmp.scale.set(28 + b() * 28, h, 28 + b() * 28);
         tmp.updateMatrix();
@@ -1971,12 +2007,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         const h = rc.height * (0.6 + b() * 0.9);
         // a ridge must stay outside the circuit however broad its foot is
         const wide = Math.min(h * (1.4 + b() * 0.9), Math.max(280, rr - (span * 0.8 + 320)));
-        tmp.position.set(cx + Math.cos(a) * rr, h / 2 - 40, cz + Math.sin(a) * rr);
+        tmp.position.set(cx + Math.cos(a) * rr, G(cx + Math.cos(a) * rr, cz + Math.sin(a) * rr) + h / 2 - 40, cz + Math.sin(a) * rr);
         tmp.rotation.set(0, b() * 3, 0);
         tmp.scale.set(wide, h, wide);
         tmp.updateMatrix(); im.setMatrixAt(k, tmp.matrix);
         if (rc.snow) {
-          tmp.position.set(cx + Math.cos(a) * rr, -40 + h * 0.85, cz + Math.sin(a) * rr);
+          tmp.position.set(cx + Math.cos(a) * rr, G(cx + Math.cos(a) * rr, cz + Math.sin(a) * rr) - 40 + h * 0.85, cz + Math.sin(a) * rr);
           tmp.scale.set(wide * 0.3, h * 0.3, wide * 0.3);
           tmp.updateMatrix(); caps.push(tmp.matrix.clone());
         }
@@ -1998,7 +2034,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       for (let k = 0; k < 40; k++) {
         const a = (k / 40) * Math.PI * 2 + b() * 0.5;
         const rr = span * 0.9 + 500 + b() * 1600;
-        tmp.position.set(cx + Math.cos(a) * rr, -6, cz + Math.sin(a) * rr);
+        tmp.position.set(cx + Math.cos(a) * rr, G(cx + Math.cos(a) * rr, cz + Math.sin(a) * rr) - 6, cz + Math.sin(a) * rr);
         tmp.rotation.set(0, b() * 3, 0);
         tmp.scale.set(160 + b() * 420, 26 + b() * 44, 90 + b() * 200);
         tmp.updateMatrix(); im.setMatrixAt(k, tmp.matrix);
@@ -2113,7 +2149,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         add(new THREE.Mesh(keep(new THREE.SphereGeometry(78, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2)), keep(new THREE.MeshStandardMaterial({ color: 0xb3241f, roughness: 0.55, metalness: 0.25 }))), 0, 6, 0);
         add(new THREE.Mesh(keep(new THREE.CylinderGeometry(82, 86, 6, 28)), stoneMat), 0, 3, 0);
       }
-      g.position.set(at.x, 0, at.z);
+      g.position.set(at.x, G(at.x, at.z), at.z);
       g.rotation.y = b() * 6.28;
       scene.add(g);
     }
@@ -2185,7 +2221,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       const a = (k / count) * Math.PI * 2 + rand() * 0.1;
       const r = span * 0.8 + 900 + rand() * 600;
       const h = track.meta.scenery === "city" ? 30 + rand() * 60 : track.meta.scenery === "desert" ? 40 + rand() * 90 : 70 + rand() * 160;
-      tmp.position.set(cx + Math.cos(a) * r, -5, cz + Math.sin(a) * r);
+      tmp.position.set(cx + Math.cos(a) * r, G(cx + Math.cos(a) * r, cz + Math.sin(a) * r) - 5, cz + Math.sin(a) * r);
       tmp.scale.set(500 + rand() * 600, h, 500 + rand() * 600);
       tmp.rotation.set(0, rand() * 3, 0);
       tmp.updateMatrix();

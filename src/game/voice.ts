@@ -3,17 +3,11 @@
 // An open microphone puts phones and Bluetooth headsets into call mode, which makes all sound
 // thinner and grainier, so by default it only listens for a few seconds after the radio button.
 
-import { audioForeground } from "./audio";
+import { audioForeground, audioSession } from "./audio";
 
 export type VoiceCommand = "box" | "cancel";
 export type VoiceStatus = "unsupported" | "off" | "starting" | "listening" | "denied" | "error";
 export type RadioMode = "push" | "always";
-
-// Safari 17+: ask for plain playback again once the microphone is closed
-function audioSession(type: "play-and-record" | "playback") {
-  const s = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
-  if (s) try { s.type = type; } catch { /* not allowed here */ }
-}
 
 type Rec = {
   lang: string; continuous: boolean; interimResults: boolean; maxAlternatives: number;

@@ -109,6 +109,17 @@ export class PostFX {
     // boards, the wet road and sparks bleed; the strength is low enough that a white kerb keeps
     // its edge, and the wide radius is what makes the halo feel like a lens rather than a blur.
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.145, 0.55, 1.3);
+    // One NaN or infinite pixel (a glint where a normal degenerates at grazing light) is spread by
+    // the blur over the whole picture and the screen turned black once the car was moving. The
+    // bright pass now drops non-finite values and caps the hottest ones before anything is blurred.
+    const hp = this.bloom.materialHighPassFilter;
+    hp.fragmentShader = hp.fragmentShader.replace(
+      "vec4 texel = texture2D( tDiffuse, vUv );",
+      `vec4 texel = texture2D( tDiffuse, vUv );
+      if ( any( isnan( texel ) ) || any( isinf( texel ) ) ) texel = vec4( 0.0 );
+      texel.rgb = min( texel.rgb, vec3( 48.0 ) );`,
+    );
+    hp.needsUpdate = true;
     this.addPass(this.bloom, "bloom");
     this.addPass(new OutputPass(), "output");
     // The HDR scene buffer carries no multisamples (that is what kept wide screens fast), so the

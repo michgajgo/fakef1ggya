@@ -16,6 +16,21 @@ function clearMediaSession() {
     navigator.mediaSession.metadata = null;
   } } catch { /* optional browser API */ }
 }
+// iPhone/iPad: Web Audio follows the ring/silent switch (and the iPad's silent mode) unless the
+// page's audio session is "playback" (Safari 17+), so ask for playback
+// while the car runs; the radio switches to play-and-record only while the microphone is open.
+let micOpen = false;
+const routeListeners = new Set<() => void>();
+function setSessionType(type: "play-and-record" | "playback") {
+  const s = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+  if (s && s.type !== type) try { s.type = type; } catch { /* not allowed here */ }
+}
+// called by the team radio when the microphone opens and closes
+export function audioSession(type: "play-and-record" | "playback") {
+  micOpen = type === "play-and-record";
+  setSessionType(type);
+  if (!micOpen) for (const fn of routeListeners) fn();
+}
 export class EngineAudio {
   ctx: AudioContext;
   private o1: OscillatorNode;
@@ -50,7 +65,13 @@ export class EngineAudio {
   private wantRun = false;
   private closed = false;
   private removeLifecycle: (() => void) | null = null;
-  private unlockAudio = () => { if (this.wantRun && audioForeground() && this.ctx.state !== "running") this.resume(); };
+  private unlockAudio = () => {
+    if (!this.wantRun || !audioForeground()) return;
+    if (this.ctx.state !== "running") this.resume();
+  };
+  // the microphone closing (or the route changing back to the speaker) can leave the context
+  // interrupted on iPadOS; pick it up as soon as playback is asked for again
+  private onRoute = () => { if (this.wantRun && audioForeground()) this.resume(); };
   // while a gear change ducks the exhaust, update() must not schedule the gain back up
   private cutUntil = 0;
   // parameter automation runs at 60 Hz: scheduling every AudioParam at 120 fps was enough
@@ -107,6 +128,7 @@ export class EngineAudio {
       else if (!active) this.pauseForBackground();
     });
     for (const ev of GESTURES) window.addEventListener(ev, this.unlockAudio, { passive: true });
+    routeListeners.add(this.onRoute);
 
     const shaper = ctx.createWaveShaper();
     const curve = new Float32Array(1024);
@@ -204,6 +226,7 @@ export class EngineAudio {
     if (this.closed) return;
     this.wantRun = true;
     if (!audioForeground()) { this.pauseForBackground(); return; }
+    if (!micOpen) setSessionType("playback");
     this.level();
     if (this.ctx.state !== "running") void this.ctx.resume().then(() => {
       if (!this.closed && !audioForeground()) this.pauseForBackground();
@@ -481,6 +504,7 @@ export class EngineAudio {
     this.pauseForBackground();
     this.closed = true;
     this.removeLifecycle?.();
+    routeListeners.delete(this.onRoute);
     for (const ev of GESTURES) window.removeEventListener(ev, this.unlockAudio);
     this.ctx.onstatechange = null;
     void this.ctx.close().catch(() => {});
@@ -489,16 +513,52 @@ export class EngineAudio {
   }
 }
 
-// ---------- recorded clips (public/audio): the intro theme and the "box box" radio call
-// They are plain audio elements rather than WebAudio nodes so they can start before the race
-// (and before the engine sound exists) without building an audio graph for two files.
+// ---------- recorded clips (public/audio): the intro theme and the radio calls
+// Decoded and played through Web Audio, never as <audio> elements. On iPhone/iPad every playing
+// media element registers the page as a "Now Playing" track: the lock screen and Control Centre
+// showed the site as a frozen 0:01 track with a seek bar and skip buttons. Web Audio does not
+// register there, and it is also the only way iOS honours a volume fade (element volume is
+// read-only on iOS).
 const BASE = `${import.meta.env.BASE_URL}audio/`;
-let music: HTMLAudioElement | null = null;
+let clipCtx: AudioContext | null = null;
+function clipContext() {
+  if (!clipCtx) {
+    try { clipCtx = new AudioContext({ latencyHint: "playback" }); } catch { return null; }
+  }
+  return clipCtx;
+}
+const clipBuffers = new Map<string, Promise<AudioBuffer | null>>();
+function loadClip(name: string) {
+  const ctx = clipContext();
+  if (!ctx) return Promise.resolve(null);
+  let p = clipBuffers.get(name);
+  if (!p) {
+    p = fetch(BASE + name)
+      .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })
+      // callback form: older WebKit has no promise-returning decodeAudioData
+      .then((data) => new Promise<AudioBuffer>((res, rej) => ctx.decodeAudioData(data, res, rej)))
+      .catch(() => { clipBuffers.delete(name); return null; });
+    clipBuffers.set(name, p);
+  }
+  return p;
+}
+function wakeClips() {
+  const ctx = clipContext();
+  if (!ctx || !audioForeground()) return null;
+  if (!micOpen) setSessionType("playback");
+  if (ctx.state !== "running") void ctx.resume().then(() => {
+    if (!audioForeground()) void ctx.suspend().catch(() => {});
+  }).catch(() => {});
+  return ctx;
+}
+
+let musicGain: GainNode | null = null;
+let musicSrc: AudioBufferSourceNode | null = null;
 let musicWanted = false;
 // the level the theme is being faded to: the race at Silverstone keeps it under the engine
 let musicLevel = 0.8;
 let gestureArmed = false;
-// bumped every time the theme is started or faded, so an older fade/ramp stops touching the volume
+// bumped every time the theme is started or faded, so an older fade stops touching the volume
 let musicEpoch = 0;
 // v2: a stale "off" from an earlier visit kept the theme silent for good, which is exactly what
 // "there is no sound when the game starts" looks like. The key moved so everyone hears it again.
@@ -516,149 +576,138 @@ export function setMusicOn(on: boolean) {
   else stopMusic(500);
 }
 
+function musicSounding() {
+  return Boolean(musicSrc && clipCtx?.state === "running");
+}
+
 export function startMusic(level = 0.8) {
   if (!musicOn()) return;
   musicLevel = Math.max(0, Math.min(0.8, level));
-  if (!music) {
-    music = new Audio(`${BASE}f1-intro.mp3`);
-    music.loop = true;
-    music.preload = "auto";
-    music.volume = 0;
-    // some tablet browsers only start a clip whose element is actually on the page
-    music.style.display = "none";
-    document.body.appendChild(music);
-    // a clip that finished downloading while the page was still loading starts at once
-    music.addEventListener("canplay", () => { if (musicWanted && music?.paused) playMusic(); });
-  }
   musicWanted = true;
   musicEpoch++;
   playMusic();
   // Browsers only allow sound after a tap or a key. Keep listening until the theme is actually
-  // playing: the first gesture often lands while the clip is still downloading, and the old
-  // one-shot listener was then gone for good, which left the site silent for that visit.
+  // playing: the first gesture often lands while the clip is still downloading.
   if (!gestureArmed) {
     gestureArmed = true;
     const unlock = () => {
       playMusic();
-      if (music && !music.paused) for (const ev of GESTURES) window.removeEventListener(ev, unlock);
+      if (musicSounding() || !musicWanted) {
+        for (const ev of GESTURES) window.removeEventListener(ev, unlock);
+        gestureArmed = false;
+      }
     };
     for (const ev of GESTURES) window.addEventListener(ev, unlock, { passive: true });
-    // coming back to the tab is a chance to start a clip that a policy blocked earlier
-    // The shared lifecycle below owns page visibility and restore.
   }
 }
 
-function playMusic() {
-  const a = music;
-  if (!a || !musicWanted || !audioForeground()) return;
-  const epoch = musicEpoch;
-  // Already sounding (back from a race, or after a fade that never finished): wind it back up
-  // instead of leaving it at the volume the fade stopped at, which used to mean silence.
-  if (!a.paused) { fadeIn(a, epoch); return; }
-  a.play().then(() => {
-    if (!audioForeground() || !musicWanted) { a.pause(); return; }
-    if (epoch === musicEpoch) fadeIn(a, epoch);
-  }).catch(() => { /* still waiting for a tap */ });
+function rampMusic(ctx: AudioContext, g: GainNode, to: number, seconds: number) {
+  const t = ctx.currentTime;
+  g.gain.cancelScheduledValues(t);
+  g.gain.setValueAtTime(g.gain.value, t);
+  g.gain.linearRampToValueAtTime(to, t + seconds);
 }
 
-function fadeIn(a: HTMLAudioElement, epoch: number) {
-  // ease in over a second instead of a blast, from wherever the volume is now
-  const t0 = performance.now(), v0 = a.volume;
-  const up = () => {
-    if (!a || !musicWanted || epoch !== musicEpoch || !audioForeground()) return;
-    const k = Math.min(1, (performance.now() - t0) / 1200);
-    a.volume = v0 + (musicLevel - v0) * k;
-    if (k < 1) requestAnimationFrame(up);
-  };
-  up();
+function playMusic() {
+  if (!musicWanted || !audioForeground()) return;
+  const ctx = wakeClips();
+  if (!ctx) return;
+  const epoch = musicEpoch;
+  void loadClip("f1-intro.mp3").then((buf) => {
+    if (!buf || epoch !== musicEpoch || !musicWanted || !audioForeground()) return;
+    if (!musicGain) {
+      musicGain = ctx.createGain();
+      musicGain.gain.value = 0;
+      musicGain.connect(ctx.destination);
+    }
+    if (!musicSrc) {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(musicGain);
+      src.start();
+      musicSrc = src;
+    }
+    // ease in over a second instead of a blast, from wherever the level is now
+    rampMusic(ctx, musicGain, musicLevel, 1.2);
+  });
+}
+
+function killMusic() {
+  const src = musicSrc;
+  musicSrc = null;
+  if (src) try { src.stop(); src.disconnect(); } catch { /* already stopped */ }
+  if (musicGain && clipCtx) { musicGain.gain.cancelScheduledValues(clipCtx.currentTime); musicGain.gain.value = 0; }
 }
 
 // the race screen has appeared: the theme eases away under the engine noise and stays off.
 // A long, smooth fade (2.6 s, eased at both ends) so it never cuts out mid-phrase.
 export function stopMusic(fadeMs = 2600) {
-  const a = music;
-  if (!a || a.paused) { musicWanted = false; musicEpoch++; return; }
-  if (!audioForeground() || fadeMs <= 0) { musicWanted = false; musicEpoch++; a.pause(); a.currentTime = 0; return; }
+  const ctx = clipCtx, g = musicGain, src = musicSrc;
   // a second call while the fade runs keeps the first one going
-  if (!musicWanted) return;
+  if (!musicWanted && src) return;
   musicWanted = false;
   const epoch = ++musicEpoch;
-  const v0 = a.volume, t0 = performance.now();
-  const down = () => {
-    if (!a || a.paused || epoch !== musicEpoch) return;
-    const x = Math.min(1, (performance.now() - t0) / fadeMs);
-    const k = 1 - x * x * (3 - 2 * x); // smoothstep: no click at either end
-    a.volume = v0 * k;
-    if (k > 0) requestAnimationFrame(down);
-    else { a.pause(); a.currentTime = 0; }
-  };
-  down();
+  if (!ctx || !g || !src) return;
+  if (!audioForeground() || fadeMs <= 0 || ctx.state !== "running") { killMusic(); return; }
+  const t = ctx.currentTime, v0 = g.gain.value, n = 48, curve = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const x = i / (n - 1); curve[i] = v0 * (1 - x * x * (3 - 2 * x)); }
+  g.gain.cancelScheduledValues(t);
+  try { g.gain.setValueCurveAtTime(curve, t, fadeMs / 1000); }
+  catch { g.gain.setValueAtTime(v0, t); g.gain.linearRampToValueAtTime(0, t + fadeMs / 1000); }
+  setTimeout(() => { if (epoch === musicEpoch && musicSrc === src) killMusic(); }, fadeMs + 60);
 }
 
-let boxClip: HTMLAudioElement | null = null;
-let weatherClip: HTMLAudioElement | null = null;
-let radioContext: AudioContext | null = null;
-const radioConnected = new WeakSet<HTMLAudioElement>();
-
-function radioElement(name: string) {
-  const a = new Audio(BASE + name);
-  a.preload = "auto";
-  a.volume = 1;
-  return a;
+// The radio calls get their own compressed mix: louder and clearer than the engine.
+let radioIn: AudioNode | null = null;
+const radioPlaying = new Set<AudioBufferSourceNode>();
+function radioBus(ctx: AudioContext) {
+  if (!radioIn) {
+    const eq = ctx.createBiquadFilter();
+    eq.type = "peaking"; eq.frequency.value = 1800; eq.Q.value = 0.85; eq.gain.value = 2.5;
+    const gain = ctx.createGain();
+    gain.gain.value = 2.0;
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -8; limiter.knee.value = 6; limiter.ratio.value = 12;
+    limiter.attack.value = 0.003; limiter.release.value = 0.14;
+    eq.connect(gain).connect(limiter).connect(ctx.destination);
+    radioIn = eq;
+  }
+  return radioIn;
 }
 
-// Called directly on the start button to unlock the independent, compressed radio mix.
+// Called directly on the start button: unlocks the clip context and decodes the calls ahead.
 export function prepareRadioAudio() {
-  if (!audioForeground()) return;
-  boxClip ??= radioElement("box-box.mp3");
-  weatherClip ??= radioElement("weather-radio.mp3");
-  try {
-    radioContext ??= new AudioContext({ latencyHint: "playback" });
-    const ctx = radioContext;
-    for (const clip of [boxClip, weatherClip]) {
-      if (radioConnected.has(clip)) continue;
-      const gain = ctx.createGain();
-      gain.gain.value = 2.0;
-      const eq = ctx.createBiquadFilter();
-      eq.type = "peaking"; eq.frequency.value = 1800; eq.Q.value = 0.85; eq.gain.value = 2.5;
-      const limiter = ctx.createDynamicsCompressor();
-      limiter.threshold.value = -8; limiter.knee.value = 6; limiter.ratio.value = 12;
-      limiter.attack.value = 0.003; limiter.release.value = 0.14;
-      ctx.createMediaElementSource(clip).connect(eq).connect(gain).connect(limiter).connect(ctx.destination);
-      radioConnected.add(clip);
-    }
-    void ctx.resume().then(() => { if (!audioForeground()) stopRadioAudio(); }).catch(() => {});
-  } catch { /* plain elements remain available if WebAudio is unsupported */ }
+  if (!wakeClips()) return;
+  void loadClip("box-box.mp3");
+  void loadClip("weather-radio.mp3");
 }
 let radioEpoch = 0;
 export function stopRadioAudio() {
   radioEpoch++;
-  for (const clip of [boxClip, weatherClip]) if (clip) {
-    try { clip.pause(); clip.currentTime = 0; } catch { /* unavailable */ }
-  }
-  if (radioContext && radioContext.state !== "closed") void radioContext.suspend().catch(() => {});
+  for (const src of radioPlaying) try { src.stop(); src.disconnect(); } catch { /* already stopped */ }
+  radioPlaying.clear();
 }
-function playRadioClip(clip: HTMLAudioElement) {
-  if (!audioForeground()) return;
+function playRadioClip(name: string) {
+  const ctx = wakeClips();
+  if (!ctx) return;
   const epoch = radioEpoch;
-  if (radioContext?.state === "suspended") void radioContext.resume().then(() => {
-    if (!audioForeground() || epoch !== radioEpoch) stopRadioAudio();
-  }).catch(() => {});
-  try {
-    clip.currentTime = 0;
-    void clip.play().then(() => {
-      if (!audioForeground() || epoch !== radioEpoch) clip.pause();
-    }).catch(() => {});
-  } catch { /* unavailable */ }
+  void loadClip(name).then((buf) => {
+    if (!buf || !audioForeground() || epoch !== radioEpoch) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(radioBus(ctx));
+    src.onended = () => { radioPlaying.delete(src); try { src.disconnect(); } catch { /* gone */ } };
+    radioPlaying.add(src);
+    src.start();
+  });
 }
 export function playBoxBox(muted: boolean) {
   if (muted) return;
-  boxClip ??= radioElement("box-box.mp3");
-  playRadioClip(boxClip);
+  playRadioClip("box-box.mp3");
 }
 export function playWeatherRadio() {
-  weatherClip ??= radioElement("weather-radio.mp3");
-  playRadioClip(weatherClip);
+  playRadioClip("weather-radio.mp3");
 }
 
 // Pagehide covers navigation and the iOS back-forward cache; visibilitychange covers lock/app switch.
@@ -668,7 +717,9 @@ function syncAudioLifecycle() {
   const active = audioForeground();
   if (!active) {
     musicEpoch++;
-    if (music) { music.pause(); if (!musicWanted) music.currentTime = 0; }
+    // suspending pauses the theme where it is; it carries on from there when the page is back
+    if (clipCtx && clipCtx.state === "running") void clipCtx.suspend().catch(() => {});
+    if (!musicWanted) killMusic();
     stopRadioAudio();
     clearMediaSession();
   }
