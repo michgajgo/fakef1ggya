@@ -18,6 +18,7 @@ const shared = {
   uRain: { value: 0 },
   uWetTime: { value: 0 },
   uRayRange: { value: 170 },
+  uAnalytic: { value: 1 },
   // The four nearest red rain lights, so a wet road carries their reflection. Four points is a
   // good trade: the player's car and the three closest rivals are the only ones whose light could
   // land in the road under the camera.
@@ -29,6 +30,7 @@ export type WetState = { wet: number; rain: number };
 
 export function setWetReflectionBudget(scale: number) {
   shared.uRayRange.value = 28 + 142 * scale;
+  shared.uAnalytic.value = scale > 0.75 ? 1 : 0;
 }
 
 export function setWetSurface(wetness: number, rain: number, lamps: number): WetState {
@@ -131,6 +133,7 @@ uniform float uWetTime;
 uniform float uRayRange;
 uniform vec3 uTail[4];
 uniform float uTailOn;
+uniform float uAnalytic;
 ${NOISE_GLSL}
 // One-bounce analytic ray tracing against finite light-source proxies. No extra render target.
 float wsTraceEmitter(vec3 origin, vec3 dir, vec3 center, float radius, float rough) {
@@ -158,7 +161,7 @@ vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, vec3 refl, float fil
   float glossy = max(0.0, dot(reflect(-L, surface), viewDir));
   float specular = pow(glossy, mix(64.0, 11.0, rough));
   float traced = 0.0;
-  if (film * rayFade > 0.02) traced = wsTraceEmitter(vWetP, refl, fixture, 0.85, rough);
+  if (uAnalytic > 0.5 && film * rayFade > 0.02) traced = wsTraceEmitter(vWetP, refl, fixture, 0.85, rough);
   // Mix the narrow emitter image into the lobe; don't add the same lamp twice at its peak.
   return vec2(max(0.0, dot(L, surface)), mix(specular, max(specular, 2.6 * traced), rayFade) * film) * attenuation;
 }`,
@@ -248,9 +251,10 @@ if (uTailOn * wsFilm > 0.002 && wsCameraDistance < uRayRange) {
     vec3 H = normalize(L + wsSight);
     float glossy = pow(max(dot(wsSurface, H), 0.0), 90.0);
     float pool = 1.0 / (1.0 + d2 * 0.45);
-    float traced = wsTraceEmitter(vWetP, wsReflect, uTail[i], 0.13, roughnessFactor);
+    float traced = 0.0;
+    if (uAnalytic > 0.5) traced = wsTraceEmitter(vWetP, wsReflect, uTail[i], 0.13, roughnessFactor);
     float falloff = (1.0 - smoothstep(36.0 * 36.0, 52.0 * 52.0, r2)) * wsRayFade;
-    reflectedLight.directSpecular += vec3(1.0, 0.05, 0.02) * max(glossy * pool * 5.0, traced * 2.3)
+    reflectedLight.directSpecular += vec3(1.0, 0.025, 0.01) * max(glossy * pool * 7.0, traced * 3.0)
       * uTailOn * wsFilm * falloff * (0.25 + 0.75 * fresnel);
   }
 }`)
@@ -270,7 +274,7 @@ if (uTailOn * wsFilm > 0.002 && wsCameraDistance < uRayRange) {
   // the water's own unevenness at the metre scale, which a wet road really has, faded out before
   // it can shimmer: the texture's high-frequency relief is exactly what the water hides
   float undFade = 1.0 - smoothstep( 0.01, 0.05, foot );
-  if ( soak * undFade > 0.01 ) {
+  if ( uAnalytic > 0.5 && soak * undFade > 0.01 ) {
     float h0 = wsNoise( wp / 0.9 );
     vec2 g = vec2( wsNoise( wp / 0.9 + vec2( 0.6, 0.0 ) ) - h0, wsNoise( wp / 0.9 + vec2( 0.0, 0.6 ) ) - h0 );
     normal = normalize( normal - mat3( viewMatrix ) * vec3( g.x, 0.0, g.y ) * ( 0.3 * soak * undFade ) );
@@ -278,7 +282,7 @@ if (uTailOn * wsFilm > 0.002 && wsCameraDistance < uRayRange) {
   // raindrop rings: mostly on standing water, faintly on the film, gone once a pixel is wider than a ripple
   float fade = 1.0 - smoothstep( 0.012, 0.035, foot );
   float amount = uRain * ( puddle + 0.4 * ( 1.0 - puddle ) * soak ) * fade;
-  if ( amount > 0.01 ) {
+  if ( amount > 0.025 && (uAnalytic > 0.5 || wsCameraDistance < 18.0) ) {
     vec2 slope = wsRipples( wp, uWetTime ) * amount;
     normal = normalize( normal - mat3( viewMatrix ) * vec3( slope.x, 0.0, slope.y ) );
   }
@@ -291,7 +295,7 @@ if (uTailOn * wsFilm > 0.002 && wsCameraDistance < uRayRange) {
     float foot2 = max( fwidth( gp2.x ), fwidth( gp2.y ) );
     float fade2 = 1.0 - smoothstep( 0.006, 0.03, foot2 );
     float dry2 = clamp( 1.0 - uWet * 1.6, 0.0, 1.0 );
-    if ( fade2 * dry2 > 0.01 ) {
+    if ( uAnalytic > 0.5 && fade2 * dry2 > 0.01 ) {
       vec2 q = gp2 / 0.27;
       float h0 = wsNoise( q );
       vec2 g2 = vec2( wsNoise( q + vec2( 0.65, 0.0 ) ) - h0, wsNoise( q + vec2( 0.0, 0.65 ) ) - h0 );
@@ -301,6 +305,6 @@ if (uTailOn * wsFilm > 0.002 && wsCameraDistance < uRayRange) {
 }`,
       );
   };
-  material.customProgramCacheKey = () => "wet-road-analytic-ray-v6";
+  material.customProgramCacheKey = () => "wet-road-analytic-ray-v7";
   material.needsUpdate = true;
 }
