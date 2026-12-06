@@ -3,6 +3,8 @@
 // An open microphone puts phones and Bluetooth headsets into call mode, which makes all sound
 // thinner and grainier, so by default it only listens for a few seconds after the radio button.
 
+import { audioForeground } from "./audio";
+
 export type VoiceCommand = "box" | "cancel";
 export type VoiceStatus = "unsupported" | "off" | "starting" | "listening" | "denied" | "error";
 export type RadioMode = "push" | "always";
@@ -55,7 +57,7 @@ export class TeamRadio {
 
   start() {
     clearTimeout(this.stopT);
-    if (this.status === "unsupported" || this.want) return;
+    if (!audioForeground() || this.status === "unsupported" || this.want) return;
     this.want = true;
     this.fails = 0;
     audioSession("play-and-record");
@@ -64,7 +66,7 @@ export class TeamRadio {
 
   // push to talk: the microphone stays open for a few seconds, then closes by itself
   listen(ms = 5000) {
-    if (this.status === "unsupported" || this.status === "denied") return;
+    if (!audioForeground() || this.status === "unsupported" || this.status === "denied") return;
     this.start();
     clearTimeout(this.stopT);
     this.stopT = window.setTimeout(() => this.stop(), ms);
@@ -99,6 +101,7 @@ export class TeamRadio {
   private set(s: VoiceStatus) { if (this.status !== s) { this.status = s; this.onStatus?.(s); } }
 
   private open() {
+    if (!this.want || !audioForeground()) return;
     const w = window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec };
     const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!Ctor) return;
@@ -108,8 +111,9 @@ export class TeamRadio {
     r.interimResults = true;
     r.maxAlternatives = 3;
     this.done.clear();
-    r.onstart = () => { this.fails = 0; this.set("listening"); };
+    r.onstart = () => { if (this.rec !== r || !audioForeground()) { try { r.abort(); } catch {} return; } this.fails = 0; this.set("listening"); };
     r.onresult = (e) => {
+      if (this.rec !== r || !audioForeground()) return;
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i];
         const texts: string[] = [];
@@ -131,13 +135,15 @@ export class TeamRadio {
       }
     };
     r.onerror = (e) => {
+      if (this.rec !== r) return;
       if (e.error === "not-allowed" || e.error === "service-not-allowed") { this.want = false; this.set("denied"); }
       else if (e.error !== "no-speech" && e.error !== "aborted") { this.fails++; if (this.fails > 3) { this.want = false; this.set("error"); } }
     };
     // the browser ends a listening session every so often: start again while the race runs
     r.onend = () => {
+      if (this.rec !== r) return;
       this.rec = null;
-      if (!this.want) return;
+      if (!this.want || !audioForeground()) return;
       this.restartT = window.setTimeout(() => { if (this.want) this.open(); }, 250);
     };
     this.rec = r;
@@ -157,6 +163,6 @@ export class TeamRadio {
     const id = ++this.speakT;
     this.onSpeaking?.(true);
     window.setTimeout(() => { if (id === this.speakT) this.onSpeaking?.(false); }, readMs);
-    if (onDone) window.setTimeout(onDone, readMs);
+    if (onDone) window.setTimeout(() => { if (id === this.speakT && audioForeground()) onDone(); }, readMs);
   }
 }

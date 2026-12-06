@@ -6,7 +6,7 @@ import { WEATHER, fmtClock, parseHour, parseWeather, partOfDay, randomStartHour,
 import { Race, type Hud } from "../game/engine";
 import { Vision, type Sensitivity, type VisionState } from "../game/vision";
 import { TeamRadio, type RadioMode, type VoiceStatus } from "../game/voice";
-import { playBoxBox, prepareRadioAudio, startMusic, stopMusic } from "../game/audio";
+import { playBoxBox, prepareRadioAudio, startMusic, stopMusic, stopRadioAudio, onAudioForeground } from "../game/audio";
 import { COMPOUNDS, type Compound } from "../game/tires";
 import { LEVELS, parseLevel, parseRaceLaps, type Level } from "../game/settings";
 import { Room, normalizeCode, validCode, type RoomPlayer, type RoomStatus } from "../lib/multiplayer";
@@ -201,7 +201,18 @@ export default function RacePage() {
       const reply = raceRef.current?.requestPit(cmd === "box") ?? "";
       if (reply) radio.say(reply, mutedRef.current);
     };
-    return () => radio.stop();
+    let resumeListening = false;
+    const unsubscribe = onAudioForeground(active => {
+      if (!active) {
+        resumeListening = radio.status === "listening" || radio.status === "starting";
+        radio.stop();
+        keys.current = {};
+      } else if (resumeListening && radioOnRef.current && radioModeRef.current === "always") {
+        resumeListening = false;
+        radio.start();
+      }
+    });
+    return () => { unsubscribe(); radio.stop(); stopRadioAudio(); };
   }, []);
 
   useEffect(() => {
