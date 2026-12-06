@@ -10,7 +10,7 @@ import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, MicIcon, PracticeResul
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RacePanels() {
   const c = useContext(RaceCtx);
-  const { wheelCode, phoneStatus, phoneReady, reconnectPhone, copyPhoneLink, phoneCopied, LEVELS, WEATHER, allReady, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
+  const { wheelCode, phoneStatus, phoneReady, phoneVerify, approvePhone, reconnectPhone, copyPhoneLink, phoneCopied, LEVELS, WEATHER, allReady, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
   const rainLevel = weather === "rain" ? 1 : weather === "drizzle" ? 0.45 : 0;
   // a finger on any screen button is touch driving: from then on the car accelerates itself
   const touched = (e: TouchEvent) => { e.preventDefault(); touchDrive.current = true; };
@@ -135,7 +135,8 @@ export function RacePanels() {
       {control === "phone" && (phase === "racing" || phase === "lights") && phoneStatus !== "online" && (
         <div className="lg-chip absolute z-20 left-1/2 top-1/3 w-[min(90vw,360px)] -translate-x-1/2 space-y-2 p-3 text-center text-sm">
           <b className="text-amber-300">핸들 연결 끊김 · 자동 감속 중</b>
-          <input readOnly value={wheelCode} aria-label="재연결 코드" onFocus={e => e.target.select()} className="w-full rounded bg-black p-2 text-xs font-mono" />
+          <input readOnly value={wheelCode} aria-label="재연결 코드" onFocus={e => e.target.select()} className="w-full rounded bg-black p-2 text-center text-2xl tracking-[.25em] font-mono" />
+          {phoneVerify && <div className="space-y-1"><p>휴대폰 확인 번호와 같은지 확인: <b>{phoneVerify}</b></p><button onClick={approvePhone} className="lg-btn lg-cta px-3 py-2">연결 허용</button></div>}
           <div className="flex justify-center gap-2"><button onClick={reconnectPhone} className="lg-btn px-3 py-2">새 코드</button><button onClick={copyPhoneLink} className="lg-btn px-3 py-2">링크 복사</button><button onClick={() => setControl("keyboard")} className="lg-btn px-3 py-2">터치 전환</button></div>
         </div>
       )}
@@ -271,8 +272,9 @@ export function RacePanels() {
                 {control === "phone" ? (
                   <div className="space-y-3 rounded bg-black/40 p-4 text-sm">
                     <b className={phoneStatus === "online" ? "text-green-400" : "text-amber-300"}>{phoneStatus === "online" ? (phoneReady ? "핸들 연결 및 자이로 보정 완료" : "핸들 연결됨 · 휴대폰에서 자이로 활성화") : phoneStatus === "offline" ? "연결 실패 · 새 코드 생성" : "스마트폰 연결 대기 중"}</b>
-                    <p>인터넷에 연결한 휴대폰에서 게임의 ‘이 기기를 스마트폰 핸들로 사용’을 선택하고 코드를 입력하세요. 또는 아래 연결 링크를 휴대폰에서 여세요.</p>
-                    <input readOnly value={wheelCode} aria-label="스마트폰 핸들 연결 코드" onFocus={e => e.target.select()} className="w-full rounded bg-black/60 p-2 font-mono text-xs" />
+                    <p>인터넷에 연결한 휴대폰에서 게임의 ‘이 기기를 스마트폰 핸들로 사용’을 선택하고 6자리 코드를 입력하세요. 휴대폰 확인 번호와 일치하면 연결 허용을 누르세요. 또는 아래 연결 링크를 휴대폰에서 여세요.</p>
+                    <input readOnly value={wheelCode} aria-label="스마트폰 핸들 연결 코드" onFocus={e => e.target.select()} className="w-full rounded bg-black/60 p-2 text-center font-mono text-3xl tracking-[.25em]" />
+                    {phoneVerify && phoneStatus !== "online" && <div className="rounded border border-green-400/40 p-3 text-center"><p>휴대폰에 표시된 확인 번호와 일치하나요?</p><div className="my-2 font-mono text-2xl tracking-[.2em] text-green-300">{phoneVerify}</div><button onClick={approvePhone} className="lg-btn lg-cta px-4 py-2">연결 허용</button></div>}
                     <div className="flex flex-wrap gap-2"><button onClick={copyPhoneLink} className="lg-btn px-3 py-2">{phoneCopied ? "복사 완료" : "연결 링크 복사"}</button><button onClick={reconnectPhone} className="lg-btn px-3 py-2">새 코드</button></div>
                     <p className="text-xs text-[#aab2c3]">휴대폰에서 자이로 센서를 켜고 가로로 잡으세요. 기기 자체를 좌우로 돌리면 조향됩니다. 연결 또는 센서 신호가 끊기면 자동 감속합니다.</p>
                   </div>

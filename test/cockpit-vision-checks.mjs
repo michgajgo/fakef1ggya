@@ -125,7 +125,7 @@ const entry = read("../src/main.tsx");
 assert.ok(phoneWheel.includes("iceServers: []") && phoneWheel.includes('a[7] !== "host"'), "direct fast path uses local candidates");
 assert.ok(phoneWheel.includes("queueQoSZero: false") && phoneWheel.includes("relayBusy") && phoneWheel.includes("1000/30"), "encrypted relay fallback with bounded newest-only sends");
 assert.ok(phoneWheel.includes("offset-this.clockOffset>250") && phoneWheel.includes("p.seq<=this.received"), "reject delayed and replayed controller input");
-assert.ok(phoneWheel.includes("AES-GCM") && phoneWheel.includes("SHA-256"), "pairing protected by random invitation secret");
+assert.ok(phoneWheel.includes("AES-GCM") && phoneWheel.includes("ECDH") && phoneWheel.includes("HKDF") && phoneWheel.includes("if(!this.approved)return"), "ephemeral key and explicit verification protect short-code pairing");
 assert.ok(phoneWheel.includes("ordered: false, maxRetransmits: 0") && phoneWheel.includes("ch.bufferedAmount < 2048"), "avoid stale input backlog");
 assert.ok(phoneWheel.includes("now - this.lastPacket < 250") && racePage.includes("r.input.brake = 0.55"), "stale controller cuts throttle and slows car");
 assert.ok(racePage.includes('control === "phone"') && racePage.includes("visionRef.current?.stop(); visionRef.current = null;"), "phone mode disables camera tracking");
@@ -141,3 +141,7 @@ console.log("cross-network wheel, quiet rain, and adaptive race performance chec
 
 assert.ok(model.includes("shadow.visible = false") && !model.includes("contactShadowTexture"), "vehicle contact shadows are not rendered");
 assert.ok(!engine.includes("setShadowSize(") && !engine.includes("shadowHz"), "no adaptive shadow allocation or update scheduler");
+
+assert.ok(phoneWheel.includes('slice(0, 6)') && phonePage.includes("maxLength={6}") && phonePage.includes('inputMode="numeric"'), "six digit pairing code");
+assert.ok(phoneWheel.includes("for(const url of brokers)") && phoneWheel.includes("this.subscribed") && phoneWheel.includes("api.sondahub.com/mqtt"), "parallel discovery with a port-443 relay option");
+assert.ok(racePage.includes("phoneRef.current?.approve()") && phonePage.includes("p.onVerify = setVerify"), "explicit matching verification on the two screens");
