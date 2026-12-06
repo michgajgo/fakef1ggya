@@ -783,7 +783,10 @@ export class Race {
       this.lines = this.opts.perf ? Math.min(this.lineCap, 1000) : this.lineCap;
     }
     this.lines = Math.min(this.lines, this.lineCap);
-    const ratio = Math.min(dpr, this.lines / h);
+    // Respect GPU texture limits and UHD pixel budget while preserving adaptive native refresh.
+    const maxTexture = this.renderer.capabilities.maxTextureSize;
+    const maxPixels = this.touchDisplay ? 3_686_400 : 8_294_400;
+    const ratio = Math.min(dpr, this.lines / h, maxTexture / w, maxTexture / h, Math.sqrt(maxPixels / (w * h)));
     const size = this.renderer.getSize(this.tmpSize);
     if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio) {
       this.renderer.setDrawingBufferSize(w, h, ratio);
@@ -1563,7 +1566,11 @@ export class Race {
     // tyres share their grip between braking and cornering: a hard stop mid-corner washes wide a
     // little. Only real braking pressure takes front grip away now, so a light trail of brake
     // through the apex keeps the nose planted instead of pushing the car wide.
-    const longUse = Math.min(1, (c.brake * brakeLimit(c.v)) / Math.max(1, brakeLimit(c.v) * 1.45));
+    // Combined-slip approximation: the available longitudinal/lateral grip changes with tyre
+    // temperature, wear and wetness. Retain the existing brake assist and bounded response.
+    const brakeDemand = c.brake / Math.max(0.55, Math.min(1.35, gripMul));
+    const driveDemand = c.throttle * (1 - Math.min(1, Math.max(0, c.v) / 90));
+    const longUse = Math.min(0.92, Math.hypot(brakeDemand / 1.45, driveDemand * 0.22));
     // Tyre load sensitivity: the outside tyre carries more load than it can use, so the pair loses
     // a few per cent of total grip at the limit. It is what makes a corner feel like it has an
     // edge instead of a hard switch, and it is deliberately small enough not to change lap pace.
@@ -1573,7 +1580,7 @@ export class Race {
     this.slip = 0;
     if (Math.abs(kCmd) > kGrip && c.v > 0) {
       kAct = Math.sign(kCmd) * kGrip;
-      this.slip = Math.min(1, (Math.abs(kCmd) - kGrip) / kGrip);
+      this.slip = Math.min(1, (Math.abs(kCmd) - kGrip) / Math.max(1e-6, kGrip));
       // asking for more than the tyres have slides the car a little instead of scrubbing it to
       // a halt: the old 6 m/s² penalty made a slightly wide corner feel like hitting the brakes
       c.v -= this.slip * 3.2 * dt;
