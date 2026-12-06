@@ -276,7 +276,7 @@ export function RacePanels() {
                     <input readOnly value={wheelCode} aria-label="스마트폰 핸들 연결 코드" onFocus={e => e.target.select()} className="w-full rounded bg-black/60 p-2 text-center font-mono text-3xl tracking-[.25em]" />
                     {phoneVerify && phoneStatus !== "online" && <div className="rounded border border-green-400/40 p-3 text-center"><p>휴대폰에 표시된 확인 번호와 일치하나요?</p><div className="my-2 font-mono text-2xl tracking-[.2em] text-green-300">{phoneVerify}</div><button onClick={approvePhone} className="lg-btn lg-cta px-4 py-2">연결 허용</button></div>}
                     <div className="flex flex-wrap gap-2"><button onClick={copyPhoneLink} className="lg-btn px-3 py-2">{phoneCopied ? "복사 완료" : "연결 링크 복사"}</button><button onClick={reconnectPhone} className="lg-btn px-3 py-2">새 코드</button></div>
-                    <p className="text-xs text-[#aab2c3]">휴대폰에서 자이로 센서를 켜고 가로로 잡으세요. 기기 자체를 좌우로 돌리면 조향됩니다. 연결 또는 센서 신호가 끊기면 자동 감속합니다.</p>
+                    <p className="text-xs text-[#aab2c3]">휴대폰에서 자이로 센서를 켜고 가로로 잡으세요. 기기 자체를 좌우로 돌리면 조향됩니다. 자동 가속·감속을 지원하며 브레이크가 우선합니다. 지원 휴대폰에서는 충돌 진동이 전달됩니다. 연결 또는 센서 신호가 끊기면 자동 감속합니다.</p>
                   </div>
                 ) : control === "keyboard" ? (
                   <div className="rounded bg-black/40 p-4 text-sm leading-[1.8] text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
