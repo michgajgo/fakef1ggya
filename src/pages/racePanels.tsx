@@ -271,7 +271,7 @@ export function RacePanels() {
                 {control === "phone" ? (
                   <div className="space-y-3 rounded bg-black/40 p-4 text-sm">
                     <b className={phoneStatus === "online" ? "text-green-400" : "text-amber-300"}>{phoneStatus === "online" ? (phoneReady ? "핸들 연결 및 자이로 보정 완료" : "핸들 연결됨 · 휴대폰에서 자이로 활성화") : phoneStatus === "offline" ? "연결 실패 · 새 코드 생성" : "스마트폰 연결 대기 중"}</b>
-                    <p>같은 Wi-Fi에 연결한 휴대폰에서 게임의 ‘이 기기를 스마트폰 핸들로 사용’을 선택하고 코드를 입력하세요. 또는 아래 연결 링크를 휴대폰에서 여세요.</p>
+                    <p>인터넷에 연결한 휴대폰에서 게임의 ‘이 기기를 스마트폰 핸들로 사용’을 선택하고 코드를 입력하세요. 또는 아래 연결 링크를 휴대폰에서 여세요.</p>
                     <input readOnly value={wheelCode} aria-label="스마트폰 핸들 연결 코드" onFocus={e => e.target.select()} className="w-full rounded bg-black/60 p-2 font-mono text-xs" />
                     <div className="flex flex-wrap gap-2"><button onClick={copyPhoneLink} className="lg-btn px-3 py-2">{phoneCopied ? "복사 완료" : "연결 링크 복사"}</button><button onClick={reconnectPhone} className="lg-btn px-3 py-2">새 코드</button></div>
                     <p className="text-xs text-[#aab2c3]">휴대폰에서 자이로 센서를 켜고 가로로 잡으세요. 기기 자체를 좌우로 돌리면 조향됩니다. 연결 또는 센서 신호가 끊기면 자동 감속합니다.</p>
