@@ -562,9 +562,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const asphalt = keep(T.asphaltTexture());
   const asphaltN = keep(T.asphaltNormalTexture());
   const asphaltR = keep(T.asphaltRoughTexture());
+  // Sharper oblique road textures at the low cockpit eye; no additional shader pass.
+  const roadAnisotropy = matchMedia("(pointer: coarse)").matches ? 4 : 8;
+  for (const tex of [asphalt, asphaltN, asphaltR]) tex.anisotropy = roadAnisotropy;
   // a roughness map so the sheen of the sun moves across polished and coarse patches instead of
   // sitting flat on the whole road, and a little more relief from the stone normal map
-  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.26, 0.26), roughnessMap: asphaltR, vertexColors: true, roughness: 0.93, metalness: 0.03, color: 0xadb3bb })), 2);
+  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.31, 0.31), roughnessMap: asphaltR, vertexColors: true, roughness: 0.93, metalness: 0.03, color: 0xadb3bb })), 2);
   // the tarmac itself gets wet per pixel: water in the pores, a film, standing water in the hollows
   // with raindrop rings on it, so the sheen of the sky and the floods reflects off real puddles
   applyWetRoad(roadMat as THREE.MeshStandardMaterial);
@@ -581,7 +584,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         const sample = k % n;
         const x = track.px[sample] + track.nx[sample] * d, z = track.pz[sample] + track.nz[sample] * d;
         const patches = 0.036 * Math.sin(x * 0.072 + z * 0.051) * Math.cos(z * 0.086)
-          + 0.024 * Math.sin(x * 0.23 - z * 0.13);
+          + 0.024 * Math.sin(x * 0.23 - z * 0.13)
+          + 0.013 * Math.sin(x * 0.43 + z * 0.19) * Math.cos(z * 0.29);
         const polish = (0.16 + 0.19 * corner) * Math.exp(-(off * off) / (4.6 + corner));
         const value = 0.97 + patches - polish;
         return [value, value * 0.985, value * 0.97];
@@ -741,6 +745,9 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         tile, [blk, blk, blk, blk]);
       addQuad(kerb, P(i, crest, crown), P(i + 1, crest, crown), P(i, back, 0.032), P(i + 1, back, 0.032),
         tile, [blk, blk, blk, blk]);
+      // A low outer face gives the raised kerb a solid edge rather than a floating ribbon.
+      const edge = blk.map(v => v * 0.68);
+      addQuad(kerb, P(i, back, 0.032), P(i + 1, back, 0.032), P(i, back, -0.015), P(i + 1, back, -0.015), tile, [edge,edge,edge,edge]);
     }
   }
   toMesh(kerb, kerbMat);
