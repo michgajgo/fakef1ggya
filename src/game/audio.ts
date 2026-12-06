@@ -86,7 +86,7 @@ function watchContext(ctx: AudioContext) {
 // WebKit updates state before dispatching statechange. An incoming radio cue in
 // that interval must not open a second output or resume the interrupted one.
 function mayStartOutput() {
-  if (!mayPlay()) return false;
+  if (!mayPlay() || systemInterrupted()) return false;
   const interrupted = (c: AudioContext) => String(c.state) === "interrupted" || (played.has(c) && c.state === "suspended");
   if ((clipCtx && interrupted(clipCtx)) || Array.from(engines).some(e => interrupted(e.ctx))) {
     if (!micSwitching()) setSoundPaused(true, false);
@@ -104,9 +104,7 @@ function scheduleMicRecovery() {
     for (const engine of engines) engine.recoverMicOutput();
     const ctx = clipCtx;
     if (ctx && ctx.state !== "running" && ctx.state !== "closed")
-      void ctx.resume().then(() => { if (!mayPlay() || epoch !== micEpoch) {
-        if (!mayPlay()) void ctx.suspend().catch(() => {});
-      } }).catch(() => {});
+      void ctx.resume().then(() => { if (!mayPlay()) void ctx.suspend().catch(() => {}); }).catch(() => {});
   }, delay);
 }
 export function beginRaceAudioIntent() {
