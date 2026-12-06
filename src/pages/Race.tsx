@@ -13,6 +13,7 @@ import { Room, normalizeCode, validCode, type RoomPlayer, type RoomStatus } from
 import { VOICE_TEST0, speakTime, type VoiceTest } from "./raceHud";
 import { RaceCtx } from "./raceCtx";
 import { RaceView } from "./raceView";
+import { PhoneWheel, makeWheelCode, wheelLink, type WheelStatus } from "../lib/phoneWheel";
 
 type CamStatus = "off" | "loading" | "on" | "error";
 // the short check before the lights: radio first, then grip calibration
@@ -50,7 +51,22 @@ export default function RacePage() {
   const [engineer, setEngineer] = useState("");
   const [diff, setDiff] = useState<Level>(parseLevel(sp.get("diff")));
   const [tire, setTireState] = useState<Compound>((COMPOUNDS as string[]).includes(sp.get("tire") ?? "") ? (sp.get("tire") as Compound) : "medium");
-  const [control, setControl] = useState<"camera" | "keyboard">(sp.get("control") === "keyboard" ? "keyboard" : "camera");
+  const [control, setControl] = useState<"camera" | "keyboard" | "phone">(sp.get("control") === "phone" ? "phone" : sp.get("control") === "keyboard" ? "keyboard" : "camera");
+  const [wheelCode, setWheelCode] = useState("");
+  const [phoneStatus, setPhoneStatus] = useState<WheelStatus>("offline");
+  const phoneRef = useRef<PhoneWheel | null>(null);
+  const [phoneVersion, setPhoneVersion] = useState(0);
+  const [phoneCopied, setPhoneCopied] = useState(false);
+  useEffect(() => {
+    if (control !== "phone") { setPhoneStatus("offline"); setWheelCode(""); return; }
+    const code = makeWheelCode();
+    const peer = new PhoneWheel(code, true);
+    phoneRef.current = peer; setWheelCode(code); setPhoneStatus(peer.status); setPhoneCopied(false);
+    peer.onStatus = setPhoneStatus;
+    return () => { peer.close(); if (phoneRef.current === peer) phoneRef.current = null; };
+  }, [control, phoneVersion]);
+  function reconnectPhone() { setPhoneVersion(v => v + 1); }
+  async function copyPhoneLink() { try { await navigator.clipboard.writeText(wheelLink(wheelCode)); setPhoneCopied(true); } catch { setPhoneCopied(false); } }
   const [sens, setSens] = useState<Sensitivity>("normal");
   // guest room: ?room=ABC123 puts everyone with that code on this track
   const roomCode = normalizeCode(sp.get("room"));
@@ -248,6 +264,8 @@ export default function RacePage() {
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     let revHold = 0;
+    let remotePeer: PhoneWheel | null = null;
+    let remotePit = 0, remoteCamera = 0, remoteReset = 0;
     // A plugged-in or paired gamepad drives the same inputs as the keyboard: left stick steers,
     // RT / A accelerates, LT / B brakes, Y opens DRS, LB asks for the pits, X changes the view.
     const padPrev = { pit: false, camera: false, reset: false };
@@ -301,6 +319,28 @@ export default function RacePage() {
       last = now;
       const r = raceRef.current;
       if (!r || !audioForeground()) return;
+      if (control === "phone") {
+        const peer = phoneRef.current;
+        if (peer !== remotePeer) { remotePeer = peer; remotePit = remoteCamera = remoteReset = 0; revHold = 0; }
+        const p = peer?.read(now);
+        if (!p) {
+          r.input.steer = 0; r.input.throttle = 0; r.input.brake = 0.55;
+          r.input.auto = r.input.reverse = r.input.drs = false; revHold = 0;
+          return;
+        }
+        r.input.steer = p.steer;
+        r.input.throttle = p.brake > 0 ? 0 : p.throttle;
+        r.input.brake = p.brake;
+        r.input.auto = false;
+        revHold = p.brake > 0.5 && p.throttle < 0.05 && (r.playerSpeed < 0.4 || revHold > 0.45) ? revHold + dt : 0;
+        r.input.reverse = revHold > 0.45;
+        r.input.drs = p.drs && p.brake === 0;
+        if (p.pit > remotePit) { const reply = r.requestPit(); if (reply && radioOnRef.current) radioRef.current?.say(reply, mutedRef.current); }
+        if (p.camera > remoteCamera) r.toggleCamera();
+        if (p.reset > remoteReset) r.resetCar();
+        remotePit = p.pit; remoteCamera = p.camera; remoteReset = p.reset;
+        return;
+      }
       const k = keys.current;
       const left = k.ArrowLeft || k.KeyA, right = k.ArrowRight || k.KeyD;
       const gas = k.ArrowUp || k.KeyW, brk = k.ArrowDown || k.KeyS || k.Space;
@@ -475,7 +515,7 @@ export default function RacePage() {
 
   // Microphone -> camera -> calibrated grip -> start. Keyboard bypasses camera only.
   async function go() {
-    if (check || raceRef.current?.phase !== "grid") return;
+    if (check || raceRef.current?.phase !== "grid" || (control === "phone" && phoneStatus !== "online")) return;
     raceRef.current?.enableAudio();
     prepareRadioAudio();
     if (voiceCheck) { setCheck("voice"); return; }
@@ -645,6 +685,7 @@ export default function RacePage() {
 
   function toggleReady() {
     const next = !myReady;
+    if (next && control === "phone" && phoneStatus !== "online") return;
     if (next) {
       raceRef.current?.enableAudio(); // this click is the one that unlocks race sound
       if (control === "camera" && cam !== "on") void startCamera();
@@ -707,7 +748,7 @@ export default function RacePage() {
   }, []);
   const uiScale = vp.w ? Math.max(0.72, Math.min(1, vp.w / 1700, vp.h / 1000)) : 1;
 
-  const view = { COMPOUNDS, LEVELS, WEATHER, allReady, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, mist, setMistLevel, setRainLevel, vis, visionRef, voiceCheck, voiceTest, vp, weather };
+  const view = { wheelCode, phoneStatus, reconnectPhone, copyPhoneLink, phoneCopied, COMPOUNDS, LEVELS, WEATHER, allReady, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, mist, setMistLevel, setRainLevel, vis, visionRef, voiceCheck, voiceTest, vp, weather };
   return (
     <RaceCtx.Provider value={view}>
       <RaceView />
