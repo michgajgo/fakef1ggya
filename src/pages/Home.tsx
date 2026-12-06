@@ -58,7 +58,7 @@ export default function Home() {
   const [grid, setGrid] = useState(11);
   const [diff, setDiff] = useState(2);
   const [tire, setTire] = useState<Compound>("medium");
-  const [control, setControl] = useState<"camera" | "keyboard">("camera");
+  const [control, setControl] = useState<"camera" | "keyboard" | "phone">("camera");
   // the intro theme can be switched off (and back on) from the home screen; the choice is remembered
   const [sound, setSound] = useState(() => musicOn());
   useEffect(() => { if (musicOn()) startMusic(); return observeSound(() => setSound(musicOn())); }, []);
@@ -295,7 +295,8 @@ export default function Home() {
             <Seg label="출발 타이어" value={tire} options={COMPOUNDS.map((c) => [c, TIRES[c].name] as [Compound, string])} onChange={setTire} />
             <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>{TIRES[tire].note}. 레이스 중 피트에서 바꿀 수 있어요.</p>
           </div>
-          <Seg label="조작" value={control} options={[["camera", "카메라 (손)"], ["keyboard", "키보드 · 터치"]]} onChange={setControl} />
+          <Seg label="조작" value={control} options={[["camera", "카메라 (손)"], ["keyboard", "키보드 · 터치"], ["phone", "스마트폰 핸들"]]} onChange={setControl} />
+          <Link to="/controller" onClick={() => stopMusic(0)} className="lg-btn block px-3 py-2 text-center text-sm">이 기기를 스마트폰 핸들로 사용</Link>
           <div>
             <Seg label="화질 · 프레임" value={perf ? "perf" : "auto"} options={[["auto", "고화질 (자동)"], ["perf", "프레임 우선"]]} onChange={(v) => setPerf(v === "perf")} />
             <p className="mt-1.5 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>

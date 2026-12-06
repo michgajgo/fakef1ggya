@@ -10,7 +10,7 @@ import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, MicIcon, PracticeResul
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RacePanels() {
   const c = useContext(RaceCtx);
-  const { LEVELS, WEATHER, allReady, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
+  const { wheelCode, phoneStatus, reconnectPhone, copyPhoneLink, phoneCopied, LEVELS, WEATHER, allReady, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
   const rainLevel = weather === "rain" ? 1 : weather === "drizzle" ? 0.45 : 0;
   // a finger on any screen button is touch driving: from then on the car accelerates itself
   const touched = (e: TouchEvent) => { e.preventDefault(); touchDrive.current = true; };
@@ -132,6 +132,13 @@ export function RacePanels() {
         </div>
       )}
 
+      {control === "phone" && (phase === "racing" || phase === "lights") && phoneStatus !== "online" && (
+        <div className="lg-chip absolute z-20 left-1/2 top-1/3 w-[min(90vw,360px)] -translate-x-1/2 space-y-2 p-3 text-center text-sm">
+          <b className="text-amber-300">핸들 연결 끊김 · 자동 감속 중</b>
+          <input readOnly value={wheelCode} aria-label="재연결 코드" onFocus={e => e.target.select()} className="w-full rounded bg-black p-2 text-xs font-mono" />
+          <div className="flex justify-center gap-2"><button onClick={reconnectPhone} className="lg-btn px-3 py-2">새 코드</button><button onClick={copyPhoneLink} className="lg-btn px-3 py-2">링크 복사</button><button onClick={() => setControl("keyboard")} className="lg-btn px-3 py-2">터치 전환</button></div>
+        </div>
+      )}
       {/* camera feed */}
       {camReady && visionRef.current && (
         <div className="absolute right-2 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] w-[136px] max-sm:bottom-auto max-sm:top-[3.75rem] md:w-[216px] [@media(max-height:640px)]:w-[152px]">
@@ -253,14 +260,22 @@ export function RacePanels() {
               {/* left: camera check or keyboard help */}
               <div>
                 <div className="mb-2 flex overflow-hidden rounded border border-white/10 text-sm">
-                  {(["camera", "keyboard"] as const).map((c) => (
+                  {(["camera", "keyboard", "phone"] as const).map((c) => (
                     <button key={c} type="button" onClick={() => setControl(c)} aria-pressed={control === c}
                       className={`flex-1 px-3 py-2 ${control === c ? "bg-white font-semibold text-[#0d0f14]" : "text-[#c8cfdc] hover:bg-white/5"}`}>
-                      {c === "camera" ? "카메라 (손·몸)" : "키보드 · 터치"}
+                      {c === "camera" ? "카메라 (손·몸)" : c === "phone" ? "스마트폰 핸들" : "키보드 · 터치"}
                     </button>
                   ))}
                 </div>
-                {control === "keyboard" ? (
+                {control === "phone" ? (
+                  <div className="space-y-3 rounded bg-black/40 p-4 text-sm">
+                    <b className={phoneStatus === "online" ? "text-green-400" : "text-amber-300"}>{phoneStatus === "online" ? "핸들 연결 완료" : phoneStatus === "offline" ? "연결 실패 · 새 코드 생성" : "스마트폰 연결 대기 중"}</b>
+                    <p>같은 Wi-Fi에 연결한 휴대폰에서 게임의 ‘이 기기를 스마트폰 핸들로 사용’을 선택하고 코드를 입력하세요. 또는 아래 연결 링크를 휴대폰에서 여세요.</p>
+                    <input readOnly value={wheelCode} aria-label="스마트폰 핸들 연결 코드" onFocus={e => e.target.select()} className="w-full rounded bg-black/60 p-2 font-mono text-xs" />
+                    <div className="flex flex-wrap gap-2"><button onClick={copyPhoneLink} className="lg-btn px-3 py-2">{phoneCopied ? "복사 완료" : "연결 링크 복사"}</button><button onClick={reconnectPhone} className="lg-btn px-3 py-2">새 코드</button></div>
+                    <p className="text-xs text-[#aab2c3]">카메라 없이 직접 조향·가속·제동. 연결이 끊기면 자동 감속합니다.</p>
+                  </div>
+                ) : control === "keyboard" ? (
                   <div className="rounded bg-black/40 p-4 text-sm leading-[1.8] text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
                     <div><b className="text-white">← →</b> 조향 · <b className="text-white">↑</b> 가속 · <b className="text-white">↓ / 스페이스</b> 브레이크 (멈춘 뒤 계속 누르면 후진)</div>
                     <div><b className="text-white">P</b> 피트 인 · <b className="text-white">V</b> 무전 · <b className="text-white">D</b> DRS · <b className="text-white">C</b> 시점 · <b className="text-white">R</b> 트랙 복귀 · <b className="text-white">M</b> 소리</div>
@@ -380,7 +395,7 @@ export function RacePanels() {
                 <div className="mt-auto flex flex-col items-stretch gap-2 pt-2">
                   {inRoom ? (
                     <>
-                      <button onClick={toggleReady} disabled={allReady}
+                      <button onClick={toggleReady} disabled={allReady || (control === "phone" && phoneStatus !== "online" && !myReady)}
                         className={`lg-btn px-6 py-3 font-display text-lg font-bold ${myReady ? "" : "lg-cta"}`}>
                         {allReady ? (countdown > 0 ? `출발까지 ${countdown.toFixed(1)}` : "출발!") : myReady ? "준비 취소" : "준비"}
                       </button>
@@ -389,7 +404,7 @@ export function RacePanels() {
                       </p>
                     </>
                   ) : (
-                    <button onClick={go} disabled={control === "camera" && cam === "loading"} className="lg-btn lg-cta px-6 py-3 font-display text-lg font-bold disabled:cursor-wait">
+                    <button onClick={go} disabled={(control === "camera" && cam === "loading") || (control === "phone" && phoneStatus !== "online")} className="lg-btn lg-cta px-6 py-3 font-display text-lg font-bold disabled:cursor-wait">
                       {control === "camera" ? (cam === "loading" ? "카메라 준비 중…" : voiceCheck ? "마이크 시험하고 출발" : "자세 확인하고 출발") : voiceCheck ? "무전 시험하고 출발" : tt ? "타임 트라이얼 시작" : practice ? "연습 시작" : "출발 신호 받기"}
                     </button>
                   )}
@@ -433,7 +448,7 @@ export function RacePanels() {
       )}
 
       {/* touch controls */}
-      {phase === "racing" && !camReady && (
+      {phase === "racing" && control !== "phone" && !camReady && (
         <div className="absolute inset-x-0 bottom-32 flex items-end justify-between pl-[max(4px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))] pointer-events-none [@media(max-height:640px)]:bottom-6">
           <div className="pointer-events-auto flex gap-2 touch-none">
             {([["ArrowLeft", "◀", "왼쪽"], ["ArrowRight", "▶", "오른쪽"]] as const).map(([code, label, aria]) => (

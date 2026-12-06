@@ -116,3 +116,16 @@ assert.ok(engine.includes("if (!audioForeground()) { this.last = this.previousRa
 assert.ok(voice.includes("if (!this.want || !audioForeground()) return;"), "background mic cannot reopen itself");
 assert.ok(racePage.includes("onAudioForeground(active =>") && racePage.includes("radio.stop();\n        keys.current = {};"), "race stops mic and held controls on lock");
 console.log("foreground-only iPad audio lifecycle regression checks passed");
+
+// Phone wheel: source guards for transport, camera isolation and stale input.
+const phoneWheel = read("../src/lib/phoneWheel.ts");
+const phonePage = read("../src/pages/Controller.tsx");
+const entry = read("../src/main.tsx");
+assert.ok(phoneWheel.includes("iceServers: []") && phoneWheel.includes('a[7] !== "host"'), "no STUN/TURN or relay candidates");
+assert.ok(phoneWheel.includes("AES-GCM") && phoneWheel.includes("SHA-256"), "pairing protected by random invitation secret");
+assert.ok(phoneWheel.includes("ordered: false, maxRetransmits: 0") && phoneWheel.includes("ch.bufferedAmount < 2048"), "avoid stale input backlog");
+assert.ok(phoneWheel.includes("now - this.lastPacket < 250") && racePage.includes("r.input.brake = 0.55"), "stale controller cuts throttle and slows car");
+assert.ok(racePage.includes('control === "phone"') && racePage.includes("visionRef.current?.stop(); visionRef.current = null;"), "phone mode disables camera tracking");
+assert.ok(phonePage.includes("1000 / 60") && phonePage.includes("onPointerCancel") && phonePage.includes("pagehide"), "bounded input cadence and release on cancel/exit");
+assert.ok(!phonePage.includes("getUserMedia") && !phonePage.includes("startMusic") && entry.includes("controller"), "controller does not request media or launch music");
+console.log("phone wheel local transport and fail-safe source checks passed");
