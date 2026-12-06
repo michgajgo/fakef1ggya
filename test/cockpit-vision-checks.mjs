@@ -60,3 +60,17 @@ assert.ok(tires.includes("tireTempGrip") && engine.includes("tireTempGrip(c.temp
 assert.ok(audio.includes("createPanner()") && audio.includes("placeRivals("), "rivals are placed in 3D around the driver");
 assert.ok(engine.includes("this.audio.placeRivals("), "the engine feeds the panners every frame");
 console.log("visor, clouds, temperature and spatial audio checks passed");
+
+// Black-frame regression guards: the mirror must never clear the already drawn main image.
+assert.ok(engine.includes('private postOn = !this.touchDisplay'), 'mobile uses direct framebuffer rendering');
+assert.ok(engine.includes('this.postOn = this.postOn && supportsHdr'), 'HDR post requires supported render targets');
+const mirror = engine.slice(engine.indexOf('private renderMirror('), engine.indexOf('private render(dt: number)'));
+assert.ok(mirror.includes('r.autoClear = false;') && mirror.includes('r.autoClear = autoClear;'), 'mirror overlay preserves the main framebuffer');
+assert.ok(mirror.includes('finally {') && mirror.includes('r.setScissor(0, 0, W, H);'), 'mirror restores full viewport/scissor');
+assert.ok(engine.includes('if (!this.post || !this.postOn) this.renderer.render(this.scene, cam);'), 'direct draw remains available after post failure');
+assert.ok(engine.includes('webglcontextrestored') && engine.includes('isContextLost()'), 'context recovery guards');
+assert.ok(engine.includes('size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio'), 'unchanged canvas buffers are not reset');
+assert.ok(visor.includes('if (!visible) {') && visor.includes('this.canvas.style.visibility = "hidden"'), 'visor hidden outside dashboard');
+assert.ok(visor.includes('matchMedia("(pointer: coarse)").matches) this.fallback2d()'), 'mobile visor avoids second GPU context');
+assert.ok(visor.includes('if (this.disposed) return;'), 'async visor setup cannot revive a disposed race');
+console.log('mobile black-frame and graphics lifecycle checks passed');
