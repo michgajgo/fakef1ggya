@@ -40,7 +40,8 @@ let paused = false;
 let masterVolume = 1;
 try { paused = localStorage.getItem(PREF) === "1" || sessionStorage.getItem("airgrid.audioHeld") === "1"; } catch { /* restricted storage */ }
 try {
-  const savedVol = Number(localStorage.getItem(VOLUME_PREF));
+  const rawVolume = localStorage.getItem(VOLUME_PREF);
+  const savedVol = rawVolume === null || rawVolume.trim() === "" ? NaN : Number(rawVolume);
   if (Number.isFinite(savedVol)) masterVolume = Math.max(0, Math.min(1, savedVol));
 } catch { /* restricted storage */ }
 export const soundPaused = () => paused;

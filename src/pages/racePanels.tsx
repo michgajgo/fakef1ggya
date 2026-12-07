@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState, type PointerEvent } from "react";
 import { RaceCtx } from "./raceCtx";
+import { TrialReplay } from "./TrialReplay";
 import CameraView from "../components/CameraView";
 import { CAM_NAMES, PART_NAMES, fmtTime, type CamMode } from "../game/engine";
 import { TEAMS } from "../game/circuits";
@@ -12,7 +13,10 @@ type TouchKey = "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RacePanels() {
   const c = useContext(RaceCtx);
-  const { wheelCode, phoneStatus, phoneReady, phoneVerify, approvePhone, reconnectPhone, copyPhoneLink, phoneCopied, LEVELS, WEATHER, allReady, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, hud, inRoom, keys, laps, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
+  const [replayOpen, setReplayOpen] = useState(false);
+  const { wheelCode, phoneStatus, phoneReady, phoneVerify, approvePhone, reconnectPhone, copyPhoneLink, phoneCopied, LEVELS, WEATHER, allReady, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, hud, inRoom, keys, laps, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
+  const replayRace = tt && phase === "finished" ? raceRef.current : null;
+  const replayTrace = replayRace?.getTrialBest();
   const rainLevel = weather === "rain" ? 1 : weather === "drizzle" ? 0.45 : 0;
   // Track every active pointer by pointerId so multi-touch steering + pedal inputs stay independent
   // and any pointerup, pointercancel, blur, tab hide, or phase exit releases stuck keys immediately.
@@ -225,7 +229,7 @@ export function RacePanels() {
           step={check} voiceOn={voiceCheck} vision={visionRef.current} vis={vis} progress={poseProgress}
           engineer={engineer} test={voiceTest} radioStatus={radioStatus} radioMode={radioMode}
           onStart={startNow} onMic={micToggle}
-          onBack={() => { setCheck(null); radioRef.current?.stop(); }}
+          onBack={c.cancelStart}
         />
       )}
 
@@ -276,6 +280,16 @@ export function RacePanels() {
                 ))}
               </span>
             </div>
+            {tt && !inRoom && (
+              <fieldset className="mt-3 border-t border-white/15 pt-2 text-sm">
+                <legend className="pr-2 font-semibold">타임 트라이얼 표시</legend>
+                <div className="flex flex-wrap gap-x-5">
+                  <label className="inline-flex min-h-11 items-center gap-2"><input type="checkbox" checked={c.trialGhostOn} onChange={(e) => c.setTrialGhostOn(e.target.checked)} />내 기록 고스트</label>
+                  <label className="inline-flex min-h-11 items-center gap-2"><input type="checkbox" checked={c.trialGuideOn} onChange={(e) => c.setTrialGuideOn(e.target.checked)} />레이싱 라인</label>
+                </div>
+                <p className="text-xs leading-relaxed text-[#aab2c3]">{c.trialHasGhost ? "이 브라우저에 저장한 타임 트라이얼 최고 랩과 달려요." : "준비 랩 다음에 깨끗한 랩을 완주하면, 같은 서킷에서 고스트와 달릴 수 있어요."}</p>
+              </fieldset>
+            )}
             {inRoom && (
               <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-[#7b3fe4]/50 bg-[#7b3fe4]/10 px-3 py-2 text-sm">
                 <span className="font-semibold">게스트 방</span>
@@ -462,7 +476,11 @@ export function RacePanels() {
 
       {/* results */}
       {hud?.results && practice && (
-        <PracticeResults log={hud.lapLog} pb={pb} name={meta.name} onHome={() => nav("/")} onAgain={restart} />
+        <PracticeResults log={hud.lapLog} pb={pb} name={meta.name} onHome={() => nav("/")} onAgain={() => { setReplayOpen(false); restart(); }}
+          replay={replayTrace && <>
+            <button type="button" aria-expanded={replayOpen} className="lg-btn min-h-11 px-3" onClick={() => setReplayOpen((open) => !open)}>최고 랩 지도 리플레이</button>
+            {replayOpen && <TrialReplay trace={replayTrace} track={replayRace.track} />}
+          </>} />
       )}
       {hud?.results && !practice && (
         <div className="surface-light lg-veil absolute inset-0 z-20 flex items-center justify-center p-4">

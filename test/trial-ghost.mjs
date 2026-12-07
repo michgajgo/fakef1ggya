@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import ts from "typescript";
+
+const source = await readFile(new URL("../src/game/lapTrace.ts", import.meta.url), "utf8");
+const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
+const { LapRecorder, readLapTrace, sampleTrace, traceTimeAt } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+
+const recorder = new LapRecorder();
+const storage = (text) => ({ getItem: () => text });
+recorder.start(0, 0);
+recorder.capture(10, 100, 1, 3.1);
+recorder.capture(20, 400, 3, -3.1);
+const trace = recorder.finish(900, 30, 0, 0);
+assert.deepEqual(readLapTrace(storage(JSON.stringify(trace)), "track", 900), trace);
+assert.equal(readLapTrace(storage(JSON.stringify(trace)), "track", 950), null);
+assert.equal(readLapTrace(storage("broken"), "track", 900), null);
+assert.equal(readLapTrace(storage(JSON.stringify({ ...trace, points: [[0,0,0,0], [10,110,0,0], [9,900,0,0]] })), "track", 900), null);
+assert.equal(traceTimeAt(trace, 250), 15, "delta follows the real lap's pace, not average speed");
+assert.equal(traceTimeAt(trace, 900), 30);
+const out = {};
+sampleTrace(trace, 15, out);
+assert.equal(out.s, 250);
+assert.equal(out.d, 2);
+assert.ok(Math.abs(out.yaw - Math.PI) < 0.001, "interpolate yaw across the wrap in the short direction");
+recorder.start(0, 0);
+recorder.capture(10, 150, 0, 0);
+recorder.capture(20, 100, 0, 0);
+assert.equal(recorder.finish(900, 30, 0, 0), null);
+recorder.start(0, 0);
+recorder.capture(10, 150, 0, 0);
+recorder.invalidate();
+assert.equal(recorder.finish(900, 30, 0, 0), null);
+console.log("Lap trace storage, interpolation, comparison and invalidation passed");

@@ -12,6 +12,8 @@ import { LEVELS, type Level } from "./settings";
 import { Crew, Debris, Rain, Smoke, Spray, Sparks, Splash } from "./fx";
 import { setCarReflections, setTailLights, setWetReflectionBudget } from "./wetshader";
 import { Ghosts, type RemoteCar } from "./ghosts";
+import { LapRecorder, traceTimeAt, type LapTrace } from "./lapTrace";
+import { TimeTrialGhost } from "./timeTrialGhost";
 import { PostFX } from "./postfx";
 import { installVolumetricFog } from "./fog";
 import { RaceMetrics } from "./raceMetrics";
@@ -73,7 +75,8 @@ type Car = {
   steer: number;
   throttle: number;
   brake: number;
-  drs: boolean; // the rear wing is open; a rival works its own out from the zone it is in
+  drs: boolean;
+  drsArm: number; // AI: absolute distance of the next authorized DRS zone start
   pace: Float32Array;
   style: "attack" | "defend" | "balanced";
   moveUntil: number;
@@ -155,6 +158,7 @@ export type Hud = {
   // time trial only: the live gap to the player's own best lap, in seconds (+ behind, - ahead)
   tt: boolean;
   delta: number | null;
+  trialSectorDelta: (number | null)[];
   lapLog: LapEntry[];
   lapClean: boolean; // the lap under way has stayed on the track
   lights: number;
@@ -233,6 +237,8 @@ export class Race {
   phase: Hud["phase"] = "grid";
   onHud?: (h: Hud) => void;
   onLap?: (lap: LapEntry) => void;
+  onTrialBest?: (trace: LapTrace) => void;
+  onGraphicsLost?: (lost: boolean) => void;
   readonly practice: boolean;
   // a guest room has no computer cars: the friends in the room are the whole field
   readonly solo: boolean;
@@ -445,12 +451,16 @@ export class Race {
     this.postOn = false;
     this.metrics?.dispose();
     this.metrics = null;
+    this.audio?.mute(true);
+    this.onGraphicsLost?.(true);
   };
   private onContextRestored = () => {
     this.contextLost = false;
     if (this.metricsEnabled) this.metrics = new RaceMetrics(this.renderer);
     this.resetFrameClock();
     this.resize();
+    this.audio?.mute(soundPaused());
+    this.onGraphicsLost?.(false);
   };
   private postDrops = 0;
   // brake-disc temperature for the player's car: rises under braking, cools on the straight
@@ -480,8 +490,14 @@ export class Race {
   private drsReason = "DRS 존에서만 사용";
 
   private tt = false;
-  // distance (metres round the lap) at which the player's current lap started, for the live delta
-  private lapStartS = 0;
+  trialGuideEnabled = true;
+  trialGhostEnabled = true;
+  private trialGhost: TimeTrialGhost | null = null;
+  private trialRecorder: LapRecorder | null = null;
+  private trialBest: LapTrace | null = null;
+  private trialReference: LapTrace | null = null;
+  setTrialBest(trace: LapTrace | null) { this.trialBest = this.trialReference = trace; }
+  getTrialBest() { return this.trialBest; }
   private hour = 12;
   private sky = makeSky();
   private skyT = -1;
@@ -500,6 +516,10 @@ export class Race {
     // at most 80 ms of catch-up: enough to swallow one slow frame without a visible jump
     this.maxSteps = 40;
     this.track = new Track(meta, raw);
+    if (this.tt && !this.solo) {
+      this.trialRecorder = new LapRecorder();
+      this.trialGhost = new TimeTrialGhost(this.scene, this.track);
+    }
     this.hour = opts.startHour;
     // MSAA up to a 2x screen: a tablet used to get neither the extra pixels nor the smoothing,
     // which is what made the picture look soft and stepped at the same time
@@ -614,7 +634,7 @@ export class Race {
       const s0 = -12 - slot * 10, d0 = slot % 2 ? -3.0 : 3.0;
       const c: Car = {
         idx: slot, code: drv.code, name: drv.name, team, seat: seatOf(drv), player: isPlayer,
-        s: s0, d: d0, v: 0, psi: 0, steer: 0, throttle: 0, brake: 0, drs: false,
+        s: s0, d: d0, v: 0, psi: 0, steer: 0, throttle: 0, brake: 0, drs: false, drsArm: -Infinity,
         prevS: s0, prevD: d0, prevPsi: 0, heave: 0, heaveV: 0, rough: 0, roughPh: 0,
         style: (["attack", "defend", "balanced"] as const)[drv.num % 3], moveUntil: 0, nextDefense: 0,
         pace: isPlayer ? this.track.vProfile : this.track.paceProfile(skills[ai]), laneOff: Math.max(-3.5, Math.min(3.5, d0 - this.track.sample(this.track.raceD, s0))), targetV: 0, latV: 0, react: 0.15 + Math.random() * 0.35,
@@ -804,6 +824,10 @@ export class Race {
 
   resetCar() {
     const p = this.player;
+    if (this.phase === "racing") {
+      if (p.started && this.lapNote === "") this.lapNote = "off";
+      this.trialRecorder?.invalidate();
+    }
     p.psi = 0;
     p.v = Math.max(0, Math.min(p.v, 8));
     p.d = Math.max(-this.track.hw + 1.5, Math.min(this.track.hw - 1.5, p.d));
@@ -1154,7 +1178,7 @@ export class Race {
       // Tyre temperature: work heats the rubber, the airflow and the rain cool it. It moves
       // toward what the car is asking of it, so a straight cools and a corner warms.
       if (c.pit === "none") {
-        const asked = this.airTemp + 26 + Math.abs(c.aLong) * 1.1 + this.slip * 70 + Math.min(70, Math.abs(c.v)) * 0.28;
+        const asked = this.airTemp + 26 + Math.abs(c.aLong) * 1.1 + (c.player ? this.slip * 70 : 0) + Math.min(70, Math.abs(c.v)) * 0.28;
         const target = asked * (1 - 0.35 * this.wetness) - this.rainRate * 6;
         const tau = (c.player ? 5.5 : 8) + (Math.abs(c.v) > 30 ? 0 : 6);
         c.temp += (target - c.temp) * (1 - Math.exp(-dt / tau));
@@ -1165,8 +1189,10 @@ export class Race {
       const sec = Math.min(2, Math.floor(((c.s - laps * L) / L) * 3));
       if (!c.started) {
         c.started = true; c.sectorStart = this.raceTime; c.lapStart = this.raceTime; c.sector = sec; c.laps = laps;
-        if (c.player) this.lapStartS = c.s;
         continue;
+      }
+      if (c.player && laps === c.laps && this.lapNote === "" && this.phase === "racing") {
+        this.trialRecorder?.capture(this.raceTime - c.lapStart, c.s - c.laps * L, c.d, c.psi);
       }
       // backing up over a line counts nothing; driving forward past it again resumes the lap
       if (laps < c.laps || (laps === c.laps && sec <= c.sector)) continue;
@@ -1190,13 +1216,21 @@ export class Race {
         if (c.player && !c.finished && this.phase === "racing") {
           const e: LapEntry = { n: this.lapLog.length + 1, t: c.lastLap, note: this.lapNote, sectors: this.lapSectors.slice(0, 3), colors: c.sectors.slice() };
           this.lapLog.push(e);
+          if (this.trialRecorder && e.note === "") {
+            const trace = this.trialRecorder.finish(L, e.t, c.d, c.psi);
+            if (trace && (!this.trialBest || e.t < this.trialBest.points.at(-1)![0])) {
+              this.trialBest = trace;
+              this.onTrialBest?.(trace);
+            }
+          }
+          this.trialRecorder?.start(c.d, c.psi);
+          this.trialReference = this.trialBest;
           this.lapNote = c.pit !== "none" ? "pit" : "";
           this.lapSectors = [];
           this.onLap?.(e);
         }
         c.bestLap = Math.min(c.bestLap, c.lastLap);
         c.lapStart = this.raceTime;
-        if (c.player) this.lapStartS = c.s;
         c.laps = laps;
         if (laps >= this.opts.laps && !c.finished) {
           c.finished = this.raceTime;
@@ -1237,6 +1271,7 @@ export class Race {
     }
     if (!((want && inZone) || droveIn)) return;
     c.pit = "in"; c.pitT = 0;
+    c.drs = false; c.drsArm = -Infinity;
     c.pitS0 = rel; c.pitD0 = c.d;
     if (c.player) {
       this.lapNote = "pit";
@@ -1718,12 +1753,21 @@ export class Race {
     const gripPace = 1 + (traction - 1) * (0.25 + 0.65 * bend);
     // the car looks further ahead the faster it goes, so it turns in and brakes like a driver
     // reading the road instead of following a fixed point six metres in front of the nose
-    // rivals use DRS as well: inside a zone, in the dry and out of the pits, the wing opens for
-    // them exactly as it does for the player, so the whole field gains on the straights
-    const relS = tr.rel(c.s);
-    c.drs = this.phase === "racing" && this.rainRate <= 0.13 && this.wetness <= 0.23 && c.pit === "none" && !c.broken.rw &&
-      tr.drsZones.some((z) => ((relS - z.a) % tr.length + tr.length) % tr.length < z.len);
-    let target = tr.sample(c.pace, c.s + 5 + c.v * 0.055) * gripPace * 1.014 * (c.drs ? 1.03 : 1);
+    // Like the player, each rival must earn DRS in the detection window. Store the
+    // absolute zone start, so an old permission cannot carry over to the next lap.
+    let detection = -Infinity, zoneStart = -Infinity;
+    const eligible = !c.finished && this.phase === "racing" && this.rainRate <= 0.13 && this.wetness <= 0.23 && !c.broken.rw;
+    if (eligible) {
+      for (const z of tr.drsZones) {
+        const into = ((c.s - z.a) % tr.length + tr.length) % tr.length;
+        if (into < z.len) zoneStart = c.s - into;
+        const to = tr.length - into;
+        if (to <= 150 && to > 40) detection = c.s + to;
+      }
+    } else c.drsArm = -Infinity;
+    const inZone = zoneStart >= (this.practice ? -tr.length : tr.length - 1e-4);
+    c.drs = inZone && (this.practice || Math.abs(c.drsArm - zoneStart) < 1e-4);
+    let target = tr.sample(c.pace, c.s + 5 + c.v * 0.055) * gripPace * 1.014;
     // off the racing line the corner is tighter: a car going round another lifts a little
     target *= 1 - Math.min(0.045, Math.abs(c.laneOff) * Math.abs(tr.sample(tr.raceK, c.s + 10)) * 0.55);
     if (c.finished) target *= 0.6;
@@ -1744,6 +1788,7 @@ export class Race {
     for (const o of this.cars) {
       if (o === c || o.pit !== "none") continue;
       const ds = tr.rel(o.s - c.s);
+      if (Number.isFinite(detection) && ds > 0 && ds < Math.max(20, c.v)) c.drsArm = detection;
       if (ds < -32 || ds > 40) continue;
       const dd = o.d - c.d, ad = Math.abs(dd);
       if (tow === 1 && c.v > 30 && ds > 4 && ds < 35 && ad < 1.8)
@@ -1813,6 +1858,9 @@ export class Race {
     // Ease the speed the driver asks for instead of snapping it to every fresh gap reading. Without
     // this, a car drifting in and out of the lane next door flipped the throttle and brake on
     // alternate frames, and that flap is what made rivals judder while driving.
+    // A rival lifting for a corner or braking for traffic must close the flap as well.
+    if (target < c.v - 0.25 || c.targetV < c.v - 0.25) c.drs = false;
+    if (c.drs) target *= 1.03;
     const ease = target < c.targetV ? 5 : 2.2;
     c.targetV += (target - c.targetV) * (1 - Math.exp(-dt * ease));
     const g = GRAVITY * this.track.sample(this.track.slope, c.s);
@@ -2241,7 +2289,8 @@ export class Race {
       const q = this.carRefl[i], rp = c.rig.root.position, yaw = c.rig.root.rotation.y;
       q.fx = Math.sin(yaw); q.fz = Math.cos(yaw);
       q.x = rp.x + q.fx * 0.35; q.y = rp.y + 0.45; q.z = rp.z + q.fz * 0.35;
-      q.color.set(TEAMS[c.team]?.primary ?? "#888").multiplyScalar(lit);
+      const team = TEAMS[c.team];
+      q.color.set((c.seat ? team?.accent : team?.primary) ?? "#888").multiplyScalar(lit);
       this.carReflN.push(q);
     }
     setCarReflections(this.carReflN, Math.min(1, this.wetness * 1.6));
@@ -2253,6 +2302,9 @@ export class Race {
     if (this.wetness > 0.001) this.updateTailLights();
     else { setTailLights(this.tailPts, 0); setCarReflections(this.carReflN, 0); }
     this.ghosts.update(dt);
+    const trialPlayer = this.player;
+    this.trialGhost?.update(this.trialGhostEnabled && this.phase === "racing" && trialPlayer.laps > 0 ? this.trialReference : null,
+      this.raceTime - trialPlayer.lapStart, trialPlayer.s - trialPlayer.laps * this.track.length, trialPlayer.d);
     for (let k = 0; k < 5; k++) this.world.startLights[k].emissiveIntensity = this.phase === "lights" && k < this.lightsOn ? 6 : 0;
     const root = p.rig.root;
     // the chase camera follows a smoothed heading so contact twitches do not whip the view
@@ -2397,7 +2449,7 @@ export class Race {
     // 모든 차고 문은 열린 채로 두고, 각 팀 정비사가 문 앞에 서 있다.
     this.world.setPitDoor(this.pitBay, 1);
     // the yellow racing line on the tarmac belongs to the time trial: one visibility flag, no cost
-    this.world.guide.visible = this.tt;
+    this.world.guide.visible = this.tt && this.trialGuideEnabled;
     this.renderer.toneMappingExposure = this.sky.exposure;
     // Count scheduled renders rather than raw RAF callbacks (which may be skipped at 144 Hz).
     // Spend the frame budget on the primary view first; cached auxiliary passes do not lower
@@ -2548,23 +2600,24 @@ export class Race {
       });
     }
     const lapTime = this.phase === "racing" && p.s >= 0 ? this.raceTime - p.lapStart : 0;
-    // time trial: how far ahead or behind the player's own best lap they are right now. The best
-    // lap's time is spread over the lap by distance, so the number moves every frame instead of
-    // only at the sector lines.
+    // Compare the time at the same point on the previous clean lap, not a uniform-speed estimate.
     let delta: number | null = null;
-    if (this.tt && this.phase === "racing" && isFinite(p.bestLap) && p.bestLap > 0) {
-      const L2 = this.track.length;
-      const done = (((p.s - this.lapStartS) % L2) + L2) % L2;
-      const progress = Math.max(0, Math.min(1, done / L2));
-      // a lap started from the grid is already a few metres in, so the very first lap only shows
-      // a gap once the line has been crossed
-      if (p.laps > 0 || progress > 0.02) delta = this.raceTime - p.lapStart - p.bestLap * progress;
+    const trialSectorDelta: (number | null)[] = [];
+    if (this.trialReference && this.phase === "racing" && p.laps > 0 && this.lapNote === "") {
+      delta = this.raceTime - p.lapStart - traceTimeAt(this.trialReference, p.s - p.laps * this.track.length);
+      for (let sector = 0; sector < p.sector && sector < 2; sector++) {
+        if (!this.lapSectors[sector]) break;
+        const start = traceTimeAt(this.trialReference, this.track.length * sector / 3);
+        const end = traceTimeAt(this.trialReference, this.track.length * (sector + 1) / 3);
+        trialSectorDelta.push(this.lapSectors[sector] - (end - start));
+      }
     }
     this.onHud({
       phase: this.phase,
       practice: this.practice,
       tt: this.tt,
       delta,
+      trialSectorDelta,
       lapLog: this.lapLog,
       lapClean: this.lapNote !== "off",
       lights: this.lightsOn,
@@ -2628,6 +2681,7 @@ export class Race {
     this.sparks.dispose();
     this.crew.dispose();
     this.ghosts.dispose();
+    this.trialGhost?.dispose();
     this.debris.dispose();
     this.rain.dispose();
     this.spray.dispose();

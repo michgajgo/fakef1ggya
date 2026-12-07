@@ -8,7 +8,7 @@ import { TIRES } from "../game/tires";
 import { SECTOR_BG, SectorTimes, LapList, towerRows, cleanBest } from "./raceHud";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export function RaceView() {
+export function RaceView({ runKey, loadIssue, contextLost }: { runKey: number; loadIssue: "load" | "graphics" | null; contextLost: boolean }) {
   const c = useContext(RaceCtx);
   const { camReady, canvasRef, control, grid, hud, inRoom, laps, loading, me, meta, miniRef, myTeam, newPb, pb, phase, player, practice, raceRef, startHour, tt, uiScale, vp, weather } = c;
 
@@ -18,8 +18,20 @@ export function RaceView() {
   const ttTone = ttDelta === null ? "text-[#8a93a6]" : ttDelta < -0.0005 ? "text-[#3ddc84]" : ttDelta > 0.0005 ? "text-[#ff6b6b]" : "text-white";
   return (
     <div className="race fixed inset-x-0 top-0 select-none overflow-hidden bg-[#0d0f14] text-white" style={{ height: vp.h ? `${vp.h}px` : "100dvh" }}>
-      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
-      <div className="absolute left-0 top-0" style={{ width: `calc(100% / ${uiScale})`, height: `calc(100% / ${uiScale})`, transform: `scale(${uiScale})`, transformOrigin: "top left" }}>
+      <canvas key={runKey} ref={canvasRef} className="absolute inset-0 h-full w-full" />
+      {(loadIssue || contextLost) && (
+        <section role="alert" className="absolute inset-0 z-40 grid place-items-center bg-[#0d0f14] p-5">
+          <div className="lg w-full max-w-sm p-6">
+            <h1 className="text-xl font-bold">{loadIssue === "load" ? "서킷을 불러오지 못했어요" : contextLost ? "게임 화면이 잠시 멈췄어요" : "게임 화면을 띄우지 못했어요"}</h1>
+            <p className="mt-2 text-sm leading-relaxed text-[#bac3d3] [word-break:keep-all]">{contextLost ? "화면이 복구되면 이어서 달릴 수 있어요. 계속 멈춰 있으면 레이스를 다시 열어 주세요." : "다시 열거나 서킷 선택 화면으로 돌아갈 수 있어요."}</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" onClick={loadIssue === "load" ? () => window.location.reload() : c.restart} className="lg-btn lg-cta min-h-11 px-4">레이스 다시 열기</button>
+              <Link to="/" className="lg-btn inline-flex min-h-11 items-center px-4">서킷으로 돌아가기</Link>
+            </div>
+          </div>
+        </section>
+      )}
+      <div inert={Boolean(loadIssue || contextLost)} className="absolute left-0 top-0" style={{ width: `calc(100% / ${uiScale})`, height: `calc(100% / ${uiScale})`, transform: `scale(${uiScale})`, transformOrigin: "top left" }}>
 
       {loading && (
         <div className="absolute inset-0 z-30 grid place-items-center bg-[#0d0f14]">
@@ -67,6 +79,9 @@ export function RaceView() {
             <div className="px-2.5 py-1.5 sm:px-3">
               <div className="text-[10px] text-[#aab2c3]">델타 · 내 최고 랩</div>
               <div className={`font-display text-base font-semibold tabular-nums ${ttTone}`} aria-live="off">{ttText}</div>
+              {hud.trialSectorDelta.length > 0 && <div className="hidden gap-1.5 text-[10px] tabular-nums sm:flex" aria-label="구간별 최고 랩 차이">
+                {hud.trialSectorDelta.map((d, i) => d !== null && <span key={i} className={d <= 0 ? "text-[#69e6a1]" : "text-[#ff9c9c]"}>{i + 1}구간 {d >= 0 ? "+" : "−"}{Math.abs(d).toFixed(2)}</span>)}
+              </div>}
             </div>
           )}
           <div className={`px-2.5 py-1.5 sm:px-3 ${practice ? "max-sm:hidden" : ""}`}>
@@ -153,7 +168,7 @@ export function RaceView() {
         </div>
       )}
 
-      <RacePanels />
+      {!loadIssue && !contextLost && <RacePanels />}
       </div>
     </div>
   );
