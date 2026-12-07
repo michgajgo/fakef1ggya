@@ -1,6 +1,6 @@
 import type { WebGLRenderer } from "three";
 
-export type RacePass = "physics" | "scene" | "scene+shadow" | "bloom" | "output" | "aa" | "grade" | "mirror" | "mirrorOverlay" | "visorSubmit";
+export type RacePass = "physics" | "scene" | "scene+shadow" | "bloom" | "output" | "aa" | "grade" | "visorSubmit";
 type GpuPass = Exclude<RacePass, "physics" | "visorSubmit">;
 type TimerExt = { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number };
 
@@ -75,7 +75,7 @@ export class RaceMetrics {
   begin(pass: RacePass) {
     if (pass === "scene+shadow") this.shadowFrames++;
     if (this.ext && pass !== "physics" && pass !== "visorSubmit" && !this.active && this.pending.length < 24) {
-      // Jitter the sampling interval so periodic mirror/shadow updates aren't sampled in lockstep.
+      // Jitter the sampling interval so periodic auxiliary updates aren't sampled in lockstep.
       if ((this.frames + (this.frames >>> 4)) % 11 === 0) {
         const query = this.gl.createQuery();
         if (query) {
