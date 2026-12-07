@@ -153,11 +153,11 @@ vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, vec3 refl, float fil
   vec3 ray = fixture - vWetP;
   float d2 = max(dot(ray, ray), 1.0);
   vec3 L = ray * inversesqrt(d2);
-  // a floodlight's lens throws a cone: full brightness straight down, fading toward its skirt
-  float downwardBeam = smoothstep(0.10, 0.62, L.y);
-  // inverse-square with a floor, plus a wide low-order spill so the pool of light on the road has
-  // a soft skirt instead of ending on a circle
-  float attenuation = (240.0 * downwardBeam + 26.0 * smoothstep(-0.02, 0.5, L.y)) / (72.0 + d2);
+  // A floodlight's lens throws a cone, not a wash: keep the bright part under the fixture and
+  // let the skirt die off quickly. The old broad spill painted a wide, flat disc of light over
+  // the road as the car drove under each pole.
+  float downwardBeam = smoothstep(0.24, 0.82, L.y);
+  float attenuation = (240.0 * downwardBeam + 8.0 * smoothstep(0.04, 0.5, L.y)) / (90.0 + d2);
   float glossy = max(0.0, dot(reflect(-L, surface), viewDir));
   float specular = pow(glossy, mix(64.0, 11.0, rough));
   float traced = 0.0;
@@ -237,7 +237,9 @@ if (uCircuitLights > 0.001) {
    vec2 lit = fixtureLight(vLampA, wsSight, wsSurface, wsReflect, wsFilm, roughnessFactor, wsRayFade)
             + fixtureLight(vLampB, wsSight, wsSurface, wsReflect, wsFilm, roughnessFactor, wsRayFade);
   vec3 lampColor = uCircuitLights * vec3(1.0, 0.94, 0.83);
-  reflectedLight.directDiffuse += lit.x * lampColor * diffuseColor.rgb;
+  // Wet tarmac catches the lamp pools; a dry road should keep its own lighting instead of a
+  // second painted pool from this shader.
+  reflectedLight.directDiffuse += lit.x * lampColor * diffuseColor.rgb * (0.45 + 0.55 * wsFilm);
   reflectedLight.directSpecular += lit.y * fresnel * lampColor;
 }
 if (uTailOn * wsFilm > 0.002 && wsCameraDistance < uRayRange) {

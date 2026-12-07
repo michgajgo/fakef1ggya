@@ -1524,7 +1524,9 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       const layers: number[] = [], radii: number[] = [];
       const seg = 12, len = 13.9;
       // wide haze first, then the tight core that carries the lamp's own intensity
-      const SHELLS = [{ r: 13.2, l: 0 }, { r: 3.2, l: 1 }];
+      // The haze shell is the lamp's dust/drizzle scatter, not a barn door of light: a narrow
+      // 7 m skirt keeps the beam reading as a cone instead of a bright wall when the car is close.
+      const SHELLS = [{ r: 7.2, l: 0 }, { r: 3.2, l: 1 }];
       lamps.forEach((L, k) => {
         const seed = (k * 0.61803398875) % 1;
         const yTop = L.y - 0.2, yBase = L.y - len;
@@ -1602,11 +1604,18 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
                                 : length( cross( ro - vHead, vec3( 0.0, -1.0, 0.0 ) ) );
             float k = clamp( d / R, 0.0, 1.0 );
             float prof = pow( max( 0.0, 1.0 - k * k ), 2.0 );
-            // brightest just under the fixture, thinning with height, plus the pool at the road
+            // brightest just under the fixture, thinning with height, plus a small pool where the
+            // beam meets the road. The pool used to be a wide bright disc that washed the tarmac
+            // as the car drove under a pole; it is now faint and fades out before the ground plane
+            // so the road keeps its own shading instead of a painted circle of light.
             float a0 = exp( -t * 2.1 ) * smoothstep( 0.0, 0.09, t );
-            a0 += 0.34 * exp( -pow( ( t - 0.9 ) / 0.14, 2.0 ) );
-            a0 *= 1.0 - smoothstep( 0.93, 1.0, t );
+            a0 += 0.11 * exp( -pow( ( t - 0.94 ) / 0.09, 2.0 ) );
+            a0 *= 1.0 - smoothstep( 0.9, 0.985, t );
             float dist = distance( vWorld, ro );
+            // Standing next to a pole, the wide shell fills half the screen with additive haze.
+            // Close to a lamp axis the beam is thinned so the ground stays readable.
+            float axisDist = length( cameraPosition.xz - vHead.xz );
+            float closeGuard = mix( 0.3, 1.0, smoothstep( 2.5, 20.0, axisDist ) );
             // cheap turbulence: drizzle and dust drifting down through the cone. The wide haze
             // shell covers most of the beam's pixels but carries only a 0.16 weight, where the
             // drifting detail is invisible; only the narrow core pays for the value noise. The
@@ -1619,14 +1628,17 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
               turb = 0.58 + 0.42 * n1;
               turb *= 0.86 + 0.14 * sin( vWorld.y * 1.9 - uTime * 0.7 + vSeed * 27.0 );
             }
-            float nearFade = smoothstep( 0.45, 2.6, dist );
+            float nearFade = smoothstep( 1.2, 5.5, dist );
             float farFade = 1.0 / ( 1.0 + 0.0007 * dist );
-            float layerW = mix( 0.16, 0.58, vLayer );
-            float a = prof * a0 * turb * nearFade * farFade * layerW * uLamps * ( 0.95 + 1.0 * uRain );
+            float layerW = mix( 0.11, 0.62, vLayer );
+            float a = prof * a0 * turb * nearFade * farFade * layerW * uLamps * closeGuard * ( 0.95 + 1.0 * uRain );
+            // 8-bit dither: a soft additive cone otherwise shows banding rings against the sky and
+            // the tarmac, which is most of what made the light look like a flat painted shape.
+            a *= 0.965 + 0.035 * h21( gl_FragCoord.xy + vec2( uTime * 7.0 ) );
             vec3 col = mix( uColor * vec3( 0.92, 0.95, 1.0 ), uColor, vLayer );
             // premultiplied: the source is added as it is, so the thin edges stay faint haze instead
             // of being squared away by a second alpha multiply
-            gl_FragColor = vec4( col * a, clamp( a, 0.0, 0.9 ) );
+            gl_FragColor = vec4( col * a, clamp( a, 0.0, 0.8 ) );
           }`,
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, premultipliedAlpha: true, side: THREE.BackSide,
       }));
@@ -1682,7 +1694,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
               float halo = pow( max( 0.0, 1.0 - r ), 3.2 ) * 0.34;
               float ang = atan( vC.y, vC.x );
               float spikes = pow( abs( cos( ang * 2.0 + vSeed * 6.0 ) ), 44.0 ) * exp( -r * 5.0 ) * 0.16;
-              float a = ( hot * 0.9 + core * 0.5 + halo + spikes ) * uLamps;
+              // feather the very edge of the quad so the halo never ends on a visible disc
+              float a = ( hot * 0.9 + core * 0.5 + halo + spikes ) * uLamps * ( 1.0 - smoothstep( 0.86, 1.0, r ) );
               gl_FragColor = vec4( vec3( 1.0, 0.95, 0.84 ) * a, clamp( a, 0.0, 1.0 ) );
             }`,
           transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, premultipliedAlpha: true,

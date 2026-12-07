@@ -30,6 +30,11 @@ export default defineConfig({
         manualChunks: {
           react: ["react", "react-dom", "react-router"],
           three: ["three"],
+          // The hand tracker is only loaded when the camera starts, and the icon set and source
+          // viewer are only used by their own screens: naming them keeps each in its own cache
+          // entry so a game change never re-downloads them.
+          vision: ["@mediapipe/tasks-vision"],
+          icons: ["lucide-react"],
         },
       },
     },

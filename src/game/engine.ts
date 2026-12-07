@@ -511,7 +511,9 @@ export class Race {
     // A tablet pays for multisampling across the whole 2-3 megapixel frame. At the slightly
     // reduced pixel density touch screens now use, the browser's own downscale keeps edges clean
     // and the fill saved is spent on holding 60 fps instead.
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.touchDisplay, powerPreference: "high-performance" }));
+    // MSAA on touch too: the phone now renders at up to 2x, and antialiasing the edges is what
+    // removes the staircase around kerbs, wings and the halo on a handset screen.
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" }));
     if (this.metricsEnabled) this.metrics = new RaceMetrics(r);
     this.reflectionBudget = this.touchDisplay || opts.perf ? 0.5 : 1;
     this.level = LEVELS[opts.difficulty] ?? LEVELS[2];
@@ -806,7 +808,9 @@ export class Race {
     // ceiling is the screen's own resolution, so a high-density panel is drawn at close to one
     // device pixel per pixel instead of being blown up from 900 lines (which looked soft).
     // Allow dense desktop and ultrawide panels while retaining the existing UHD pixel cap.
-    const dpr = Math.min(window.devicePixelRatio || 1, this.touchDisplay ? 1.6 : 2.5);
+    // Phones are kept a step below the desktop cap, but 2x is what stops a modern handset from
+    // stretching a ~800-line buffer across a 2-3x panel (the soft, broken-looking picture).
+    const dpr = Math.min(window.devicePixelRatio || 1, this.touchDisplay ? 2 : 2.5);
     // "프레임 우선" trades the top of the resolution range for headroom: the picture is still
     // sharp, but a weaker GPU cannot be pushed to the lines it will never hold.
     // The ceiling is the panel's own pixels: on an iPad Air that is 1640-2048 lines, so the
@@ -815,7 +819,7 @@ export class Race {
     this.lineCap = this.opts.perf
       ? Math.max(1000, Math.min(1800, Math.round(h * dpr)))
       : this.touchDisplay
-        ? Math.max(1200, Math.min(2400, Math.round(h * dpr)))
+        ? Math.max(1200, Math.min(2600, Math.round(h * dpr)))
         : Math.max(1600, Math.min(3200, Math.round(h * dpr)));
     if (!this.linesSet) {
       this.linesSet = true;
@@ -825,13 +829,15 @@ export class Race {
       this.lines = this.opts.perf
         ? Math.min(this.lineCap, 1000)
         : this.touchDisplay
-          ? Math.min(this.lineCap, Math.round(h * Math.min(dpr, 1.15)))
+          ? Math.min(this.lineCap, Math.round(h * Math.min(dpr, 1.5)))
           : this.lineCap;
     }
     this.lines = Math.min(this.lines, this.lineCap);
     // Respect GPU texture limits and UHD pixel budget while preserving adaptive native refresh.
     const maxTexture = this.renderer.capabilities.maxTextureSize;
-    const maxPixels = this.touchDisplay ? 1_920_000 : 8_294_400;
+    // A phone's 2x frame is about 1.3-2.4 MP; the old 1.92 MP budget capped the sharpest screens
+    // below their own density. Tablets still stay inside the raised budget.
+    const maxPixels = this.touchDisplay ? 2_560_000 : 8_294_400;
     const ratio = Math.min(dpr, this.lines / h, maxTexture / w, maxTexture / h, Math.sqrt(maxPixels / (w * h)));
     const size = this.renderer.getSize(this.tmpSize);
     if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio) {
@@ -946,7 +952,7 @@ export class Race {
           const step = this.fps < target * 0.6 ? 320 : this.fps < target * 0.8 ? 192 : 96;
           // The floor stays high enough that the picture never turns grainy: the frame rate is
           // bought with fewer lines, not by dropping to a blurry 540-line image.
-          const floor = this.touchDisplay ? 720 : this.opts.perf ? 720 : 960;
+          const floor = this.touchDisplay ? 840 : this.opts.perf ? 720 : 960;
           // Reduce only distant analytic rays first in wet scenes. Leave near reflections and the
           // environment fallback intact. Then reduce bloom before resizing the main framebuffer.
           if (this.wetness > 0.15 && this.reflectionBudget > 0.5) this.reflectionBudget = 0.5;

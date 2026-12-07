@@ -114,7 +114,8 @@ assert.ok(world.includes("sun.castShadow = false") && !world.includes("Barrier c
 assert.ok(world.includes("gridCache.maxWall + margin"), "scenery clearance checks neighboring chunks");
 assert.ok(postfx.includes("pw === this.pixelWidth && ph === this.pixelHeight"), "unchanged HDR buffers not resized");
 assert.ok(postfx.includes("new SMAAPass()") && postfx.indexOf("\"aa\"") < postfx.indexOf("\"grade\");"), "HDR path antialiased before the grade");
-assert.ok(engine.includes("this.touchDisplay ? 1.6 : 2.5") && engine.includes("1_920_000"), "high-density desktop support with mobile budget");
+assert.ok(engine.includes("this.touchDisplay ? 2 : 2.5") && engine.includes("2_560_000"), "phones draw at up to 2x inside a raised mobile pixel budget");
+assert.ok(engine.includes("antialias: true") && engine.includes("Math.min(dpr, 1.5)"), "touch gets MSAA and opens at 1.5x its CSS height");
 console.log("wet-road rays, spatial audio, touch controls, chunk and shadow checks passed");
 
 // Foreground-only audio regressions. These guard source policy; iPad hardware verification is separate.
