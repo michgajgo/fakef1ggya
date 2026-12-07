@@ -761,7 +761,11 @@ export type CarRig = {
   band: THREE.MeshStandardMaterial;
   halo: THREE.Object3D;
   cockpitHalo: THREE.Group; // dashboard-only halo
+  cockpitInterior: THREE.Group; // dashboard-only carbon tub
   cockpitHands: THREE.Group;
+  // the supplied shell's painted bodywork: from inside the cockpit its back faces read as a
+  // painted tunnel, so the dashboard view hides it and shows the carbon tub instead
+  shellInner: THREE.Object3D[];
   updateHands: (angle: number) => void;
   wingL: THREE.Group;
   wingR: THREE.Group;
@@ -878,7 +882,10 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const body = new THREE.Group();
   root.add(body);
   const casters: THREE.Mesh[] = [];
-  // Keep the rig field for compatibility, but do not create a shadow plane or texture.
+  const shellInner: THREE.Object3D[] = [];
+  // Cars carry no shadow of any kind: the game renders without a shadow map by design and a
+  // ground blob under a car is the same thing on screen. Kept as an invisible placeholder so the
+  // rig shape stays the same for the engine.
   const shadow = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ visible: false }));
   shadow.visible = false;
   root.add(shadow);
@@ -903,6 +910,46 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   halo.add(haloMesh);
   const cockpitHalo = new THREE.Group();
   cockpitHalo.visible = false;
+  // Dashboard-only cockpit interior: the supplied shell is a closed, painted body, so from the
+  // driver's eye its own inner surface read as an orange tunnel and the front tyres showed
+  // through the sidepods. A real cockpit is a dark carbon tub, so the dashboard view gets one:
+  // floor, dashboard cowl, side padding and the headrest bulkhead. Player car only, and only
+  // while that camera is selected.
+  const cockpitInterior = new THREE.Group();
+  cockpitInterior.visible = false;
+  body.add(cockpitInterior);
+  if (player) {
+    // Matte carbon for the tub floor and dash, so the lower screen reads as woven composite
+    // rather than a flat grey plane, and a softer padded finish for the side bolsters.
+    const tubMat = (m.carbon as THREE.MeshPhysicalMaterial).clone();
+    tubMat.color.setHex(0x050609);
+    tubMat.roughness = 0.72;
+    tubMat.metalness = 0.1;
+    tubMat.clearcoat = 0.18;
+    tubMat.envMapIntensity = 0.1;
+    const padMat = new THREE.MeshStandardMaterial({ color: 0x080a0d, roughness: 0.94, metalness: 0.02, envMapIntensity: 0.06, side: THREE.DoubleSide });
+    // Floor and the dashboard cowl the wheel sits behind. The cowl's top edge is what the
+    // cockpit view sees below the road, so it is kept just under the wheel hub.
+    const floor = plate([[-0.62, 0.575], [1.02, 0.575], [1.02, 0.605], [-0.62, 0.605]], 0.62, 0, 0.002);
+    const cowl = loft([
+      { z: 0.60, w: 0.36, h: 0.20, y: 0.66, p: 4.5, b: 5 },
+      { z: 0.78, w: 0.35, h: 0.17, y: 0.675, p: 4.5, b: 5 },
+      { z: 0.98, w: 0.31, h: 0.12, y: 0.665, p: 4.5, b: 5 },
+    ], 24);
+    // Side padding: a tall soft block down each side of the tub, angled out toward the top.
+    const sides: G[] = [];
+    for (const sx of [1, -1]) {
+      sides.push(plate(rounded([[-0.55, 0.62, 0.06], [0.74, 0.62, 0.06], [0.80, 0.80, 0.05], [0.5, 0.93, 0.06], [-0.4, 0.95, 0.06], [-0.55, 0.86, 0.05]]), 0.11, sx * 0.315));
+    }
+    // Rear bulkhead behind the seat and the crash-pad roll above the driver's shoulders.
+    const rear = box(0.66, 0.52, 0.07, 0, 0.86, -0.5);
+    // The floor and cowl are unlit near-black: they sit in the driver's shadow, and a lit grey
+    // carbon plane there read as light grey plastic rather than the dark tub of a real cockpit.
+    const floorMat = new THREE.MeshBasicMaterial({ color: 0x0a0c11 });
+    add(cockpitInterior, merge([floor, cowl]), floorMat, false);
+    add(cockpitInterior, merge(sides), padMat, false);
+    add(cockpitInterior, merge([rear]), tubMat, false);
+  }
   if (player) {
     // The supplied shell halo reaches only y=0.89, below the corrected driver eye, so the
     // dashboard view gets its own rig. It is the real hoop rather than an arch floating ahead of
@@ -912,8 +959,10 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     // the sides of the ring are closer, which is the gentle downward arc seen in that view.
     // Satin painted composite, not polished metal: the reference halo is a flat, matte band, and
     // a glossy one picks up bright cloud reflections that read as beads of water along it.
-    const finish = new THREE.MeshStandardMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.54, metalness: 0.10, envMapIntensity: 0.4 });
-    const hoop = new THREE.TorusGeometry(0.67, 0.046, 12, 72).toNonIndexed();
+    // Satin black composite, as in the reference cockpit: a painted hoop that matched the
+    // livery read as a bright orange ring across the whole upper screen.
+    const finish = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.62, metalness: 0.16, envMapIntensity: 0.32 });
+    const hoop = new THREE.TorusGeometry(0.67, 0.034, 12, 72).toNonIndexed();
     hoop.rotateX(Math.PI / 2);
     hoop.translate(0, 1.285, 0.30);
     // The real hoop is a flat, wide blade of titanium, not a round pipe: squash the cross-section
@@ -923,7 +972,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     hoop.scale(1, 0.52, 1);
     hoop.translate(0, 1.285, 0);
     // Front strut from the hoop down to the nose: the slim titanium post of the real halo.
-    const pillar = tube([V(0, 0.60, 1.18), V(0, 0.88, 1.10), V(0, 1.245, 0.97)], 0.036, 16, 12);
+    const pillar = tube([V(0, 0.60, 1.18), V(0, 0.88, 1.10), V(0, 1.245, 0.97)], 0.028, 16, 12);
     add(cockpitHalo, merge([hoop, pillar]), finish, false);
   }
   body.add(cockpitHalo);
@@ -1075,6 +1124,10 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
             }
             mat.roughness = Math.max(0.22, Math.min(0.94, mat.roughness));
             mat.envMapIntensity = 0.95;
+            // The licensed wheel ships in a light grey finish that reads as bare plastic in the
+            // cockpit. Darken only its bright greys, keeping the button colours as they are.
+            const c = mat.color;
+            if (c && 0.299 * c.r + 0.587 * c.g + 0.114 * c.b > 0.42 && Math.abs(c.r - c.g) < 0.06 && Math.abs(c.g - c.b) < 0.06) c.multiplyScalar(0.45);
           }
         });
         spin.add(base);
@@ -1113,7 +1166,9 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const arms: { mesh: THREE.Mesh; elbow: THREE.Vector3; wrist: THREE.Vector3 }[] = [];
   const up = V(0,1,0), spinAxis = V(0,0,1), target = V(0,0,0), direction = V(0,0,0);
   if (player) {
-    const cloth = new THREE.MeshStandardMaterial({color: team.secondary, roughness: 0.84, metalness: 0});
+    // Dark racing suit sleeves, hi-vis gloves and a reflective seam, as in the reference cockpit.
+    const cloth = new THREE.MeshStandardMaterial({color: 0x14161b, roughness: 0.88, metalness: 0});
+    const gloveMat = new THREE.MeshStandardMaterial({color: 0xd6ee16, roughness: 0.52, metalness: 0.06, envMapIntensity: 0.5});
     const palmMat = new THREE.MeshStandardMaterial({color: 0x22252a, roughness: 0.94});
     const seamMat = new THREE.MeshStandardMaterial({color: team.accent, roughness: 0.78});
     const armGeo = new THREE.CylinderGeometry(0.037,0.055,1,10,1);
@@ -1128,7 +1183,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
         fingers.push(tube([grip(0.193,y,-0.030),grip(0.198,y,0.001),grip(0.174,y,0.023),grip(0.152,y,0.014)],0.0105,8,8));
       }
       shell.push(tube([grip(0.17,0.032,-0.043),grip(0.148,0.053,-0.035),grip(0.133,0.039,-0.025)],0.013,10,8));
-      add(handsSpin,merge(shell),cloth,false);
+      add(handsSpin,merge(shell),gloveMat,false);
       add(handsSpin,merge(fingers),palmMat,false);
       add(handsSpin,merge([tube([grip(0.204,0.026,-0.044),grip(0.209,-0.01,-0.046),grip(0.19,-0.046,-0.048)],0.003,10,6)]),seamMat,false);
       const mesh = add(cockpitHands,armGeo,cloth,false);
@@ -1216,15 +1271,18 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     // The supplied shell's paint was a flat standard material: fine from 200 m, plastic under a
     // floodlight. The player's car gets the full clearcoat (and a rim sheen); rivals keep the
     // cheaper shader because clearcoat across twenty cars was the most expensive surface on screen.
+    // The cockpit view hides this shell entirely and shows the carbon tub instead, so the paint
+    // stays as it was for every other camera. Double-sided: the supplied shell has some inward-facing triangles, so a front-face-only
+    // paint leaves holes in the bodywork. The cockpit view hides this mesh entirely instead.
     const paintMat = player
-      ? new THREE.MeshPhysicalMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.24, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06, ior: 1.55, specularIntensity: 1.0, envMapIntensity: 1.12, side: THREE.DoubleSide })
+      ? new THREE.MeshPhysicalMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.30, metalness: 0.24, clearcoat: 1, clearcoatRoughness: 0.09, ior: 1.52, specularIntensity: 0.9, envMapIntensity: 0.88, side: THREE.DoubleSide })
       : new THREE.MeshStandardMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.24, metalness: 0.36, envMapIntensity: 1.06, side: THREE.DoubleSide });
     const accentMat = player
       ? new THREE.MeshPhysicalMaterial({ color: second ? team.secondary : team.accent, roughness: 0.26, metalness: 0.28, clearcoat: 1, clearcoatRoughness: 0.07, ior: 1.5, envMapIntensity: 1.05, side: THREE.DoubleSide })
       : new THREE.MeshStandardMaterial({ color: second ? team.secondary : team.accent, roughness: 0.28, metalness: 0.30, envMapIntensity: 1.0, side: THREE.DoubleSide });
-    if (player) { paintRim(paintMat, 0.10); paintRim(accentMat, 0.08); }
+    if (player) { paintRim(paintMat, 0.03); paintRim(accentMat, 0.03); }
     const addPart = (src: THREE.Mesh | null, mat: THREE.Material) => {
-      if (!src) return;
+      if (!src) return null;
       const mesh = src.clone();
       mesh.material = mat;
       mesh.position.copy(src.position);
@@ -1239,9 +1297,12 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
         lo.castShadow = false;
         lodFar.add(lo);
       }
+      return mesh;
     };
-    addPart(nose, bodyMat);
-    addPart(paint, paintMat);
+    const noseMesh = addPart(nose, bodyMat);
+    const paintMesh = addPart(paint, paintMat);
+    // hide the clones that are actually drawn, not the source meshes they were copied from
+    if (player) for (const part of [noseMesh, paintMesh]) if (part) shellInner.push(part);
     addPart(carbon, m.carbon);
     addPart(accent, accentMat);
     addPart(glass, m.glass);
@@ -1277,7 +1338,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     const m = o as THREE.Mesh;
     if (m.isMesh && m.castShadow) casters.push(m);
   });
-  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters, cockpitHalo, cockpitHands, updateHands, brakeMat, lod: { near: lodNear, far: lodFar } };
+  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters, cockpitHalo, cockpitInterior, cockpitHands, shellInner, updateHands, brakeMat, lod: { near: lodNear, far: lodFar } };
 }
 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.
