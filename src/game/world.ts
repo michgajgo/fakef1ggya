@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { refineSilverstoneMaterials } from "./silverstoneMaterials";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Track } from "./track";
 import * as T from "./textures";
@@ -531,7 +532,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     if (isSilverstone) {
       const model=track.modelGroup;
       if(!model)throw Error("Silverstone model must load before race creation");
-      model.traverse(o=>{if(!(o instanceof THREE.Mesh))return;o.castShadow=false;o.receiveShadow=true;for(const mat of Array.isArray(o.material)?o.material:[o.material]){if(!(mat instanceof THREE.MeshStandardMaterial))continue;if(mat.map)mat.map.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());if(/^asphalt|^asph_pitlane/i.test(mat.name)){wet(mat);mat.envMapIntensity=.7;}}});
+      refineSilverstoneMaterials(model, renderer, wet);
       group.add(model);
     } else void import("three/examples/jsm/loaders/GLTFLoader.js").then(async ({ GLTFLoader }) => {
       const { DRACOLoader } = await import("three/examples/jsm/loaders/DRACOLoader.js");
