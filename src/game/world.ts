@@ -696,6 +696,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const apronColor = new THREE.Color(0x77a86f).toArray();
   const coastal = ["yas", "miami", "lusail"].includes(track.meta.id);
   const yas = track.meta.id === "yas";
+  const yasBlue = new THREE.Color(0x47a7c4).toArray(), yasGrey = new THREE.Color(0x858f96).toArray();
   const defaultRunoff = [1, 1, 1];
   const cornerPaint = new THREE.Color(coastal ? "#4a9fd4" : "#4f8f60").toArray();
   for (let i = 0; i < n; i++) {
@@ -705,7 +706,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     for (const side of [1, -1]) {
       const wa = side > 0 ? track.wallL[i] : track.wallR[i];
       const wb = side > 0 ? track.wallL[j] : track.wallR[j];
-      const tint = yas ? (onStraight || corner[i] > 1/190 ? new THREE.Color(0x47a7c4).toArray() : new THREE.Color(0x858f96).toArray()) : onStraight ? (coastal ? cornerPaint : apronColor)
+      const tint = yas ? (onStraight || corner[i] > 1/190 ? yasBlue : yasGrey) : onStraight ? (coastal ? cornerPaint : apronColor)
         : corner[i] > 1 / 180 && Math.sign(track.kappa[i]) !== side ? cornerPaint : defaultRunoff;
       const inner = hw;
       const strip = yas ? Math.max(0,wa-inner-0.35) : !track.meta.street ? Math.min(wa - inner, 4) : wa - inner;
