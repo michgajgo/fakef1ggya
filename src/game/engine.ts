@@ -47,7 +47,7 @@ const onboardMounts = {
   // local left, height, forward, aim height, aim distance, vertical FOV
   tcam: [0, 1.42, -0.50, 0.40, 6.8, 66],
   // Driver eye behind and above the wheel, not a close-up of the LCD. Keep the road and halo visible.
-  dash: [0, 1.045, -0.13, 0.68, 6.5, 54],
+  dash: [0, 0.955, -0.015, 0.24, 6.5, 57],
 } as const;
 export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts;
 export const CAM_NAMES: Record<CamMode, string> = {
