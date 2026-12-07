@@ -13,7 +13,7 @@ const glb=gunzipSync(packed,{maxOutputLength:121299684});
 if(glb.length!==121299684||hash(glb)!=="e4f3a24f5d59b66c3c42db6f4188b4d544ae652d042765c36e628f17980737d7")throw Error("Original asset mismatch");
 const jsonSize=glb.readUInt32LE(12),g=JSON.parse(glb.toString("utf8",20,20+jsonSize)),bin=28+jsonSize;
 const raw=JSON.parse(await readFile("src/game/tracks/silverstone.json","utf8"));
-const n=raw.pts.length,angle=.0236725521,scale=.999212147,tx=18.7899799,tz=63.2732451;
+const n=raw.pts.length,angle=.0236725521,scale=.999212147,tx=18.7899799,tz=-63.2732451;
 const inv=new Matrix4().compose(new Vector3(-(Math.cos(angle)*tx-Math.sin(angle)*tz)/scale,0,-(Math.sin(angle)*tx+Math.cos(angle)*tz)/scale),new Quaternion().setFromAxisAngle(new Vector3(0,1,0),-angle),new Vector3(1/scale,1/scale,1/scale));
 function readAccessor(i){
  const a=g.accessors[i],b=g.bufferViews[a.bufferView],size={5121:1,5123:2,5125:4,5126:4}[a.componentType],k=a.type==="VEC3"?3:1,offset=bin+(b.byteOffset??0)+(a.byteOffset??0),stride=b.byteStride??size*k;
