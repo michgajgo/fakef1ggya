@@ -285,7 +285,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // ---------- ribbons along the track
   const P = (i: number, d: number, y: number) => {
     const k = ((i % n) + n) % n;
-    return [track.px[k] + track.nx[k] * d, track.py[k] + y, track.pz[k] + track.nz[k] * d];
+    return [track.px[k] + track.nx[k] * d, track.py[k] + track.bankHeight(k * track.step, d) + y, track.pz[k] + track.nz[k] * d];
   };
   type Strip = { pos: number[]; uv: number[]; col?: number[] };
   const addQuad = (s: Strip, a: number[], b: number[], c: number[], d: number[], uv: number[][], col?: number[][]) => {
@@ -695,6 +695,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   }
   const apronColor = new THREE.Color(0x77a86f).toArray();
   const coastal = ["yas", "miami", "lusail"].includes(track.meta.id);
+  const yas = track.meta.id === "yas";
   const defaultRunoff = [1, 1, 1];
   const cornerPaint = new THREE.Color(coastal ? "#4a9fd4" : "#4f8f60").toArray();
   for (let i = 0; i < n; i++) {
@@ -704,14 +705,14 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     for (const side of [1, -1]) {
       const wa = side > 0 ? track.wallL[i] : track.wallR[i];
       const wb = side > 0 ? track.wallL[j] : track.wallR[j];
-      const tint = onStraight ? (coastal ? cornerPaint : apronColor)
+      const tint = yas ? (onStraight || corner[i] > 1/190 ? new THREE.Color(0x47a7c4).toArray() : new THREE.Color(0x858f96).toArray()) : onStraight ? (coastal ? cornerPaint : apronColor)
         : corner[i] > 1 / 180 && Math.sign(track.kappa[i]) !== side ? cornerPaint : defaultRunoff;
       const inner = hw;
-      const strip = !track.meta.street ? Math.min(wa - inner, 4) : wa - inner;
+      const strip = yas ? Math.max(0,wa-inner-0.35) : !track.meta.street ? Math.min(wa - inner, 4) : wa - inner;
       const v0 = (i * track.step) / 6, v1 = ((i + 1) * track.step) / 6;
       addQuad(runoff, P(i, side * inner, 0.012), P(i + 1, side * inner, 0.012), P(i, side * (inner + strip), 0.012), P(i + 1, side * (inner + Math.min(strip, wb - inner)), 0.012),
         [[0, v0], [0, v1], [1, v0], [1, v1]], [tint, tint, tint, tint]);
-      if (!track.meta.street && corner[i] > 1 / 160 && wa - inner > 6) {
+      if (!yas && !track.meta.street && corner[i] > 1 / 160 && wa - inner > 6) {
         // gravel on the outside of the corner
         const outside = Math.sign(track.kappa[i]) !== side;
         if (outside) addQuad(gravel, P(i, side * (inner + 4), 0.01), P(i + 1, side * (inner + 4), 0.01), P(i, side * (wa - 1), 0.01), P(i + 1, side * (wb - 1), 0.01),
@@ -790,7 +791,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const topMat = keep(new THREE.MeshStandardMaterial({ color: track.meta.street ? 0xe4e4e4 : 0xa8adb4, roughness: 0.72, emissive: 0xffffff, emissiveIntensity: 0 }));
   glow(topMat, 0.3);
   const wall: Strip = { pos: [], uv: [] }, gridWall: Strip = { pos: [], uv: [], col: [] }, wallTop: Strip = { pos: [], uv: [] }, fence: Strip = { pos: [], uv: [] };
-  const wallH = 1.05;
+  const wallH = yas ? 1.12 : 1.05;
   // catch-fence posts: one every 3.6 m, a vertical tube with the top cranked in toward the track,
   // and rails tying the tops together, as on every real debris fence
   const fencePosts: { at: number[]; inX: number; inZ: number; i: number; side: number }[] = [];
@@ -807,12 +808,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       const s = track.rel(i * track.step);
       const mainStraight = s >= track.pit.sIn - 25 && s <= track.pit.sOut + 20;
       if (mainStraight) {
-        const c = Math.floor(s / 3.5) % 2 ? red : white;
+        const c = Math.floor(s / 3.5) % 2 ? (yas ? [0.035,0.41,0.55] : red) : white;
         addQuad(gridWall, a0, a1, b0, b1, [[0, 0], [1, 0], [0, 1], [1, 1]], [c, c, c, c]);
       } else addQuad(wall, a0, a1, b0, b1, [[u0, 0], [u1, 0], [u0, 1], [u1, 1]]);
       const c0 = P(i, side * (wa + 0.35), wallH), c1 = P(j, side * (wb + 0.35), wallH);
       addQuad(wallTop, b0, b1, c0, c1, [[0, 0], [0, 1], [1, 0], [1, 1]]);
-      if (track.meta.street || mainStraight) {
+      if (track.meta.street || mainStraight || yas) {
         const f0 = P(i, side * (wa + 0.2), wallH + 2.6), f1 = P(j, side * (wb + 0.2), wallH + 2.6);
         addQuad(fence, P(i, side * (wa + 0.2), wallH), P(j, side * (wb + 0.2), wallH), f0, f1, [[u0 * 6, 0], [u1 * 6, 0], [u0 * 6, 3], [u1 * 6, 3]]);
         // the cranked top: the mesh leans 0.7 m in toward the track over the last 0.65 m
@@ -1013,7 +1014,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     add(13.3, 0, 3.12, 0.28, 6.25, 36, 0x666e75);
     add(13.15, 0, 7.04, 0.48, 1.44, 35.8, 0x384a54);
     for (const z of [-12, -4, 4, 12]) add(12.83, z, 7.04, 0.16, 1.45, 0.18, 0xb7b9b4);
-    add(7.8, 0, 10.1, 13, 0.26, 36.2, 0xc5ccd0);
+    if (yas) {
+      // Angular white canopy fascia, repeated roof ribs and blue underside.
+      add(7.8,0,10.1,13,0.26,36.2,0xf0f2ee);
+      add(2.5,0,9.72,2.8,0.25,36.2,0x47a9c6);
+      for(const rz of [-15,-5,5,15]) add(11.8,rz,9.45,0.34,1.15,0.34,0xd3dfe1);
+    } else add(7.8, 0, 10.1, 13, 0.26, 36.2, 0xc5ccd0);
     add(1.3, 0, 9.92, 0.22, 0.44, 36.2, 0x294051);
     for (const z of [-17.5, 17.5]) add(12.95, z, 5.06, 0.33, 10, 0.33, 0x394651);
     batchBoxes("Main straight grandstand", circuitMetal, frame);
@@ -1283,7 +1289,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         boxAt(service, side * (pit.dWall + 0.31), 1.72, 0.12, 0.58, 1.54, 0x232a2d),
         boxAt(service, side * (pit.dWall + 0.39), 1.73, 0.035, 0.39, 1.34, 0x527d87),
       );
-      if ((track.meta.id === "shanghai" || track.meta.id === "yas") && bay === 3) {
+      if (track.meta.id === "shanghai" && bay === 3) {
         // A glazed gallery spans the straight from the upper floor, clear above the racing line.
         const reach = edge + hw + 9;
         const mid = side * (edge - reach / 2);
@@ -2279,6 +2285,86 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       g.position.set(at.x, G(at.x, at.z), at.z);
       g.rotation.y = b() * 6.28;
       scene.add(g);
+    }
+  }
+
+  // Original Yas Marina-inspired architectural landmark. The trackside footprint
+  // is approximate and deliberately set back from barriers, not a surveyed building.
+  if (yas) {
+    const glass=glow(keep(new THREE.MeshStandardMaterial({color:0x527482,roughness:0.32,metalness:0.25,emissive:0x279fbc,emissiveIntensity:0})),0.85,0.04);
+    const shell=keep(new THREE.MeshStandardMaterial({color:0xdbe5e8,roughness:0.42,metalness:0.22}));
+    const shellLights=glow(keep(new THREE.MeshStandardMaterial({color:0xdde9ef,roughness:0.5,emissive:0x65c8ff,emissiveIntensity:0})),1.25,0.03);
+    // Find space near the hotel sector on either side without placing buildings in the road.
+    const hotelS=4380, axis=track.pos(hotelS,0);
+    const yaw=Math.atan2(axis.hx,axis.hz);
+    const wings: Box[]=[];
+    const fins: Box[]=[];
+    const roofs: THREE.Mesh[]=[];
+    const shellGeo=keep(new THREE.SphereGeometry(1,32,18));
+    const hotelPoints: {x:number;z:number;side:number}[]=[];
+    for(const side of [-1,1]){
+      for(let offset=50;offset<=150;offset+=10){
+        const q=track.pos(hotelS,side*offset);
+        if(!clearOfTrack(q.x,q.z,track,38,-1))continue;
+        const base=G(q.x,q.z);
+        hotelPoints.push({x:q.x,z:q.z,side});
+        const push=(x:number,z:number,y:number,w:number,h:number,d:number,color:number,arr:Box[])=>{
+          arr.push({x:q.x+axis.hz*x+axis.hx*z,z:q.z-axis.hx*x+axis.hz*z,y:base+y,w,h,d,yaw,color});
+        };
+        for(let floor=0;floor<7;floor++){
+          push(0,0,3.2+floor*3.3,32-floor*0.9,2.9,63-floor*1.9,0x537480,wings);
+          push(0,0,4.75+floor*3.3,33-floor*0.9,0.20,64-floor*1.9,0xe5ebec,fins);
+        }
+        // Low rounded gridshell above layered glazing; luminous ribs in a single batch.
+        const roof=new THREE.Mesh(shellGeo,shell);
+        roof.position.set(q.x,base+24,q.z);roof.rotation.y=yaw;roof.scale.set(18,4.8,35);roofs.push(roof);
+        for(let k=-6;k<=6;k++){
+          const v=k/7, h=4.4*Math.sqrt(1-v*v);
+          push(k*2.25,0,24+h,0.15,0.16,62*Math.sqrt(1-v*v),0xe6f7ff,fins);
+        }
+        break;
+      }
+    }
+    batchBoxes("Yas hotel glazed wings",glass,wings);
+    batchBoxes("Yas hotel luminous facade ribs",shellLights,fins);
+    scene.add(...roofs);
+    // High glazed bridge over the hotel-sector road, a separate lightweight mesh.
+    if(hotelPoints.length===2){
+      const a=hotelPoints[0],b=hotelPoints[1],dx=b.x-a.x,dz=b.z-a.z;
+      const length=Math.hypot(dx,dz), midX=(a.x+b.x)/2,midZ=(a.z+b.z)/2;
+      if(length>0 && length<220){
+        const atY=Math.max(G(a.x,a.z),G(b.x,b.z),axis.y)+12;
+        const bridge=new THREE.Mesh(keep(new THREE.BoxGeometry(length,3.2,6)),glass);
+        bridge.position.set(midX,atY,midZ);bridge.rotation.y=-Math.atan2(dz,dx);scene.add(bridge);
+        const cap=new THREE.Mesh(keep(new THREE.BoxGeometry(length,0.28,6.5)),shell);
+        cap.position.set(midX,atY+1.74,midZ);cap.rotation.copy(bridge.rotation);scene.add(cap);
+      }
+    }
+    // Marina basin and docks are compact scenery, with one water mesh and batched boats.
+    // Use a clear footprint so the new props cannot obscure the playable track.
+    let harbor: {x:number;z:number;hx:number;hz:number}|undefined;
+    for(const side of [-1,1])for(let offset=100;offset<=250&&!harbor;offset+=20){
+      const q=track.pos(4060,side*offset);
+      if(clearOfTrack(q.x,q.z,track,85,-1))harbor=q;
+    }
+    if(harbor){
+      const q=harbor, base=G(q.x,q.z)+0.5, hyaw=Math.atan2(q.hx,q.hz);
+      const basin=new THREE.Mesh(keep(new THREE.BoxGeometry(82,0.15,126)),keep(new THREE.MeshStandardMaterial({color:0x236b82,roughness:0.18,metalness:0.25})));
+      basin.position.set(q.x,base,q.z);basin.rotation.y=hyaw;scene.add(basin);
+      const docks:Box[]=[],boats:Box[]=[];
+      const add=(x:number,z:number,y:number,w:number,h:number,d:number,color:number,arr:Box[])=>arr.push({x:q.x+q.hz*x+q.hx*z,z:q.z-q.hx*x+q.hz*z,y:base+y,w,h,d,yaw:hyaw,color});
+      for(const x of [-40,40])add(x,0,.25,3,.5,126,0xb9c4c5,docks);
+      for(const z of [-61,61])add(0,z,.25,82,.5,3,0xb9c4c5,docks);
+      for(const z of [-38,0,38]){
+        add(0,z,.26,72,.5,2.8,0xc2b9a5,docks);
+        for(const x of [-28,-12,12,28]){
+          add(x,z+10,.7,4.2,1.3,13,0xf5f4ed,boats);
+          add(x,z+9,1.65,3.1,.85,5.8,0xdce9ec,boats);
+          add(x,z+8,2.08,2.8,.2,3.4,0x446675,boats);
+        }
+      }
+      batchBoxes("Yas marina pontoons",circuitMetal,docks);
+      batchBoxes("Yas marina yachts",circuitMetal,boats);
     }
   }
 
