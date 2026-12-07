@@ -248,7 +248,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // A circuit with its own model brings its own valley floor; this plane only fills the far edge
   ground.position.set(cx, track.meta.model ? -72 : -0.06, cz);
   ground.receiveShadow = true;
-  if (track.meta.id !== "silverstone-2024") scene.add(ground);
+  if (track.meta.id !== "silverstone-2024" && track.meta.id !== "silverstone-movie") scene.add(ground);
   if (!track.meta.model) {
     // fine land only where it is seen up close; the far plane carries the same field beyond
     const inPad = 320;
@@ -485,6 +485,26 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // 팀 색 판을 피트 월 위에 세워 어느 박스인지 트랙에서도 보이게 한다
       pylons.push(boxAt(s, side * (pit.dWall - 0.16), 1.0, 0.18, 0.72, 2.6, team.primary));
     });
+    // Movie-inspired pit branding, placed at the existing playable APXGP service bay.
+    // This is not a surveyed reconstruction of the historical garage number 27.
+    if (track.meta.id === "silverstone-movie") {
+      const bay = TEAMS.findIndex(t => t.id === "apex");
+      const s = pit.boxes[bay];
+      if (Number.isFinite(s)) {
+        const gold = keep(new THREE.MeshStandardMaterial({color:0xcba45a,roughness:0.48,metalness:0.22}));
+        const dark = keep(new THREE.MeshStandardMaterial({color:0x16181c,roughness:0.72}));
+        const signTex = keep(T.boardTexture("APX GP"));
+        const signMat = keep(new THREE.MeshStandardMaterial({map:signTex,roughness:0.7,side:THREE.DoubleSide}));
+        const q = track.pos(s,side*(pit.dWall-0.35));
+        const sign = new THREE.Group();
+        sign.position.set(q.x,q.y,q.z);sign.rotation.y=Math.atan2(q.hx,q.hz);
+        const post = new THREE.Mesh(keep(new THREE.BoxGeometry(0.10,1.35,0.10)),dark);post.position.y=0.675;sign.add(post);
+        const back = new THREE.Mesh(keep(new THREE.BoxGeometry(0.10,0.45,1.35)),gold);back.position.y=1.53;sign.add(back);
+        const face = new THREE.Mesh(keep(new THREE.PlaneGeometry(1.24,0.35)),signMat);face.rotation.y=Math.PI/2;face.position.set(0.056,1.53,0);sign.add(face);
+        const face2 = face.clone();face2.rotation.y=-Math.PI/2;face2.position.x=-0.056;sign.add(face2);
+        scene.add(sign);
+      }
+    }
     batchBoxes("Pit box floor markings", boxPaint, frames);
     batchBoxes("Pit wall team panels", glowStrip, pylons);
     {
@@ -503,7 +523,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
 
     // ---------- the model itself. Its grid is already in world metres, so it is added as it is.
     const group = new THREE.Group();
-    const isSilverstone = track.meta.id === "silverstone-2024";
+    const isSilverstone = track.meta.id === "silverstone-2024" || track.meta.id === "silverstone-movie";
     group.name = isSilverstone ? "Silverstone circuit model" : "Imola circuit model";
     scene.add(group);
     let dead = false;
