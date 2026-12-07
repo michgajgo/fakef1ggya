@@ -904,14 +904,27 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const cockpitHalo = new THREE.Group();
   cockpitHalo.visible = false;
   if (player) {
-    // The supplied shell halo reaches only y=0.89, below the corrected driver eye.
-    // This dashboard-only rig uses the same chassis footprint with an upper hoop and central pillar.
-    // Body-coloured composite upper hoop stays inside the dashboard lens, with a slim support.
-    const finish = new THREE.MeshStandardMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.39, metalness: 0.28, envMapIntensity: 0.9 });
-    const upper = tube([V(-0.35,0.83,-0.19), V(-0.40,1.10,0.30), V(-0.34,1.205,0.79), V(0,1.22,0.94), V(0.34,1.205,0.79), V(0.40,1.10,0.30), V(0.35,0.83,-0.19)], 0.039, 40, 12);
-    // Slim center strut connects the visible hoop to the nose; exterior model is unchanged.
-    const pillar = tube([V(0,0.68,1.10),V(0,0.87,1.03),V(0,1.22,0.94)],0.019,16,12);
-    add(cockpitHalo, merge([upper,pillar]), finish, false);
+    // The supplied shell halo reaches only y=0.89, below the corrected driver eye, so the
+    // dashboard view gets its own rig. It is the real hoop rather than an arch floating ahead of
+    // the car: a ring that surrounds the cockpit, so from the driver it reads as one wide band
+    // across the top of the screen whose ends run out of frame, exactly as the reference cockpit
+    // camera shows. The band is slightly lower at its centre because the camera sits below it and
+    // the sides of the ring are closer, which is the gentle downward arc seen in that view.
+    // Satin painted composite, not polished metal: the reference halo is a flat, matte band, and
+    // a glossy one picks up bright cloud reflections that read as beads of water along it.
+    const finish = new THREE.MeshStandardMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.54, metalness: 0.10, envMapIntensity: 0.4 });
+    const hoop = new THREE.TorusGeometry(0.67, 0.046, 12, 72).toNonIndexed();
+    hoop.rotateX(Math.PI / 2);
+    hoop.translate(0, 1.285, 0.30);
+    // The real hoop is a flat, wide blade of titanium, not a round pipe: squash the cross-section
+    // vertically about its own plane (the path stays a circle), so the band reads as a broad strip
+    // overhead with a crisp lower edge rather than a thick rope.
+    hoop.translate(0, -1.285, 0);
+    hoop.scale(1, 0.52, 1);
+    hoop.translate(0, 1.285, 0);
+    // Front strut from the hoop down to the nose: the slim titanium post of the real halo.
+    const pillar = tube([V(0, 0.60, 1.18), V(0, 0.88, 1.10), V(0, 1.245, 0.97)], 0.036, 16, 12);
+    add(cockpitHalo, merge([hoop, pillar]), finish, false);
   }
   body.add(cockpitHalo);
   const driver = [add(body, g.helmet, helmet), add(body, g.visor, m.visor, false), add(body, g.helmetStripe, stripe, false)];

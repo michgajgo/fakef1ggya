@@ -24,9 +24,14 @@ const top=screenY(wy+0.10), bottom=screenY(wy-0.10);
 assert.ok(top>0.32 && top<0.75 && bottom<1.02, "wheel stays in lower view at neutral steering");
 assert.ok(vision.includes("m.t !== this.sentAt"), "stale worker results rejected");
 assert.ok(vision.includes("poseInterval"), "pose budget separated from hand tracking");
-const haloTopY=1.22-y, haloTopZ=0.94-z;
+// The dashboard hoop is a ring, so its closest point is the centre of the front of the ring:
+// read the radius and the ring's own position from the model and project that point.
+const hoopR = Number(model.match(/TorusGeometry\(([\d.]+),/)?.[1]);
+const hoopAt = model.match(/hoop\.translate\(0, ([\d.]+), ([\d.]+)\)/);
+assert.ok(hoopR > 0 && hoopAt, "dashboard halo hoop exists");
+const haloTopY=Number(hoopAt[1])-y, haloTopZ=Number(hoopAt[2])+hoopR-z;
 const haloScreen=0.5-(haloTopY*Math.cos(pitch)-haloTopZ*Math.sin(pitch))/(2*(haloTopY*Math.sin(pitch)+haloTopZ*Math.cos(pitch))*tan);
-assert.ok(haloScreen>0 && haloScreen<0.25 && model.includes("V(0,1.22,0.94)"), "upper 3D halo projects into top quarter of dash view");
+assert.ok(haloScreen>0 && haloScreen<0.25 && hoopR >= 0.6, "wide dashboard halo projects into top quarter of dash view");
 assert.ok(model.includes("handsSpin.rotation.z = angle") && model.includes("setFromUnitVectors(up,direction.normalize())") && engine.includes("p.rig.updateHands(p.rig.wheel.rotation.z)"), "gloves follow wheel and articulated sleeves");
 assert.ok(engine.includes("p.rig.cockpitHands.visible = insideHead && !this.orbit"), "hands dashboard only");
 console.log("cockpit framing static regression passed", {top,bottom,haloScreen});
