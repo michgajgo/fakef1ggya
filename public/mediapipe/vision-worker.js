@@ -48,13 +48,27 @@ async function load(src, prefer) {
 }
 
 async function init(base, prefer, cdn) {
+  let delegate;
   try {
-    return await load({ wasm: base + "/wasm", hand: base + "/hand_landmarker.task", pose: base + "/pose_landmarker_lite.task" }, prefer);
+    delegate = await load({ wasm: base + "/wasm", hand: base + "/hand_landmarker.task", pose: base + "/pose_landmarker_lite.task" }, prefer);
   } catch (e) {
     hand = null;
     pose = null;
-    return await load(cdn || CDN, prefer);
+    delegate = await load(cdn || CDN, prefer);
   }
+  // Compile both model graphs on a throwaway frame before the camera opens. Otherwise the first
+  // real frame carries the pipeline and shader warm-up, and the wheel seems not to see the hands
+  // for half a second right after the camera starts.
+  try {
+    const cv = new OffscreenCanvas(256, 256);
+    const g = cv.getContext("2d");
+    g.fillStyle = "#808080";
+    g.fillRect(0, 0, 256, 256);
+    hand.detectForVideo(cv, 1);
+    pose.detectForVideo(cv, 1);
+    lastT = 2;
+  } catch (e) { /* a failed warm-up only costs the old first-frame stall */ }
+  return delegate;
 }
 
 self.onmessage = async (e) => {

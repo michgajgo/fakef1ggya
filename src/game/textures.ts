@@ -218,7 +218,9 @@ export function cloudTexture(seed: number) {
 }
 
 export function grassTexture(base: string, stripe: string) {
-  const S = 1024;
+  // 1536: small enough to build quickly on a tablet, four times the pixels of the old 1024 sheet,
+  // so a blade is about a centimetre wide on the ground instead of a smeared green streak.
+  const S = 1536;
   const [c, g] = canvas(S, S);
   const r = rng(11);
   // A cut lawn is never one flat green. Two soft gradients underneath the blade detail carry the
@@ -231,48 +233,60 @@ export function grassTexture(base: string, stripe: string) {
   lush.addColorStop(0.5, "rgba(0,0,0,0)");
   lush.addColorStop(1, "rgba(150,160,70,0.26)");
   g.fillStyle = lush; g.fillRect(0, 0, S, S);
-  // broad mottling: clumps of darker, thicker grass and paler dry patches
-  for (let k = 0; k < 150; k++) {
+  // broad mottling: clumps of darker, thicker grass, paler dry patches and bare soil showing
+  // through where the mowers never reach
+  for (let k = 0; k < 340; k++) {
     const t = r();
-    g.fillStyle = t < 0.45 ? `rgba(8,28,6,${0.06 + r() * 0.1})`
-      : t < 0.82 ? `rgba(150,168,74,${0.05 + r() * 0.08})`
-        : `rgba(122,98,52,${0.04 + r() * 0.05})`;
-    g.beginPath(); g.ellipse(r() * S, r() * S, 30 + r() * 150, 20 + r() * 90, r() * 3, 0, Math.PI * 2); g.fill();
+    g.fillStyle = t < 0.42 ? `rgba(8,28,6,${0.06 + r() * 0.11})`
+      : t < 0.78 ? `rgba(150,168,74,${0.05 + r() * 0.09})`
+        : t < 0.94 ? `rgba(122,98,52,${0.04 + r() * 0.06})`
+          : `rgba(70,54,32,${0.05 + r() * 0.07})`;
+    g.beginPath(); g.ellipse(r() * S, r() * S, 24 + r() * 190, 16 + r() * 110, r() * 3, 0, Math.PI * 2); g.fill();
   }
   // mown stripes: soft-edged bands, only a little lighter, at two widths so they never tile visibly
-  g.globalAlpha = 0.16;
+  g.globalAlpha = 0.18;
   g.fillStyle = stripe;
   g.fillRect(0, 0, S / 2, S);
-  for (let k = 0; k < 13; k++) {
-    const x = (k / 13) * S;
-    const grd = g.createLinearGradient(x, 0, x + S / 13, 0);
-    grd.addColorStop(0, "rgba(0,0,0,0.3)"); grd.addColorStop(0.5, "rgba(0,0,0,0)"); grd.addColorStop(1, "rgba(255,255,255,0.2)");
-    g.fillStyle = grd; g.fillRect(x, 0, S / 13, S);
+  for (let k = 0; k < 19; k++) {
+    const x = (k / 19) * S;
+    const grd = g.createLinearGradient(x, 0, x + S / 19, 0);
+    grd.addColorStop(0, "rgba(0,0,0,0.34)"); grd.addColorStop(0.5, "rgba(0,0,0,0)"); grd.addColorStop(1, "rgba(255,255,255,0.24)");
+    g.fillStyle = grd; g.fillRect(x, 0, S / 19, S);
   }
   g.globalAlpha = 1;
-  // individual blades: dense short strokes in three depth layers, dark roots to a bright tip
-  for (let k = 0; k < 26000; k++) {
-    const x = r() * S, y = r() * S, len = 3 + r() * 10, lean = (r() - 0.5) * 6;
+  // individual blades: dense short strokes in three depth layers, dark roots to a bright tip.
+  // 46k blades on a 1536 sheet is roughly one blade every 19 pixels, which is what gives the
+  // turf its fine nap even where the camera is only a metre above it.
+  for (let k = 0; k < 46000; k++) {
+    const x = r() * S, y = r() * S, len = 4 + r() * 13, lean = (r() - 0.5) * 7;
     const lum = r();
-    g.strokeStyle = lum < 0.45
-      ? `rgba(14,38,8,${0.2 + r() * 0.24})`
-      : lum < 0.88
-        ? `rgba(${88 + r() * 80 | 0},${146 + r() * 74 | 0},${44 + r() * 54 | 0},${0.14 + r() * 0.22})`
-        : `rgba(${166 + r() * 60 | 0},${196 + r() * 50 | 0},${92 + r() * 40 | 0},${0.1 + r() * 0.16})`;
-    g.lineWidth = 0.6 + r() * 1.0;
+    g.strokeStyle = lum < 0.44
+      ? `rgba(12,34,7,${0.2 + r() * 0.26})`
+      : lum < 0.9
+        ? `rgba(${84 + r() * 86 | 0},${140 + r() * 82 | 0},${40 + r() * 58 | 0},${0.14 + r() * 0.24})`
+        : `rgba(${168 + r() * 62 | 0},${198 + r() * 48 | 0},${94 + r() * 42 | 0},${0.1 + r() * 0.18})`;
+    g.lineWidth = 0.5 + r() * 1.05;
     g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + lean * 0.5, y - len * 0.6, x + lean, y - len); g.stroke();
   }
-  // a few clover tufts and tiny flowers, so the surface is not only blades
-  for (let k = 0; k < 220; k++) {
-    const x = r() * S, y = r() * S, s = 1.4 + r() * 2.2;
-    g.fillStyle = r() < 0.7 ? `rgba(28,66,22,${0.25 + r() * 0.3})` : `rgba(232,232,210,${0.3 + r() * 0.35})`;
+  // a second pass of pale, sunlit tips: only the tallest blades catch the light, and it is this
+  // sparse highlight that reads as depth instead of a flat painted green
+  for (let k = 0; k < 9000; k++) {
+    const x = r() * S, y = r() * S, len = 6 + r() * 12, lean = (r() - 0.5) * 8;
+    g.strokeStyle = `rgba(${186 + r() * 46 | 0},${214 + r() * 34 | 0},${118 + r() * 46 | 0},${0.06 + r() * 0.12})`;
+    g.lineWidth = 0.5 + r() * 0.8;
+    g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + lean * 0.4, y - len * 0.7, x + lean, y - len); g.stroke();
+  }
+  // clover tufts, tiny flowers and a little leaf litter, so the surface is not only blades
+  for (let k = 0; k < 520; k++) {
+    const x = r() * S, y = r() * S, s = 1.4 + r() * 2.6;
+    g.fillStyle = r() < 0.7 ? `rgba(26,64,20,${0.24 + r() * 0.32})` : r() < 0.92 ? `rgba(232,232,210,${0.3 + r() * 0.4})` : `rgba(206,186,84,${0.25 + r() * 0.3})`;
     for (let q = 0; q < 3; q++) {
-      g.beginPath(); g.arc(x + Math.cos(q * 2.1) * s, y + Math.sin(q * 2.1) * s, 0.8 + r(), 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(x + Math.cos(q * 2.1) * s, y + Math.sin(q * 2.1) * s, 0.8 + r() * 1.1, 0, Math.PI * 2); g.fill();
     }
   }
   const img = g.getImageData(0, 0, S, S);
   for (let i = 0; i < img.data.length; i += 4) {
-    const n = (r() - 0.5) * 22;
+    const n = (r() - 0.5) * 26;
     img.data[i] += n * 0.5; img.data[i + 1] += n; img.data[i + 2] += n * 0.3;
   }
   g.putImageData(img, 0, 0);

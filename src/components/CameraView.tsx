@@ -43,26 +43,83 @@ export default function CameraView({ vision, large }: { vision: Vision; large?: 
         ctx.lineTo(s.shoulders[1].x * w, s.shoulders[1].y * h);
         ctx.stroke();
       }
-      const col = s.gesture === "drs" ? "rgba(201,155,255,0.95)" : "rgba(43,212,107,0.95)";
+      const rgb = s.gesture === "drs" ? "188,140,255" : "43,212,107";
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       for (const hand of s.points) {
-        ctx.strokeStyle = col;
-        ctx.lineWidth = large ? 3 : 2;
+        const pt = (i: number): [number, number] => [hand[i].x * w, hand[i].y * h];
+        const wrist = pt(0), knee = pt(9);
+        // the hand's own size, so the skeleton keeps its proportions at any distance
+        const span = Math.max(8, Math.hypot(knee[0] - wrist[0], knee[1] - wrist[1]));
+        // a translucent glove across the palm: wrist, thumb base and the four knuckles
+        const palmPts = [0, 1, 2, 5, 9, 13, 17].map(pt);
         ctx.beginPath();
-        for (const [a, b] of BONES) { ctx.moveTo(hand[a].x * w, hand[a].y * h); ctx.lineTo(hand[b].x * w, hand[b].y * h); }
-        ctx.stroke();
-        ctx.fillStyle = "#fff";
-        for (const p of hand) { ctx.beginPath(); ctx.arc(p.x * w, p.y * h, large ? 2.6 : 1.8, 0, Math.PI * 2); ctx.fill(); }
+        ctx.moveTo(palmPts[0][0], palmPts[0][1]);
+        for (const q of palmPts.slice(1)) ctx.lineTo(q[0], q[1]);
+        ctx.closePath();
+        ctx.fillStyle = `rgba(${rgb},0.20)`;
+        ctx.fill();
+        // bones: a dark underlay, a coloured core and a thin bright edge, tapered from the wrist
+        const bone = (a: number, b: number) => {
+          const A = pt(a), B = pt(b);
+          const wgt = a === 0 || b === 0 ? 1 : a === 5 || b === 5 ? 0.85 : 0.68;
+          ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]);
+          ctx.strokeStyle = "rgba(0,0,0,0.42)";
+          ctx.lineWidth = span * 0.19 * wgt + (large ? 2.2 : 1.4);
+          ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]);
+          ctx.strokeStyle = `rgba(${rgb},0.92)`;
+          ctx.lineWidth = span * 0.12 * wgt + (large ? 1.2 : 0.8);
+          ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]);
+          ctx.strokeStyle = "rgba(255,255,255,0.55)";
+          ctx.lineWidth = Math.max(0.7, span * 0.035 * wgt);
+          ctx.stroke();
+        };
+        for (const [a, b] of BONES) bone(a, b);
+        // joints: rings at the knuckles, solid tips on the fingers
+        for (let i = 0; i < hand.length; i++) {
+          const q = pt(i);
+          const tip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
+          const r = span * (tip ? 0.075 : i === 0 ? 0.085 : 0.055);
+          ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, Math.PI * 2);
+          ctx.fillStyle = tip ? "#ffffff" : "rgba(255,255,255,0.82)";
+          ctx.fill();
+          ctx.strokeStyle = `rgba(${rgb},0.95)`;
+          ctx.lineWidth = Math.max(0.8, span * 0.025);
+          ctx.stroke();
+        }
       }
       if (s.wheel) {
         const mx = s.wheel.x * w, my = s.wheel.y * h, r = s.wheel.r * h * 1.04;
         const a = ((s.rawAngle - s.center) * Math.PI) / 180;
-        ctx.strokeStyle = s.source === "hands" ? "rgba(255,255,255,0.6)" : "rgba(245,197,24,0.6)";
-        ctx.lineWidth = large ? 7 : 4;
-        ctx.beginPath(); ctx.arc(mx, my, r, 0, Math.PI * 2); ctx.stroke();
+        const trusted = s.source === "hands";
+        // rim: a soft outer ring, the dark rim band and a bright inner edge, so it reads as a wheel
+        ctx.beginPath(); ctx.arc(mx, my, r, 0, Math.PI * 2);
+        ctx.strokeStyle = trusted ? "rgba(255,255,255,0.14)" : "rgba(245,197,24,0.14)";
+        ctx.lineWidth = r * 0.20; ctx.stroke();
+        ctx.beginPath(); ctx.arc(mx, my, r, 0, Math.PI * 2);
+        ctx.strokeStyle = trusted ? "rgba(255,255,255,0.78)" : "rgba(245,197,24,0.7)";
+        ctx.lineWidth = large ? 3 : 2.2; ctx.stroke();
+        // tick marks every 45°, so the amount of lock is easy to read
+        ctx.strokeStyle = "rgba(255,255,255,0.42)";
+        ctx.lineWidth = large ? 2 : 1.4;
+        for (let k = 0; k < 8; k++) {
+          const t = (k / 8) * Math.PI * 2;
+          const c = Math.cos(t), n = Math.sin(t);
+          ctx.beginPath();
+          ctx.moveTo(mx + c * r * 0.88, my + n * r * 0.88);
+          ctx.lineTo(mx + c * r * 1.06, my + n * r * 1.06);
+          ctx.stroke();
+        }
+        // centre stripe: the leader that shows the steering angle at a glance
         ctx.strokeStyle = "#e10600";
-        ctx.lineWidth = large ? 4 : 3;
+        ctx.lineWidth = large ? 4.5 : 3;
         ctx.beginPath(); ctx.moveTo(mx - Math.cos(a) * r, my - Math.sin(a) * r); ctx.lineTo(mx + Math.cos(a) * r, my + Math.sin(a) * r); ctx.stroke();
-        // top marker shows the turn like a real wheel's centre stripe
+        // hub and the yellow top marker (like a real wheel's centre mark)
+        ctx.beginPath(); ctx.arc(mx, my, r * 0.10, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(10,12,18,0.72)"; ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.55)"; ctx.lineWidth = large ? 2 : 1.2; ctx.stroke();
         ctx.fillStyle = "#f5c518";
         ctx.beginPath(); ctx.arc(mx + Math.sin(a) * r, my - Math.cos(a) * r, large ? 7 : 4, 0, Math.PI * 2); ctx.fill();
       }

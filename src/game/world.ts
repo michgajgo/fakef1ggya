@@ -114,13 +114,22 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const skyGeo = keep(new THREE.SphereGeometry(5000, 32, 16));
   const skyMat = keep(new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, stars: { value: 0 }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, glow: { value: new THREE.Color() }, flash: { value: 0 } },
+    uniforms: { top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, stars: { value: 0 }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() }, glow: { value: new THREE.Color() }, flash: { value: 0 }, cloudCol: { value: new THREE.Color(0xffffff) }, cover: { value: 0.2 }, cloudA: { value: 0.8 }, time: { value: 0 } },
     // the same tone mapping and output colour space as the lit materials: without this the dome was
     // written as raw linear values and read back differently depending on the render path
     toneMapped: true,
     vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_Position.z = gl_Position.w; }",
     fragmentShader: `uniform vec3 top; uniform vec3 hor; uniform float stars; uniform vec3 sunDir; uniform vec3 sunCol; uniform vec3 glow; uniform float flash; varying vec3 vP;
+      uniform vec3 cloudCol; uniform float cover; uniform float cloudA; uniform float time;
       float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,45.164)))*43758.5453); }
+      float vn(vec2 p){
+        vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+        float a = h(vec3(i, 0.0)), b = h(vec3(i + vec2(1.0,0.0), 0.0));
+        float c2 = h(vec3(i + vec2(0.0,1.0), 0.0)), d = h(vec3(i + vec2(1.0,1.0), 0.0));
+        return mix(mix(a, b, f.x), mix(c2, d, f.x), f.y);
+      }
+      // three octaves is enough for a cloud edge at this distance and keeps the dome cheap
+      float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 3; i++) { s += a * vn(p); p *= 2.07; a *= 0.5; } return s; }
       void main(){
         float y = max(vP.y, 0.0);
         vec3 dir = normalize(vP);
@@ -144,6 +153,20 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         // the moon, opposite the sun
         float m = max(dot(dir, -sunDir), 0.0);
         c += stars * (smoothstep(0.99985, 0.99992, m) * vec3(0.85, 0.88, 0.95) + pow(m, 300.0) * vec3(0.10, 0.12, 0.18));
+        // ---- the cloud deck, painted into the dome itself. The billboards give the big shapes,
+        // but between them the sky used to be perfectly clean; a real overcast sky is a
+        // continuous sheet with structure, and its edge against the blue is what sells depth.
+        if (cover > 0.02) {
+          vec2 cuv = dir.xz / max(abs(dir.y) + 0.08, 0.08) * 0.55 + vec2(time * 0.006, time * 0.0035);
+          float n = fbm(cuv);
+          float lo = 0.66 - 0.36 * cover;
+          float cl = smoothstep(lo, lo + 0.22, n) * cloudA * smoothstep(0.01, 0.24, y);
+          vec3 lit = cloudCol * (0.80 + 0.5 * n);
+          lit += glow * pow(max(dot(dir, sunDir), 0.0), 6.0) * 0.35;
+          // the underside is a little darker than the sunlit top, which gives the sheet volume
+          lit *= mix(0.88, 1.06, smoothstep(0.0, 0.55, y));
+          c = mix(c, lit, cl * 0.92);
+        }
         // a strike turns the whole dome a cold, near-white blue for a moment
         c += flash * (0.55 + 0.45 * y) * vec3(0.72, 0.78, 1.0);
         gl_FragColor = vec4(c, 1.0);
@@ -179,7 +202,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   groundTex.repeat.set((span + 6000) / 14, (span + 6000) / 14);
   // split into tiles: one huge quad loses depth precision near the camera and shows through the road
   const groundSeg = Math.min(128, Math.ceil((span + 6000) / 60));
-  const groundMat = keep(new THREE.MeshStandardMaterial({ map: groundTex, bumpMap: groundTex, bumpScale: 0.12, roughness: 1 }));
+  const groundMat = keep(new THREE.MeshStandardMaterial({ map: groundTex, bumpMap: groundTex, bumpScale: 0.18, roughness: 1 }));
   // A second, finer sample of the same lawn, broad lush/dry patches and faint mowing stripes, all
   // in world space: the outfield keeps its texture at distance instead of blurring into flat green.
   if (cfg.ground === "grass" && !track.meta.street) {
@@ -207,7 +230,12 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
           float lawnPatch = gnoise(gp * 0.021) * 0.6 + gnoise(gp * 0.07) * 0.4;
           diffuseColor.rgb *= mix(vec3(0.78, 0.84, 0.6), vec3(1.12, 1.07, 0.92), lawnPatch);
           float band = smoothstep(0.46, 0.54, fract(gp.x * 0.045)) - 0.5;
-          diffuseColor.rgb *= 1.0 + band * 0.10 * vec3(1.0, 1.04, 0.9);`);
+          diffuseColor.rgb *= 1.0 + band * 0.10 * vec3(1.0, 1.04, 0.9);
+          // near the car, two octaves of small clump shading sit on top of the blade texture; it
+          // fades with distance so the far field stays smooth instead of crawling with noise
+          float near = 1.0 - smoothstep(35.0, 150.0, distance(cameraPosition, vGroundPos));
+          float clump = gnoise(gp * 1.9) * 0.62 + gnoise(gp * 5.3) * 0.38;
+          diffuseColor.rgb *= mix(1.0, 0.70 + 0.60 * clump, near * 0.8);`);
     };
   }
   // The land follows the circuit's real terrain (track.groundAt): the verges meet the road at
@@ -1667,30 +1695,39 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // A flat green plane is the giveaway of a cheap circuit. Thousands of instanced blade clusters
   // just outside the painted run-off give the verge a real silhouette and catch the low sun.
   if (cfg.ground === "grass" && !track.meta.street) {
-    const tg = keep(new THREE.BufferGeometry());
-    {
+    // A blade cluster is 13 leaning triangles with dark roots and a sunlit tip, all in one
+    // geometry so a whole verge is still a single instanced draw call.
+    const bladeCluster = (count: number, minH: number, maxH: number, seed: number) => {
+      const g = keep(new THREE.BufferGeometry());
       const pos: number[] = [], col: number[] = [];
-      const rr = mulberry(track.n * 9173 + 41);
-      for (let b = 0; b < 8; b++) {
+      const rr = mulberry(seed);
+      for (let b = 0; b < count; b++) {
         const a = rr() * Math.PI * 2;
-        const r0 = 0.05 + rr() * 0.12;
+        const r0 = 0.03 + rr() * 0.16;
         const bx = Math.cos(a) * r0, bz = Math.sin(a) * r0;
-        const h = 0.26 + rr() * 0.36;
-        const lean = 0.08 + rr() * 0.14;
-        const w = 0.018 + rr() * 0.02;
+        const h = minH + rr() * (maxH - minH);
+        const lean = 0.07 + rr() * 0.17;
+        const w = 0.016 + rr() * 0.022;
         const dx = Math.cos(a + 1.57) * w, dz = Math.sin(a + 1.57) * w;
         pos.push(bx - dx, 0, bz - dz, bx + dx, 0, bz + dz,
           bx + Math.cos(a) * lean, h, bz + Math.sin(a) * lean);
-        const tip = 0.5 + rr() * 0.35;
-        col.push(0.12, 0.22, 0.08, 0.12, 0.22, 0.08, tip * 0.95, tip * 1.18, tip * 0.62);
+        const tip = 0.5 + rr() * 0.38;
+        col.push(0.10, 0.20, 0.07, 0.10, 0.20, 0.07, tip * 0.95, tip * 1.22, tip * 0.58);
       }
-      tg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-      tg.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-      tg.computeVertexNormals();
-    }
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+      g.computeVertexNormals();
+      return g;
+    };
+    const tg = bladeCluster(13, 0.24, 0.68, track.n * 9173 + 41);
+    // the wider field beyond the mown verge: fewer, shorter blades in a bigger, softer clump
+    const tgFar = bladeCluster(5, 0.15, 0.34, track.n * 9173 + 47);
     const spots: THREE.Matrix4[] = [];
+    const tints: THREE.Color[] = [];
+    const farSpots: THREE.Matrix4[] = [];
     const td = new THREE.Object3D();
     const trand = mulberry(track.n * 37 + 3);
+    const tint = new THREE.Color();
     for (let i = 0; i < n; i++) {
       const s = i * track.step;
       for (const side of [1, -1]) {
@@ -1700,19 +1737,36 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
         if (wa - start < 2.4) continue;
         // the outside of a fast corner is a gravel trap, not a lawn
         if (corner[i] > 1 / 160 && Math.sign(track.kappa[i]) !== side) continue;
-        if (trand() > 0.72) continue;
-        const d = side * (start + trand() * Math.min(wa - start - 1.2, 10));
+        if (trand() > 0.5) continue;
+        const d = side * (start + trand() * Math.min(wa - start - 1.2, 16));
         const q = track.pos(s, d);
         td.position.set(q.x, q.y - 0.03, q.z);
         td.rotation.set(0, trand() * 6.283, 0);
-        const sc = 0.8 + trand() * 1.0;
-        td.scale.set(sc, sc * (0.85 + trand() * 0.5), sc);
+        const sc = 0.8 + trand() * 1.15;
+        td.scale.set(sc, sc * (0.8 + trand() * 0.6), sc);
         td.updateMatrix();
         spots.push(td.matrix.clone());
+        // a little more yellow where the grass is dry, a little bluer in the shade of a corner
+        tint.setRGB(0.82 + trand() * 0.36, 0.86 + trand() * 0.26, 0.78 + trand() * 0.26);
+        tints.push(tint.clone());
+        // and a looser, shorter field further out, so the lawn keeps texture into the middle distance
+        if (trand() < 0.8) {
+          const fd = side * (start + 15 + trand() * 34);
+          if (Math.abs(fd) < wa - 1.5) {
+            const fq = track.pos(s + (trand() - 0.5) * 3, fd);
+            td.position.set(fq.x, fq.y - 0.04, fq.z);
+            td.rotation.set(0, trand() * 6.283, 0);
+            const fs = 1.2 + trand() * 1.5;
+            td.scale.set(fs, fs * (0.8 + trand() * 0.5), fs);
+            td.updateMatrix();
+            farSpots.push(td.matrix.clone());
+          }
+        }
       }
     }
-    const tufts = new THREE.InstancedMesh(tg, keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide })), spots.length);
-    spots.forEach((m, k) => tufts.setMatrixAt(k, m));
+    const tuftMat = keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }));
+    const tufts = new THREE.InstancedMesh(tg, tuftMat, spots.length);
+    spots.forEach((m, k) => { tufts.setMatrixAt(k, m); tufts.setColorAt(k, tints[k]); });
     // one instanced draw covers the whole circuit, so before this every blade cluster on the map
     // was submitted even when it stood behind the camera. The bounding sphere lets the verge that
     // is in view be drawn and the rest be skipped.
@@ -1720,6 +1774,14 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     tufts.frustumCulled = true;
     tufts.name = "Verge grass";
     scene.add(tufts);
+    if (farSpots.length) {
+      const far = new THREE.InstancedMesh(tgFar, tuftMat, farSpots.length);
+      farSpots.forEach((m, k) => far.setMatrixAt(k, m));
+      far.computeBoundingSphere();
+      far.frustumCulled = true;
+      far.name = "Field grass";
+      scene.add(far);
+    }
   }
 
   // ---------- trees
@@ -2287,6 +2349,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       const u = skyMat.uniforms;
       u.top.value.copy(k.top); u.hor.value.copy(k.hor); u.stars.value = k.stars; u.sunDir.value.copy(k.sunDir);
       u.sunCol.value.copy(k.sun); u.glow.value.copy(k.glow);
+      u.cloudCol.value.copy(k.cloud); u.cover.value = k.cover; u.cloudA.value = k.cloudA;
       hemi.color.copy(k.hemiSky); hemi.groundColor.copy(k.hemiGround); hemi.intensity = k.hemiI;
       sun.color.copy(k.sun); sun.intensity = k.sunI;
       sunOffset.copy(k.lightDir).multiplyScalar(220);
@@ -2405,6 +2468,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       // The deck is not a painted sky: it drifts. A slow turn of the whole layer moves the puffs
       // across the circuit, and a gentle swell lifts them, so the sky is never quite the same.
       clouds.rotation.y += dt * 0.0026;
+      // the painted deck drifts with it, on its own slower clock so the two layers never lock
+      skyMat.uniforms.time.value += dt * 0.35;
       // the crowd bobs as the cars go by; only the people within sight are redrawn, every
       // fourth frame, so a full barrier of them costs almost nothing
       if (fanBody && fanHead && fanArm && fanFlag && fanCap) {

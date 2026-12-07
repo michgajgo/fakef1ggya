@@ -257,6 +257,17 @@ export class Vision {
       // no local model files on this host: use the official CDN copies
       await load(MODEL_CDN);
     }
+    // Build the model graphs before the first real frame. Without this the very first inference
+    // after the camera opens pays for the shader compile, which is the half-second of "the wheel
+    // does not recognise me yet" at the start of every session.
+    try {
+      const warm = document.createElement("canvas");
+      warm.width = 256; warm.height = 256;
+      const wg = warm.getContext("2d");
+      if (wg) { wg.fillStyle = "#808080"; wg.fillRect(0, 0, 256, 256); }
+      this.hand?.detectForVideo(warm, 1);
+      this.pose?.detectForVideo(warm, 1);
+    } catch { /* a warm-up that fails changes nothing */ }
     this.state.mode = "main";
   }
 
@@ -272,7 +283,9 @@ export class Vision {
       this.frame++;
       // Hands drive steering; body pose only needs to keep the shoulder reference current.
       // Keep the faster recovery cadence when tracking is lost or only one hand is visible.
-      const poseInterval = this.state.hands < 2 ? 60 : this.state.latency < 25 ? 100 : this.zoomed ? 120 : 180;
+      // Pose only supplies the shoulder line and the far-away zoom square; running it less often
+      // leaves the single worker to the hand model, which is what makes a turn answer sooner.
+      const poseInterval = this.state.hands < 2 ? 70 : this.state.latency < 25 ? 140 : this.zoomed ? 180 : 260;
       const wantPose = now - this.lastPoseRequest >= poseInterval;
       if (wantPose) this.lastPoseRequest = now;
       if (now - this.lumT > 500) { this.lumT = now; this.measureLight(); }
@@ -285,12 +298,14 @@ export class Vision {
         this.sentAt = now;
         const worker = this.worker;
         const src = this.boosted(v);
-        // Keep the full 720p capture for small/lost hands and difficult lighting. For already
-        // stable, sufficiently large hands, reduce transfer/inference pixels only under load.
-        const reduce = this.state.hands === 2 && this.state.quality.light === "ok" &&
-          this.state.quality.distance === "near" && !this.zoomed && this.state.latency > 25 && v.videoWidth > 960;
-        const bitmapPromise = reduce
-          ? createImageBitmap(src, { resizeWidth: 960, resizeHeight: Math.max(1, Math.round(v.videoHeight * 960 / v.videoWidth)), resizeQuality: "low" }).catch(() => createImageBitmap(src))
+        // Keep the full capture while the hands are still being found (the extra pixels are what
+        // lets the detector pick them up at arm's length). Once both are tracked there is nothing
+        // left to discover, so a smaller frame goes to the model: the picture stays the same but
+        // each inference is shorter, and the wheel follows the hands with less lag.
+        const stable = this.state.hands === 2 && this.state.quality.light === "ok" && !this.zoomed;
+        const cap = stable ? (this.state.latency > 34 ? 864 : 1024) : 0;
+        const bitmapPromise = cap && v.videoWidth > cap
+          ? createImageBitmap(src, { resizeWidth: cap, resizeHeight: Math.max(1, Math.round(v.videoHeight * cap / v.videoWidth)), resizeQuality: "low" }).catch(() => createImageBitmap(src))
           : createImageBitmap(src);
         void bitmapPromise.then((bitmap) => {
           if (!this.running || this.worker !== worker || this.sentAt !== now) { bitmap.close(); return; }
@@ -386,7 +401,9 @@ export class Vision {
       const [a, b] = pose;
       const sw = Math.hypot((a[0] - b[0]) * W, (a[1] - b[1]) * H);
       const z = Math.max((3.6 * sw) / W, (2.9 * sw) / H);
-      this.zoomed = this.zoomed ? z < 0.86 : z < 0.72;
+      // engage the zoom a little earlier, so a player sitting back is tracked from the first frame
+      // instead of waiting for the detector to fail on a handful of tiny hands
+      this.zoomed = this.zoomed ? z < 0.9 : z < 0.78;
       if (this.zoomed) {
         let zz = clamp(z, 0.52, 1);
         const cx = (a[0] + b[0]) / 2, cy = ((a[1] + b[1]) / 2) * H + 0.45 * sw;
