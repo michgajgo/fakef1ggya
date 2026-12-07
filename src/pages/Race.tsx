@@ -67,7 +67,10 @@ export default function RacePage() {
     phoneRef.current = peer; setWheelCode(code); setPhoneStatus(peer.status); setPhoneCopied(false);
     peer.onStatus = setPhoneStatus;
     peer.onVerify = setPhoneVerify;
-    const health = window.setInterval(() => setPhoneReady(!!peer.read()), 150);
+    let shown=false;
+    const setLive=(live:boolean)=>{if(live!==shown){shown=live;setPhoneReady(live);}};
+    peer.onInput=()=>setLive(true);
+    const health = window.setInterval(() => setLive(peer.recentInput()), 100);
     return () => { clearInterval(health); peer.close(); if (phoneRef.current === peer) phoneRef.current = null; };
   }, [control, phoneVersion]);
   function approvePhone() { phoneRef.current?.approve(); setPhoneVerify(""); }
@@ -335,7 +338,7 @@ export default function RacePage() {
       if (control === "phone") {
         const peer = phoneRef.current;
         if (peer !== remotePeer) { remotePeer = peer; remotePit = remoteCamera = remoteReset = 0; revHold = 0; phoneRumble = -Infinity; lastImpact = 0; }
-        const p = peer?.read(now);
+        const p = peer?.read();
         if (!p) {
           r.input.steer = 0; r.input.throttle = 0; r.input.brake = 0.55;
           r.input.auto = r.input.reverse = r.input.drs = false; revHold = 0;
