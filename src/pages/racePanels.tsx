@@ -32,30 +32,26 @@ export function RacePanels() {
       )}
       {/* tyre + pit */}
       {phase !== "grid" && hud && (
-        <div className="absolute right-2 top-[7.5rem] flex flex-col items-end gap-1.5">
-          <div className={`lg-chip pointer-events-none flex max-w-[15rem] items-center gap-2 px-2.5 py-1.5 text-[11px] ${hud.drs.available ? "lg-chip-on" : ""}`} aria-live="polite">
+        <div className="absolute right-2 top-[5.8rem] flex flex-col items-end gap-1">
+          <div className={`lg-chip pointer-events-none flex max-w-[11rem] items-center gap-1 px-2 py-1 text-[10px] ${hud.drs.available ? "lg-chip-on" : ""}`} aria-live="polite">
             <span className={`font-display text-[12px] font-bold ${hud.drs.on ? "text-[#2bd46b]" : hud.drs.available ? "text-[#f5c518]" : "text-[#8a93a6]"}`}>DRS</span>
             <span className="text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
               {hud.drs.on ? "열림 · 최고 속도" : hud.drs.available ? (control === "camera" ? "사용 가능 · 손바닥 위로" : "사용 가능 · D 키 / 화면 버튼") : hud.drs.reason}
             </span>
           </div>
-          <div className="lg-chip pointer-events-none flex items-center gap-2 px-2.5 py-1.5">
-            <TireIcon c={hud.tire} />
-            <div>
-              <div className="text-[11px] leading-none text-[#aab2c3]">{TIRES[hud.tire].name}</div>
-              <div className="mt-1 h-1.5 w-16 overflow-hidden rounded bg-white/15">
-                <div className={`h-full ${hud.wear > 1 ? "bg-[#ff3b30]" : hud.wear > 0.7 ? "bg-[#f5c518]" : "bg-[#2bd46b]"}`} style={{ width: `${Math.max(0, 100 - Math.min(1, hud.wear) * 100)}%` }} />
+          <div className="pointer-events-none flex items-center gap-2 rounded bg-black/40 px-2 py-1 text-[10px] tabular-nums" aria-label="차량 및 타이어 상태">
+            <DamagePanel d={hud.damage} />
+            <div className="flex flex-col gap-0.5">
+              <div className="flex items-center gap-1">
+                <span className="font-bold" style={{color:TIRES[hud.tire].color}}>{TIRES[hud.tire].short}</span>
+                <span className="h-1 w-10 overflow-hidden rounded bg-white/20"><span className="block h-full" style={{width:`${Math.max(0,100-hud.wear*100)}%`,background:hud.wear>0.7?"#ffb72e":"#40e57a"}} /></span>
+                <span>{Math.max(0,Math.round(100-hud.wear*100))}%</span>
+              </div>
+              <div className="flex gap-2 text-white/80">
+                <span title="노면 온도">노면 {hud.surfaceTemp.toFixed(0)}°</span>
+                <span title="타이어 온도" className={hud.tireTemp>132?"text-red-400":"text-cyan-300"}>타이어 {hud.tireTemp}°</span>
               </div>
             </div>
-            <span className="w-9 text-right font-display text-sm tabular-nums">{Math.max(0, Math.round(100 - hud.wear * 100))}%</span>
-          </div>
-          <DamagePanel d={hud.damage} />
-          <div className="lg-chip pointer-events-none flex items-center justify-center gap-2 px-2.5 py-1.5 text-[11px]">
-            <span className="text-[#aab2c3]">노면</span>
-            <span className="font-display text-sm tabular-nums">{hud.surfaceTemp.toFixed(0)}°</span>
-            <span className="text-[#aab2c3]">타이어</span>
-            <span className={`font-display text-sm tabular-nums ${hud.tireTemp > 132 ? "text-[#ff6b6b]" : hud.tireTemp < 80 ? "text-[#9ed7ff]" : "text-[#2bd46b]"}`}>{hud.tireTemp}°</span>
-            <span className="text-[#5b6478]" title="웹GPU 가속">{hud.gpu === "webgpu" ? "WebGPU" : "WebGL"}</span>
           </div>
           {phase === "racing" && (hud.weather === "rain" || hud.damp || hud.tire === "wet" || hud.tire === "intermediate") && (
             <div className="lg-chip px-2.5 py-1.5 text-[11px] text-[#b9dcff]">

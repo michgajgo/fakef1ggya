@@ -167,10 +167,10 @@ export class EngineAudio {
 
     const shaper = ctx.createWaveShaper();
     const curve = new Float32Array(1024);
-    for (let i = 0; i < 1024; i++) { const x = (i / 1023) * 2 - 1; curve[i] = Math.tanh(x * 1.8); }
+    for (let i = 0; i < 1024; i++) { const x = (i / 1023) * 2 - 1; curve[i] = Math.tanh(x * 1.32); }
     shaper.curve = curve;
     shaper.oversample = "2x";
-    const drive = ctx.createGain(); drive.gain.value = 0.4; // two saws and a square sum to 2.25: keep them inside the curve
+    const drive = ctx.createGain(); drive.gain.value = 0.34; // two saws and a square sum to 2.25: keep them inside the curve
     drive.connect(shaper);
     // a narrow peak riding on top of the low-pass: the metallic rasp of the exhaust note
     this.rasp = ctx.createBiquadFilter();
@@ -186,14 +186,14 @@ export class EngineAudio {
     // Original harmonic spectra, not samples from a commercial game. The firing
     // fundamental is the V6 pulse; the lower mechanical order supplies body.
     const wave = (harmonics: number[]) => ctx.createPeriodicWave(new Float32Array(harmonics.length), new Float32Array(harmonics));
-    this.o1 = ctx.createOscillator(); this.o1.setPeriodicWave(wave([0,1,0.57,0.39,0.24,0.18,0.11,0.08,0.04,0.025]));
-    this.o2 = ctx.createOscillator(); this.o2.setPeriodicWave(wave([0,0.75,0.28,0.62,0.19,0.34,0.13,0.16,0.07])); this.o2.detune.value = 3;
+    this.o1 = ctx.createOscillator(); this.o1.setPeriodicWave(wave([0,1,0.48,0.42,0.21,0.16,0.10,0.075,0.035,0.02]));
+    this.o2 = ctx.createOscillator(); this.o2.setPeriodicWave(wave([0,0.66,0.23,0.43,0.16,0.22,0.10,0.08,0.045])); this.o2.detune.value = 3;
     this.o3 = ctx.createOscillator(); this.o3.setPeriodicWave(wave([0,1,0.18,0.12,0.04]));
-    const g3 = ctx.createGain(); g3.gain.value = 0.12;
+    const g3 = ctx.createGain(); g3.gain.value = 0.19;
     // An octave above the body note: the hard, bright edge of a V6 that a pair of saws alone
     // cannot make. Quiet enough that it adds bite without turning into a buzz.
     this.o4 = ctx.createOscillator(); this.o4.setPeriodicWave(wave([0,1,0.45,0.22,0.12,0.05])); this.o4.detune.value = -3;
-    const g4 = ctx.createGain(); g4.gain.value = 0.08;
+    const g4 = ctx.createGain(); g4.gain.value = 0.065;
     this.o1.connect(drive); this.o2.connect(drive); this.o3.connect(g3).connect(drive); this.o4.connect(g4).connect(drive);
     shaper.connect(this.lp).connect(this.rasp).connect(this.eng).connect(this.master);
 
@@ -330,14 +330,14 @@ export class EngineAudio {
     this.lp.frequency.setTargetAtTime(780 + throttle * 3500 + rpm * 0.16, t, 0.035);
     // the rasp sits an octave and a half above the firing frequency and climbs with the revs
     this.rasp.frequency.setTargetAtTime(420 + f * 1.8, t, 0.045);
-    this.rasp.gain.setTargetAtTime(0.8 + throttle * 2.8, t, 0.055);
+    this.rasp.gain.setTargetAtTime(0.65 + throttle * 1.85, t, 0.055);
     // a gear change owns the gain for a moment, so the cut is heard instead of being
     // overwritten by the next frame's target and smeared into a wobble
     // the exhaust is the sound of the game: idle is clearly audible and full throttle is loud
-    if (t >= this.cutUntil) this.eng.gain.setTargetAtTime(0.2 + throttle * 0.34, t, 0.05);
-    this.windF.frequency.setTargetAtTime(180 + Math.min(90, speed) * 4.5, t, 0.1);
-    this.wind.gain.setTargetAtTime(Math.min(0.045, (speed / 95) ** 2 * 0.045), t, 0.18);
-    this.hiss.gain.setTargetAtTime(Math.min(0.012, (speed / 95) ** 2 * 0.012) * (0.7 + wetness * 0.3), t, 0.18);
+    if (t >= this.cutUntil) this.eng.gain.setTargetAtTime(0.21 + throttle * 0.37, t, 0.05);
+    this.windF.frequency.setTargetAtTime(145 + Math.min(90, speed) * 6.2, t, 0.1);
+    this.wind.gain.setTargetAtTime(Math.min(0.060, (speed / 95) ** 2 * 0.060), t, 0.18);
+    this.hiss.gain.setTargetAtTime(Math.min(0.018, (speed / 95) ** 2 * 0.018) * (0.7 + wetness * 0.3), t, 0.18);
     // tyre scrub: a band that rises with the slide, so a lock-up is a squeal and a small slip is a hiss
     // a wide, soft band: a narrow high-Q peak here squealed like an electrical hiss when the
     // tyres slid a little on every corner

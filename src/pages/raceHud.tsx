@@ -320,18 +320,18 @@ export function DamagePanel({ d }: { d: Damage }) {
   const worst = (Object.keys(d) as Part[]).reduce((a, k) => (d[k] > d[a] ? k : a), "fl" as Part);
   const label = d[worst] >= 1 ? `${PART_NAMES[worst]} 없음` : d[worst] > 0.05 ? `${PART_NAMES[worst]} ${Math.round(d[worst] * 100)}%` : "차체 이상 없음";
   return (
-    <div className="lg-chip pointer-events-none flex items-center gap-2 px-2.5 py-1.5" aria-label={`손상: ${label}`}>
-      <svg width="26" height="40" viewBox="0 0 26 40" aria-hidden="true">
+    <div className="pointer-events-none flex items-center" title={label} aria-label={`손상: ${label}`}>
+      <svg width="22" height="34" viewBox="0 0 26 40" aria-hidden="true">
         <rect x="1" y="2" width="11" height="4" rx="1" fill={col(d.fl)} opacity={d.fl >= 1 ? 0.35 : 1} />
         <rect x="14" y="2" width="11" height="4" rx="1" fill={col(d.fr)} opacity={d.fr >= 1 ? 0.35 : 1} />
-        <path d="M11 6h4l2 10 3 4v10l-3 4h-8l-3-4V20l3-4z" fill="#5a6070" />
-        <rect x="3" y="9" width="4" height="7" rx="1.5" fill="#2a2d35" />
-        <rect x="19" y="9" width="4" height="7" rx="1.5" fill="#2a2d35" />
-        <rect x="2" y="26" width="5" height="8" rx="1.5" fill="#2a2d35" />
-        <rect x="19" y="26" width="5" height="8" rx="1.5" fill="#2a2d35" />
+        <path d="M11 6h4l2 10 3 4v10l-3 4h-8l-3-4V20l3-4z" fill="#2bd46b" />
+        <rect x="3" y="9" width="4" height="7" rx="1.5" fill="#2bd46b" />
+        <rect x="19" y="9" width="4" height="7" rx="1.5" fill="#2bd46b" />
+        <rect x="2" y="26" width="5" height="8" rx="1.5" fill="#2bd46b" />
+        <rect x="19" y="26" width="5" height="8" rx="1.5" fill="#2bd46b" />
         <rect x="6" y="35" width="14" height="4" rx="1" fill={col(d.rw)} opacity={d.rw >= 1 ? 0.35 : 1} />
       </svg>
-      <span className={`text-[11px] leading-tight ${d[worst] > 0.35 ? "text-[#ff9f0a]" : "text-[#aab2c3]"}`} style={{ wordBreak: "keep-all" }}>{label}</span>
+
     </div>
   );
 }

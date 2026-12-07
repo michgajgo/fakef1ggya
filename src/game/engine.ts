@@ -354,6 +354,7 @@ export class Race {
   // when each pair of cars last touched: one contact must land one impulse, not one per step
   private contactPairT = new Float64Array(0);
   private camYaw = 0;
+  private steerLook = 0;
   private tSec = 0;
   // picture quality: the scene is drawn at a fixed line count whatever the window size, so the
   // image stays sharp instead of being scaled down when frames run long
@@ -2221,6 +2222,9 @@ export class Race {
       this.player.pitFault,
     );
     const mode = this.cameraMode;
+    // Small visual look into the steering direction, independent of vehicle physics.
+    const lookWant = this.phase === "racing" && !this.orbit ? p.steer * 0.055 : 0;
+    this.steerLook += (lookWant - this.steerLook) * (1 - Math.exp(-dt * 9));
     // The look follows a head turn within a couple of frames, at a fixed time constant that reads the
     // same at 30 fps and at 144 fps, and it eases back to the middle when the head is lost instead
     // of snapping there. The pitch is a little calmer than the yaw.
@@ -2296,6 +2300,7 @@ export class Race {
         drawDisplay(p.rig.display, gear, Math.round(Math.abs(p.v) * 3.6), Math.max(0, Math.min(1, (this.rpm - 6000) / 6000)), p.dmg.fl + p.dmg.fr + p.dmg.rw > 0.3, p.laps + 1, p.lastLap, p.bestLap, p.wear);
       }
     }
+    if (!this.orbit) cam.rotateY(-this.steerLook * (insideHead ? 1 : 0.65));
     if (Math.abs(cam.fov - this.projectedFov) >= 0.03 || cam.near !== this.projectedNear || !Number.isFinite(this.projectedFov)) {
       cam.updateProjectionMatrix(); this.projectedFov = cam.fov; this.projectedNear = cam.near;
     }

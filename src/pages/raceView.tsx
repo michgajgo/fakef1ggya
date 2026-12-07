@@ -1,4 +1,3 @@
-import SteeringWheel from "../components/SteeringWheel";
 import { useContext } from "react";
 import { Link } from "react-router";
 import { RaceCtx } from "./raceCtx";
@@ -6,7 +5,7 @@ import { RacePanels } from "./racePanels";
 import { CAM_NAMES, fmtTime } from "../game/engine";
 import { WEATHER, fmtClock } from "../game/sky";
 import { TIRES } from "../game/tires";
-import { SECTOR_BG, SectorTimes, LapList, gearLabel, towerRows, cleanBest } from "./raceHud";
+import { SECTOR_BG, SectorTimes, LapList, towerRows, cleanBest } from "./raceHud";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RaceView() {
@@ -89,7 +88,7 @@ export function RaceView() {
       </div>
 
       {/* practice: the lap list */}
-      {practice && <LapList log={hud?.lapLog ?? []} pb={pb} clean={hud?.lapClean ?? true} running={phase === "racing"} lapTime={hud?.lapTime ?? 0} name={meta.name} />}
+      {practice && hud?.camera !== "dash" && <LapList log={hud?.lapLog ?? []} pb={pb} clean={hud?.lapClean ?? true} running={phase === "racing"} lapTime={hud?.lapTime ?? 0} name={meta.name} />}
 
       {newPb > 0 && (
         <div className="pointer-events-none absolute left-1/2 top-24 z-10 -translate-x-1/2 rounded bg-[#7b3fe4] px-4 py-2 text-center shadow-lg" role="status">
@@ -118,7 +117,7 @@ export function RaceView() {
 
       {/* driver card, bottom left over the minimap: position, name, tyre, gap, sectors */}
       {hud && phase !== "grid" && (
-        <div className="pointer-events-none absolute left-2 bottom-[calc(12.6rem+env(safe-area-inset-bottom))] hidden w-[13.5rem] overflow-hidden bg-[#0b0c10]/72 shadow-[0_10px_28px_rgba(0,0,0,0.5)] md:block [@media(max-height:640px)]:hidden">
+        <div className="pointer-events-none absolute left-2 bottom-[calc(8.5rem+env(safe-area-inset-bottom))] hidden w-[9rem] overflow-hidden bg-[#0b0c10]/72 shadow-[0_10px_28px_rgba(0,0,0,0.5)] md:block [@media(max-height:640px)]:hidden">
           <div className="flex items-stretch border-b border-white/10">
             <div className="grid w-8 place-items-center bg-white/12 font-display text-base font-bold tabular-nums">{hud.position}</div>
             <div className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1">
@@ -138,27 +137,8 @@ export function RaceView() {
 
       {/* RR3-inspired transparent left-side circuit outline; no bulky panel */}
       <div className="pointer-events-none absolute left-3 bottom-[calc(1rem+env(safe-area-inset-bottom))] max-sm:bottom-auto max-sm:top-[3.9rem] [@media(max-height:640px)]:bottom-auto [@media(max-height:640px)]:top-[4.1rem]" aria-label="서킷 지도">
-        <canvas ref={miniRef} width={240} height={200} className="h-[86px] w-[103px] md:h-[132px] md:w-[158px] [@media(max-height:640px)]:h-[86px] [@media(max-height:640px)]:w-[103px]" />
+        <canvas ref={miniRef} width={240} height={200} className="h-[86px] w-[103px] md:h-[96px] md:w-[115px] [@media(max-height:640px)]:h-[86px] [@media(max-height:640px)]:w-[103px]" />
       </div>
-
-      {/* speed / gear / wheel */}
-      <div className="pointer-events-none absolute left-1/2 bottom-[calc(1rem+env(safe-area-inset-bottom))] flex -translate-x-1/2 items-end gap-2 sm:gap-4">
-        <div className="text-right">
-          <div className="font-display text-4xl font-bold leading-none tabular-nums md:text-5xl">{hud?.speed ?? 0}</div>
-          <div className="text-[11px] text-[#aab2c3]">km/h</div>
-        </div>
-        <SteeringWheel
-          angle={(hud?.steer ?? 0) * 86}
-          rpm={hud?.rpm ?? 0}
-          gear={gearLabel(hud?.gear ?? 0)}
-          className="h-auto w-[106px] sm:w-[140px] md:w-[168px]"
-        />
-        <div className="text-left">
-          <div className={`font-display text-4xl font-bold leading-none md:text-5xl ${hud?.gear === -1 ? "text-[#4ea1ff]" : ""}`}>{gearLabel(hud?.gear ?? 0)}</div>
-          <div className="text-[11px] text-[#aab2c3]">기어</div>
-        </div>
-      </div>
-
 
       <RacePanels />
       </div>
