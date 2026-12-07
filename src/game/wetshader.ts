@@ -24,7 +24,26 @@ const shared = {
   // land in the road under the camera.
   uTail: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
   uTailOn: { value: 0 },
+  // The same four cars as body proxies: centre + forward direction (xz) and a lit paint colour.
+  // A wet road traces its reflected ray against each car's ellipsoid, so the cars appear in the
+  // water as dark, coloured shapes that cut the sky reflection instead of floating over a mirror.
+  uCarP: { value: [new THREE.Vector4(0, -999, 0, 0), new THREE.Vector4(0, -999, 0, 0), new THREE.Vector4(0, -999, 0, 0), new THREE.Vector4(0, -999, 0, 0)] },
+  uCarF: { value: [new THREE.Vector2(0, 1), new THREE.Vector2(0, 1), new THREE.Vector2(0, 1), new THREE.Vector2(0, 1)] },
+  uCarC: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()] },
+  uCarOn: { value: 0 },
 };
+
+export function setCarReflections(cars: { x: number; y: number; z: number; fx: number; fz: number; color: THREE.Color }[], on: number): void {
+  for (let i = 0; i < 4; i++) {
+    const c = cars[i];
+    if (c) {
+      shared.uCarP.value[i].set(c.x, c.y, c.z, 1);
+      shared.uCarF.value[i].set(c.fx, c.fz);
+      shared.uCarC.value[i].copy(c.color);
+    } else shared.uCarP.value[i].set(0, -999, 0, 0);
+  }
+  shared.uCarOn.value = Math.max(0, Math.min(1, on));
+}
 
 export type WetState = { wet: number; rain: number };
 
@@ -133,6 +152,10 @@ uniform float uWetTime;
 uniform float uRayRange;
 uniform vec3 uTail[4];
 uniform float uTailOn;
+uniform vec4 uCarP[4];
+uniform vec2 uCarF[4];
+uniform vec3 uCarC[4];
+uniform float uCarOn;
 uniform float uAnalytic;
 ${NOISE_GLSL}
 // One-bounce analytic ray tracing against finite light-source proxies. No extra render target.
@@ -259,6 +282,27 @@ if (uTailOn * wsFilm > 0.002 && wsCameraDistance < uRayRange) {
     reflectedLight.directSpecular += vec3(1.0, 0.025, 0.01) * max(glossy * pool * 7.0, traced * 3.0)
       * uTailOn * wsFilm * falloff * (0.25 + 0.75 * fresnel);
   }
+}
+if (uCarOn * wsFilm > 0.02 && uAnalytic > 0.5 && wsCameraDistance < uRayRange && wsReflect.y > 0.0) {
+  float carHit = 0.0; vec3 carCol = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    if (uCarP[i].w < 0.5) continue;
+    vec3 o = vWetP - uCarP[i].xyz;
+    if (dot(o.xz, o.xz) > 60.0 * 60.0) continue;
+    vec2 f = uCarF[i], r = vec2(f.y, -f.x);
+    // ray into the car frame, scaled so the body ellipsoid (1.0 x 0.5 x 2.75 m half-axes) is a unit sphere
+    vec3 lo = vec3(dot(o.xz, r) / 1.0, o.y / 0.5, dot(o.xz, f) / 2.75);
+    vec3 ld = vec3(dot(wsReflect.xz, r) / 1.0, wsReflect.y / 0.5, dot(wsReflect.xz, f) / 2.75);
+    float a = dot(ld, ld), b = dot(lo, ld), c = dot(lo, lo) - 1.0;
+    float disc = b * b - a * c;
+    if (disc <= 0.0 || b > 0.0) continue;
+    // soft silhouette widened by roughness, so a damp road blurs the shape and a puddle keeps it sharp
+    float h = smoothstep(0.0, 0.05 + roughnessFactor * 0.45, disc / max(a, 1e-4));
+    if (h > carHit) { carHit = h; carCol = uCarC[i]; }
+  }
+  float carFres = 0.05 + 0.95 * pow(1.0 - clamp(dot(wsSurface, wsSight), 0.0, 1.0), 4.0);
+  float k = carHit * wsFilm * carFres * uCarOn * wsRayFade;
+  reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, carCol * carFres, clamp(k * 1.25, 0.0, 0.92));
 }`)
       .replace(
         "#include <normal_fragment_maps>",

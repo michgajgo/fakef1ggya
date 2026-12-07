@@ -1,5 +1,3 @@
-import type { Group } from "three";
-import { loadSilverstoneModel } from "./silverstoneAsset";
 import { findCircuit, TEAMS, type CircuitMeta } from "./circuits";
 
 export const BOXES = TEAMS.length; // one garage per team
@@ -21,7 +19,6 @@ export type RawTrack = {
   edges?: number[][];
   surfaceCm?: number[][];
   surfaceKinds?: number[][];
-  modelGroup?: Group;
   // optional hand-placed pit lane and DRS zones, in lap metres (used by the Imola model)
   pit?: { side?: 1 | -1; wall?: number; fast?: number; box?: number; outer?: number; sIn?: number; sOut?: number; boxA?: number; boxB?: number };
   drs?: [number, number][];
@@ -31,7 +28,6 @@ export type RawTrack = {
 const files = import.meta.glob<RawTrack>("./tracks/*.json", { import: "default" });
 const trackLoads = new Map<string, Promise<RawTrack>>();
 export function loadTrack(id: string) {
-  if(id === "silverstone-2024" || id === "silverstone-movie") return fetch(`${import.meta.env.BASE_URL}models/silverstone-2024/physics.json`).then(async r=>{if(!r.ok)throw Error("Silverstone physics unavailable");const raw=await r.json() as RawTrack;raw.modelGroup=await loadSilverstoneModel();return raw;});
   const alias = findCircuit(id).trackId;
   const key = files[`./tracks/${id}.json`] ? id : alias && files[`./tracks/${alias}.json`] ? alias : "singapore";
   let pending = trackLoads.get(key);
@@ -87,7 +83,6 @@ export class Track {
   kappa: Float32Array;
   private surfaceCm?: number[][];
   private surfaceKinds?: number[][];
-  readonly modelGroup?: Group;
   surfaceKind(s:number,d:number){if(!this.surfaceKinds)return 0;return this.surfaceKinds[this.idx(s).i]?.[Math.max(0,Math.min(16,Math.round((d+32)/4)))]??0;}
   private edges?: Float32Array[];
   roadWidth(s: number, d: number) {
@@ -153,7 +148,6 @@ export class Track {
     this.kappa = this.curvature(this.px, this.pz, 3);
     this.surfaceCm = r.surfaceCm;
     this.surfaceKinds = r.surfaceKinds;
-    this.modelGroup = r.modelGroup;
     this.computeWalls();
     if (r.edges?.length === n) this.edges = [0, 1].map(side => Float32Array.from(r.edges!, pair => pair[side] || this.hw));
     if (r.barriers?.length === n) {

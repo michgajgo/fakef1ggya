@@ -76,7 +76,6 @@ const FILE_NOTE: Record<string, string> = {
   "src/game/specularAa.ts": "표면 하이라이트가 카메라 움직임에 깜빡이지 않게 하는 빛 번짐 보정 (LibreCorsa 기법)",
   "src/game/sky.ts": "현지 시각, 하늘색, 해·달·별",
   "src/game/audio.ts": "엔진 소리와 충돌음을 직접 합성해요",
-  "src/game/silverstoneMaterials.ts": "실버스톤 3D 서킷의 노면·잔디·자갈 미세 질감과 알파 컷아웃을 보정해요",
   "src/game/voice.ts": "팀 라디오: 음성 인식(박스 박스)과 엔지니어 목소리",
   "src/game/tires.ts": "타이어 종류(소프트·미디엄·하드·인터미디어트·풀 웨트)와 마모",
   "src/game/settings.ts": "난이도별 상대 속도와 주행 보조",

@@ -49,10 +49,10 @@ try {
     assert.equal(await page.evaluate(() => Number(localStorage.getItem("airgrid.volume")).toFixed(2)), "0.65");
     await audioDetails.locator("summary").click(); // collapse back for clean screenshot
 
-    // Silverstone 2024 and Silverstone Movie both present with honest 2024 labeling
+    // the two 3D Silverstone maps were removed; the season round stays
     const bodyText = await page.locator("body").innerText();
-    assert.ok(bodyText.includes("실버스톤"), "Silverstone circuit present");
-    assert.ok(bodyText.includes("실버스톤 · F1 더 무비"), "Silverstone Movie theme present");
+    assert.ok(bodyText.includes("실버스톤"), "Silverstone season round present");
+    assert.ok(!bodyText.includes("F1 더 무비 3D") && !bodyText.includes("실버스톤 2024"), "3D Silverstone maps removed");
 
     await page.screenshot({ path: `${shotDir}/home-desktop.png` });
     assert.deepEqual(errors, [], "no desktop home page errors");
@@ -271,40 +271,6 @@ try {
       gasPad: `${Math.round(layout.gasBtn.width)}x${Math.round(layout.gasBtn.height)}`,
       drsPad: `${Math.round(layout.drsBtn.width)}x${Math.round(layout.drsBtn.height)}`,
     });
-    await page.close();
-  }
-
-  // 4. Silverstone Movie (2024-based) race screen check with generous timeout for GLB load
-  {
-    const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
-    const errors = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(`${baseUrl}/race/silverstone-movie?control=keyboard&radio=0&metrics=1&q=perf&tod=18:35&weather=clear`, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => Boolean(window.__race), null, { timeout: 120000 });
-    await page.evaluate(() => {
-      const r = window.__race;
-      cancelAnimationFrame(r.raf);
-      r.render(0.016);
-      r.emitHud();
-    });
-    await page.screenshot({ path: `${shotDir}/silverstone-movie-grid.png`, timeout: 90000, animations: "disabled" });
-    await page.getByRole("button", { name: "출발 신호 받기" }).click();
-    await page.evaluate(() => {
-      const r = window.__race;
-      cancelAnimationFrame(r.raf);
-      let n = 0;
-      while (r.phase !== "racing" && n++ < 4000) r.step(0.002);
-      r.input.auto = false;
-      r.input.throttle = 1;
-      for (let i = 0; i < 500; i++) r.step(0.002);
-      r.input.throttle = 0;
-      r.render(0.016);
-      r.emitHud();
-    });
-    await page.waitForSelector('[data-testid="touch-ArrowLeft"]', { timeout: 10000 });
-    await page.waitForTimeout(100);
-    await page.screenshot({ path: `${shotDir}/silverstone-movie-race.png`, timeout: 90000, animations: "disabled" });
-    assert.deepEqual(errors, [], "silverstone-movie: zero page errors");
     await page.close();
   }
 
