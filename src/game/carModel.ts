@@ -556,6 +556,18 @@ function sharedMat() {
     // sidewall while the tread stays matte, which is what stops the tyres reading as black plastic
     // 타이어: 트레드는 무광 검정, 사이드월은 하늘을 조금 받아 광이 도는 고무로 마감한다.
     shared.tire = new THREE.MeshPhysicalMaterial({ color: 0x19191b, roughness: 0.88, metalness: 0.0, clearcoat: 0.12, clearcoatRoughness: 0.65, envMapIntensity: 0.48 });
+    // UV-independent fine rubber grain for both supplied and procedural slick meshes.
+    // Filter the grain as it falls below a pixel, so rotating tyres do not shimmer.
+    shared.tire.onBeforeCompile = sh => {
+      sh.vertexShader=sh.vertexShader.replace("#include <common>","#include <common>\nvarying vec3 vRubberP;").replace("#include <begin_vertex>","#include <begin_vertex>\nvRubberP=position;");
+      sh.fragmentShader=sh.fragmentShader.replace("#include <common>","#include <common>\nvarying vec3 vRubberP;").replace("#include <color_fragment>",`#include <color_fragment>
+      vec3 rubberCell=vRubberP*160.0;
+      float grain=fract(sin(dot(floor(rubberCell),vec3(12.9898,78.233,37.719)))*43758.5453);
+      float grainFade=1.0-smoothstep(0.35,1.5,max(max(fwidth(rubberCell.x),fwidth(rubberCell.y)),fwidth(rubberCell.z)));
+      diffuseColor.rgb*=1.0+(grain-0.5)*0.20*grainFade;
+      `);
+    };
+    shared.tire.customProgramCacheKey=()=>"slick-rubber-grain-v1";
     shared.rim = new THREE.MeshStandardMaterial({ color: 0x2a2e35, roughness: 0.20, metalness: 1, envMapIntensity: 1.1 });
     shared.cover = new THREE.MeshPhysicalMaterial({ color: 0x101114, roughness: 0.35, metalness: 0.3, clearcoat: 0.8, envMapIntensity: 0.5 });
     shared.drum = new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.8 });
