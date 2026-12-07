@@ -1,7 +1,7 @@
 // Original dashboard-only 3D canopy, in vehicle coordinates (+Z forward).
 // Construct its solid surface from a bounded projected silhouette, never a screen overlay.
 // Keep the known working dashboard eye and use the chassis frame, not the sprung shell.
-export const DASH_EYE = [0, 0.955, -0.015, 0.24, 6.5, 57];
+export const DASH_EYE = [0, 0.98, -0.065, 0.33, 6.5, 61];
 export function dashboardCanopy() {
   const [,eyeY,eyeZ,aimY,ahead,fov]=DASH_EYE;
   const pitch=Math.atan2(aimY-eyeY,ahead-eyeZ), c=Math.cos(pitch), s=Math.sin(pitch);
