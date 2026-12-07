@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { GRID_SIZE, TEAMS, findCircuit, findDriver } from "../game/circuits";
 import { loadTrack } from "../game/track";
-import { disposeSilverstoneModel } from "../game/silverstoneAsset";
 import { WEATHER, fmtClock, parseHour, parseWeather, partOfDay, randomStartHour, randomWeather, type Weather } from "../game/sky";
 import { Race, type Hud } from "../game/engine";
 import { Vision, type Sensitivity, type VisionState } from "../game/vision";
@@ -165,7 +164,7 @@ export default function RacePage() {
     setLoading(true);
     let race: Race | null = null, gone = false;
     loadTrack(meta.id).then((raw) => {
-      if (gone) { if(raw.modelGroup)disposeSilverstoneModel(raw.modelGroup); return; }
+      if (gone) return;
       race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, mist: mistRef.current, practice, tt, perf, solo: inRoom }, raw, miniRef.current!);
       // the race opens on the broadcast T-cam: airbox height behind the halo, nose and both front
       // tyres in frame, with the rear-view mirror at the top. C still cycles the other views.
@@ -533,7 +532,7 @@ export default function RacePage() {
     releaseTemporaryAudioHold();
     // Silverstone keeps the F1 theme playing under the race, softer than on the home screen;
     // everywhere else the theme fades away as before.
-    const silverstone = meta.id === "silverstone" || meta.id === "silverstone-movie" || meta.trackId === "silverstone";
+    const silverstone = meta.id === "silverstone";
     if (silverstone) startMusic(0.32);
     else stopMusic();
     r.enableAudio();

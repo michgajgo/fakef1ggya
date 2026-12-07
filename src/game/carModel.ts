@@ -525,6 +525,46 @@ function paintRim(m: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial, st
   m.customProgramCacheKey = () => `paint-rim-${strength.toFixed(3)}`;
 }
 
+// The reference car-selection renders read as a real race car because of three cheap cues the
+// plain supplied shell lacked: a black lower sidepod and floor edge under the paint, a thin
+// team-colour + white pinstripe that climbs from the sidepod inlet to the engine cover, and a
+// darker painted spine. All of it is drawn in the existing paint shader from object-space
+// position, so it costs no texture, no UVs and no extra draw call. Chains onto an earlier hook.
+function liveryOverlay(m: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial, stripe: string, key: string): void {
+  const prev = m.onBeforeCompile;
+  const prevKey = m.customProgramCacheKey();
+  m.onBeforeCompile = (sh, r) => {
+    prev.call(m, sh, r);
+    sh.uniforms.uStripe = { value: new THREE.Color(stripe) };
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vLivP; varying vec3 vLivN;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLivP = position; vLivN = normal;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 uStripe; varying vec3 vLivP; varying vec3 vLivN;")
+      .replace("#include <color_fragment>", `#include <color_fragment>
+{
+  vec3 p = vLivP; vec3 n = normalize(vLivN);
+  float ax = abs(p.x);
+  // black undercut: the lower sidepod, the floor edge and the bargeboard area
+  float low = (1.0 - smoothstep(0.27, 0.35, p.y)) * smoothstep(0.28, 0.42, ax) * smoothstep(-2.0, -1.6, p.z);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.022, 0.024, 0.028), low * 0.93);
+  // the pinstripe follows the sidepod shoulder up to the engine cover
+  float side = smoothstep(0.30, 0.55, abs(n.x));
+  float run = smoothstep(-1.75, -1.55, p.z) * (1.0 - smoothstep(1.0, 1.2, p.z));
+  float y0 = mix(0.60, 0.43, smoothstep(-1.6, 1.0, p.z));
+  float fw = max(fwidth(p.y), 1e-4);
+  float lineA = 1.0 - smoothstep(0.012, 0.012 + fw * 1.5, abs(p.y - y0));
+  float lineB = 1.0 - smoothstep(0.006, 0.006 + fw * 1.5, abs(p.y - y0 - 0.034));
+  diffuseColor.rgb = mix(diffuseColor.rgb, uStripe, lineA * side * run * (1.0 - low));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93), lineB * side * run * (1.0 - low));
+  // a slightly deeper tone on the engine-cover spine, so the top reads as a sculpted surface
+  float spine = smoothstep(0.55, 0.85, n.y) * (1.0 - smoothstep(0.05, 0.10, ax)) * (1.0 - smoothstep(-0.2, 0.2, p.z));
+  diffuseColor.rgb *= 1.0 - spine * 0.16;
+}`);
+  };
+  m.customProgramCacheKey = () => `${prevKey}|livery-${key}`;
+}
+
 function sharedMat() {
   if (!shared.carbon) {
     shared.carbon = new THREE.MeshPhysicalMaterial({ color: 0x121419, roughness: 0.38, metalness: 0.3, clearcoat: 0.65, clearcoatRoughness: 0.16, envMapIntensity: 0.72, side: THREE.DoubleSide });
@@ -871,6 +911,16 @@ function f1BodyMaterial(team: CarLook, second: boolean, apx: boolean, player: bo
   };
   m.customProgramCacheKey = () => "f1-apex-body";
   return m;
+}
+
+const ringGeo: Record<number, THREE.RingGeometry> = {};
+function compoundRing(side: number) {
+  if (!ringGeo[side]) {
+    const g = new THREE.RingGeometry(0.236, 0.352, 56, 1);
+    g.rotateY(side > 0 ? Math.PI / 2 : -Math.PI / 2);
+    ringGeo[side] = g;
+  }
+  return ringGeo[side];
 }
 
 export function buildCar(team: CarLook, num: number, player = false, seat = 0): CarRig {
@@ -1290,6 +1340,11 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
       ? new THREE.MeshPhysicalMaterial({ color: second ? team.secondary : team.accent, roughness: 0.31, metalness: 0.12, clearcoat: 0.82, clearcoatRoughness: 0.11, ior: 1.5, envMapIntensity: 1.05, side: THREE.DoubleSide })
       : new THREE.MeshStandardMaterial({ color: second ? team.secondary : team.accent, roughness: 0.28, metalness: 0.30, envMapIntensity: 1.0, side: THREE.DoubleSide });
     if (player) { paintRim(paintMat, 0.03); paintRim(accentMat, 0.03); }
+    if (!apx) {
+      const stripeCol = second ? team.primary : team.accent === team.primary ? team.secondary : team.accent;
+      liveryOverlay(paintMat, stripeCol, player ? "p" : "r");
+      if (bodyMat instanceof THREE.MeshStandardMaterial) liveryOverlay(bodyMat, stripeCol, player ? "pn" : "rn");
+    }
     const addPart = (src: THREE.Mesh | null, mat: THREE.Material) => {
       if (!src) return null;
       const mesh = src.clone();
@@ -1339,6 +1394,20 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
         if (mesh.material instanceof THREE.MeshStandardMaterial) mesh.material.side = THREE.DoubleSide;
         wheels[idx].add(mesh);
         casters.push(mesh);
+        if (part === tyre) {
+          // the compound ring on the outer sidewall (red soft, yellow medium, white hard…): the
+          // supplied tyre is plain black, and the coloured ring is what makes a tyre read as an
+          // F1 tyre from the car-selection reference. Tinted by the same material as before.
+          mesh.geometry.computeBoundingBox();
+          const bb = mesh.geometry.boundingBox!;
+          const r = Math.max(bb.max.y, -bb.min.y) * mesh.scale.y, hw = Math.max(bb.max.x, -bb.min.x) * mesh.scale.x;
+          const ring = new THREE.Mesh(compoundRing(Math.sign(p.x)), band);
+          ring.scale.setScalar(r / 0.352);
+          ring.position.set(mesh.position.x + Math.sign(p.x) * (hw + 0.003), 0, mesh.position.z);
+          ring.castShadow = false;
+          wheels[idx].add(ring);
+          detail.push(ring);
+        }
       }
     }
   };

@@ -7,7 +7,7 @@ import { LEVELS, RACE_LAP_OPTIONS } from "../game/settings";
 import { COMPOUNDS, TIRES, type Compound } from "../game/tires";
 import { randomStartHour, randomWeather } from "../game/sky";
 import { Room, makeRoomCode, normalizeCode, validCode, type RoomPlayer, type RoomSettings, type RoomStatus } from "../lib/multiplayer";
-import { getMasterVolume, musicOn, setMasterVolume, setMusicOn, startMusic, stopMusic, observeSound } from "../game/audio";
+import { getMasterVolume, musicOn, setMasterVolume, setMusicOn, startMusic, stopMusic, observeSound, releaseTemporaryAudioHold } from "../game/audio";
 
 // "1:36.123", without pulling the race engine into the home screen
 const fmtLap = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, "0")}`;
@@ -63,8 +63,13 @@ export default function Home() {
   const [sound, setSound] = useState(() => musicOn());
   const [volume, setVolume] = useState(() => getMasterVolume());
   useEffect(() => {
+    // the home screen always brings the F1 theme back: a race exit or a lock-screen hold is
+    // temporary, only the user's own pause/mute choice keeps it quiet
+    const off = observeSound(() => { setSound(musicOn()); setVolume(getMasterVolume()); });
+    releaseTemporaryAudioHold();
     if (musicOn()) startMusic();
-    return observeSound(() => { setSound(musicOn()); setVolume(getMasterVolume()); });
+    setSound(musicOn());
+    return off;
   }, []);
   // guest rooms: a nickname and a 6-character invite code, no account
   const [guest, setGuest] = useState(() => localStorage.getItem("airgrid.guest") ?? "");

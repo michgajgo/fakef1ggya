@@ -220,11 +220,16 @@ export class EngineAudio {
     // An octave above the body note: the hard, bright edge of a V6 that a pair of saws alone
     // cannot make. Quiet enough that it adds bite without turning into a buzz.
     this.o4 = ctx.createOscillator(); this.o4.setPeriodicWave(wave([0,1,0.45,0.22,0.12,0.05])); this.o4.detune.value = -3;
-    const g4 = ctx.createGain(); g4.gain.value = 0.042;
+    const g4 = ctx.createGain(); g4.gain.value = 0.056;
     this.o1.connect(drive); this.o2.connect(drive); this.o3.connect(g3).connect(drive); this.o4.connect(g4).connect(drive);
-    const bodyEQ = ctx.createBiquadFilter(); bodyEQ.type = "lowshelf"; bodyEQ.frequency.value = 230; bodyEQ.gain.value = 1.8;
-    const airEQ = ctx.createBiquadFilter(); airEQ.type = "highshelf"; airEQ.frequency.value = 4900; airEQ.gain.value = -3.0;
-    shaper.connect(this.lp).connect(this.rasp).connect(bodyEQ).connect(airEQ).connect(this.eng).connect(this.master);
+    // Voiced against the reference onboard recording the owner sent: its engine sits mostly in
+    // 1-4 kHz (the high-rev scream), with little energy under 150 Hz. The old low shelf boosted the
+    // boom that a phone or tablet speaker turns into mud, so the body is trimmed a little and a
+    // broad presence peak brings the scream forward instead of simply making everything louder.
+    const bodyEQ = ctx.createBiquadFilter(); bodyEQ.type = "lowshelf"; bodyEQ.frequency.value = 180; bodyEQ.gain.value = -1.5;
+    const presence = ctx.createBiquadFilter(); presence.type = "peaking"; presence.frequency.value = 2600; presence.Q.value = 0.8; presence.gain.value = 3.2;
+    const airEQ = ctx.createBiquadFilter(); airEQ.type = "highshelf"; airEQ.frequency.value = 5600; airEQ.gain.value = -1.8;
+    shaper.connect(this.lp).connect(this.rasp).connect(bodyEQ).connect(presence).connect(airEQ).connect(this.eng).connect(this.master);
 
     const noise = (this.noise = ctx.createBufferSource());
     const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
@@ -363,7 +368,7 @@ export class EngineAudio {
     this.o4.frequency.setTargetAtTime(f * 2, t, 0.018);
     // open the filter further up the revs than before: the old 4 kHz ceiling at full throttle
     // filed the top off the note and made it sound muffled through a phone speaker
-    this.lp.frequency.setTargetAtTime(1050 + throttle * 2850 + rpm * 0.145, t, 0.035);
+    this.lp.frequency.setTargetAtTime(1200 + throttle * 3200 + rpm * 0.155, t, 0.035);
     // the rasp sits an octave and a half above the firing frequency and climbs with the revs
     this.rasp.frequency.setTargetAtTime(420 + f * 1.8, t, 0.045);
     this.rasp.gain.setTargetAtTime(0.35 + throttle * 1.15, t, 0.055);
