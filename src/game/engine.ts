@@ -49,7 +49,7 @@ const onboardMounts = {
   // local left, height, forward, aim height, aim distance, vertical FOV
   tcam: [0, 1.42, -0.50, 0.40, 6.8, 66],
   // Driver eye behind and above the wheel, not a close-up of the LCD. Keep the road and halo visible.
-  dash: [0, 0.935, -0.075, 0.30, 6.5, 55],
+  dash: [0, 0.955, -0.015, 0.24, 6.5, 57],
 } as const;
 export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts;
 export const CAM_NAMES: Record<CamMode, string> = {
@@ -2260,8 +2260,8 @@ export class Race {
       }
       cam.near = 0.025;
       // Preserve horizontal cockpit framing on narrow screens without affecting T-cam.
-      const dashFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.max(1, 1.18 / Math.max(0.1, cam.aspect))));
-      cam.fov = insideHead ? Math.min(78, dashFov) : fov + speedRatio * 4;
+      const dashFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.max(1, 1.35 / Math.max(0.1, cam.aspect))));
+      cam.fov = insideHead ? Math.min(85, dashFov) : fov + speedRatio * 4;
       this.camInit = false;
       if (p.rig.display && performance.now() - this.displayT > 66) {
         this.displayT = performance.now();
