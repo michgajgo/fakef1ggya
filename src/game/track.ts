@@ -31,7 +31,7 @@ export type RawTrack = {
 const files = import.meta.glob<RawTrack>("./tracks/*.json", { import: "default" });
 const trackLoads = new Map<string, Promise<RawTrack>>();
 export function loadTrack(id: string) {
-  if(id === "silverstone-2024") return fetch(`${import.meta.env.BASE_URL}models/silverstone-2024/physics.json`).then(async r=>{if(!r.ok)throw Error("Silverstone physics unavailable");const raw=await r.json() as RawTrack;raw.modelGroup=await loadSilverstoneModel();return raw;});
+  if(id === "silverstone-2024" || id === "silverstone-movie") return fetch(`${import.meta.env.BASE_URL}models/silverstone-2024/physics.json`).then(async r=>{if(!r.ok)throw Error("Silverstone physics unavailable");const raw=await r.json() as RawTrack;raw.modelGroup=await loadSilverstoneModel();return raw;});
   const alias = findCircuit(id).trackId;
   const key = files[`./tracks/${id}.json`] ? id : alias && files[`./tracks/${alias}.json`] ? alias : "singapore";
   let pending = trackLoads.get(key);
