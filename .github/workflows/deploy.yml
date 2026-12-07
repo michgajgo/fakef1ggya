@@ -24,6 +24,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: node scripts/prepare-silverstone.mjs
       - name: Build
         run: npx vite build
         env:

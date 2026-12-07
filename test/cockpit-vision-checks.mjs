@@ -174,6 +174,14 @@ assert.ok(phonePage.includes("navigator.vibrate") && racePage.includes("peer?.ha
 const view = read("../src/pages/raceView.tsx");
 assert.ok(!view.includes("<SteeringWheel") && !view.includes("speed / gear / wheel"),"redundant bottom HUD removed");
 assert.ok(world.includes("Time trial racing chevrons") && world.includes("const guide = makeTrialGuide()") && engine.includes("this.world.guide.visible = this.tt"),"chevrons limited to time trial");
-assert.ok(engine.includes("p.steer * 0.055") && engine.includes("cam.rotateY(-this.steerLook"),"bounded steering look, independent of head tracking");
+assert.ok(engine.includes("THREE.MathUtils.clamp(p.steer, -1, 1) * (0.025 + 0.047 * speedLook)") && engine.includes("cam.rotateY(-this.steerLook"),"bounded steering look, independent of head tracking");
+assert.ok(engine.includes("Math.abs(p.v) / 18") && engine.includes("1 - Math.exp(-dt * (activeLook ? 13 : 10))"),"speed-aware, frame-time-based steering look");
+for (const fps of [30,60,120,240]) {
+  let yaw=0;
+  for(let i=0;i<fps;i++) yaw+=(0.072-yaw)*(1-Math.exp(-13/fps));
+  assert.ok(yaw>0.0719 && yaw<=0.072,"look converges without overshoot");
+  for(let i=0;i<fps;i++) yaw+=(0-yaw)*(1-Math.exp(-10/fps));
+  assert.ok(Math.abs(yaw)<0.00001,"look returns smoothly to center");
+}
 assert.ok(model.includes("slick-rubber-grain-v1") && model.includes("sx * 0.39"),"rubber detail and lowered side padding");
 console.log("compact cockpit, time trial chevrons and steering look checks passed");

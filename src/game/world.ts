@@ -248,7 +248,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // A circuit with its own model brings its own valley floor; this plane only fills the far edge
   ground.position.set(cx, track.meta.model ? -72 : -0.06, cz);
   ground.receiveShadow = true;
-  scene.add(ground);
+  if (track.meta.id !== "silverstone-2024") scene.add(ground);
   if (!track.meta.model) {
     // fine land only where it is seen up close; the far plane carries the same field beyond
     const inPad = 320;
@@ -503,11 +503,17 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
 
     // ---------- the model itself. Its grid is already in world metres, so it is added as it is.
     const group = new THREE.Group();
-    group.name = "Imola circuit model";
+    const isSilverstone = track.meta.id === "silverstone-2024";
+    group.name = isSilverstone ? "Silverstone circuit model" : "Imola circuit model";
     scene.add(group);
     let dead = false;
     const url = `${import.meta.env.BASE_URL}models/imola.glb`;
-    void import("three/examples/jsm/loaders/GLTFLoader.js").then(async ({ GLTFLoader }) => {
+    if (isSilverstone) {
+      const model=track.modelGroup;
+      if(!model)throw Error("Silverstone model must load before race creation");
+      model.traverse(o=>{if(!(o instanceof THREE.Mesh))return;o.castShadow=false;o.receiveShadow=true;for(const mat of Array.isArray(o.material)?o.material:[o.material]){if(!(mat instanceof THREE.MeshStandardMaterial))continue;if(mat.map)mat.map.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());if(/^asphalt|^asph_pitlane/i.test(mat.name)){wet(mat);mat.envMapIntensity=.7;}}});
+      group.add(model);
+    } else void import("three/examples/jsm/loaders/GLTFLoader.js").then(async ({ GLTFLoader }) => {
       const { DRACOLoader } = await import("three/examples/jsm/loaders/DRACOLoader.js");
       const draco = new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
       new GLTFLoader().setDRACOLoader(draco).load(url, (gltf) => {
@@ -558,7 +564,8 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
       sun,
       startLights,
       guide,
-      setSky(k) {
+      setSky(k, wetness) {
+        for(const [m,r,c] of wets){m.roughness=r*(1-.52*wetness)+.06*wetness;m.color.copy(c).multiplyScalar(1-.42*wetness);m.envMapIntensity=.55+.65*wetness;}
         renderer.toneMappingExposure = k.exposure;
         scene.environmentIntensity = k.env;
         fog.color.copy(k.fog); fog.near = k.fogNear; fog.far = k.fogFar;

@@ -49,7 +49,7 @@ const onboardMounts = {
   // local left, height, forward, aim height, aim distance, vertical FOV
   tcam: [0, 1.42, -0.50, 0.40, 6.8, 66],
   // Driver eye behind and above the wheel, not a close-up of the LCD. Keep the road and halo visible.
-  dash: [0, 0.955, -0.015, 0.24, 6.5, 57],
+  dash: [0, 0.98, -0.065, 0.33, 6.5, 61],
 } as const;
 export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts;
 export const CAM_NAMES: Record<CamMode, string> = {
@@ -355,6 +355,8 @@ export class Race {
   private contactPairT = new Float64Array(0);
   private camYaw = 0;
   private steerLook = 0;
+  private onboardLoadPitch = 0;
+  private onboardLoadRoll = 0;
   private tSec = 0;
   // picture quality: the scene is drawn at a fixed line count whatever the window size, so the
   // image stays sharp instead of being scaled down when frames run long
@@ -1521,13 +1523,14 @@ export class Race {
     if (off && this.phase === "racing" && c.started && this.lapNote === "") this.lapNote = "off";
     // off the tarmac the car is slower, but only a little: running wide should cost time,
     // not stop the car
-    const offDrag = offRoad ? 1.7 + 0.05 * Math.max(0, c.v) : 0;
+    const surface = tr.surfaceKind(c.s,c.d);
+    const offDrag = offRoad ? (surface===5 ? 3.1 : surface===4 ? 2.0 : 1.7) + 0.05 * Math.max(0, c.v) : 0;
     // The painted kerb and the white line have less grip than the racing surface: enough to feel
     // a wheel on the rumble strip, not enough to spin the car. The grass and gravel keep their
     // much bigger penalty, and a street circuit has no grass at all.
     const edgeD = Math.abs(c.d) - edge;
     const onKerb = !off && edgeD > -0.12 && edgeD < 1.5;
-    const surfaceGrip = offRoad ? 0.74 : onKerb ? 0.955 : 1;
+    const surfaceGrip = offRoad ? (surface===5 ? 0.56 : surface===4 ? 0.68 : 0.74) : onKerb || surface===3 ? 0.955 : 1;
     const tg = tireGrip(c.compound, c.wear) * tireTempGrip(c.temp) * this.trackGrip;
     // wet tyres keep their grip as the road gets wet while a slick gives it away
     const tb = wetBalance(c.compound, this.wetness);
@@ -2223,8 +2226,18 @@ export class Race {
     );
     const mode = this.cameraMode;
     // Small visual look into the steering direction, independent of vehicle physics.
-    const lookWant = this.phase === "racing" && !this.orbit ? p.steer * 0.055 : 0;
-    this.steerLook += (lookWant - this.steerLook) * (1 - Math.exp(-dt * 9));
+    const activeLook = this.phase === "racing" && !this.orbit;
+    const speedLook = Math.min(1, Math.abs(p.v) / 18);
+    const lookWant = activeLook ? THREE.MathUtils.clamp(p.steer, -1, 1) * (0.025 + 0.047 * speedLook) : 0;
+    this.steerLook += (lookWant - this.steerLook) * (1 - Math.exp(-dt * (activeLook ? 13 : 10)));
+    // Visual load transfer only: do not feed camera motion back into steering or physics.
+    const brakePitch = THREE.MathUtils.clamp(p.brake, 0, 1) * 0.017;
+    const drivePitch = THREE.MathUtils.clamp(p.throttle, 0, 1) * 0.005;
+    const pitchWant = activeLook ? (drivePitch - brakePitch) * speedLook : 0;
+    const rollWant = activeLook ? THREE.MathUtils.clamp(p.steer, -1, 1) * speedLook * 0.007 : 0;
+    const loadBlend = 1 - Math.exp(-dt * 10);
+    this.onboardLoadPitch += (pitchWant - this.onboardLoadPitch) * loadBlend;
+    this.onboardLoadRoll += (rollWant - this.onboardLoadRoll) * loadBlend;
     // The look follows a head turn within a couple of frames, at a fixed time constant that reads the
     // same at 30 fps and at 144 fps, and it eases back to the middle when the head is lost instead
     // of snapping there. The pitch is a little calmer than the yaw.
@@ -2289,6 +2302,10 @@ export class Race {
         cam.rotateX(factor*moving*(Math.sin(phase*0.71)*0.00065+Math.sin(t*27)*0.00035*rev+Math.sin(p.s*1.1)*0.0009*kerb));
         cam.rotateZ(factor*moving*Math.sin(t*19+0.8)*0.00045*aero);
       }
+      // Small, bounded camera nod and lean on top of existing road vibration.
+      const loadFactor = insideHead ? 1 : 0.55;
+      cam.rotateX(this.onboardLoadPitch * loadFactor);
+      cam.rotateZ(this.onboardLoadRoll * loadFactor);
       cam.near = 0.025;
       // Preserve horizontal cockpit framing on narrow screens without affecting T-cam.
       const dashFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.max(1, 1.35 / Math.max(0.1, cam.aspect))));

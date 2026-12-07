@@ -1,0 +1,147 @@
+{
+  "format": "gzip",
+  "bytes": 51463203,
+  "sha256": "4dececa14c397458594eacc76976e914743bd62c68f0679608cc71b0df0144f7",
+  "chunks": [
+    {
+      "file": "p1-01.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-02.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-03.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-04.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-05.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-06.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-07.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-08.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-09.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-10.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-11.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-12.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-13.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p1-14.bin",
+      "bytes": 1471520
+    },
+    {
+      "file": "p2-01.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-02.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-03.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-04.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-05.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-06.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-07.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-08.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-09.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-10.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-11.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-12.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-13.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p2-14.bin",
+      "bytes": 1471520
+    },
+    {
+      "file": "p3-01.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p3-02.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p3-03.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p3-04.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p3-05.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p3-06.bin",
+      "bytes": 1500000
+    },
+    {
+      "file": "p3-07.bin",
+      "bytes": 520163
+    }
+  ]
+}

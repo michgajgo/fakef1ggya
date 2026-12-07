@@ -49,6 +49,7 @@ export const CIRCUITS: CircuitMeta[] = [
     blurb: "산비탈을 오르내리는 짧은 서킷. 코너가 10개뿐이라 랩이 아주 빨라요.", since: "1970년부터 오스트리아 GP" },
   { id: "silverstone", name: "실버스톤", fullName: "Silverstone Circuit", country: "영국", km: 5.891, turns: 18, direction: CW, scenery: "grass", width: 15, street: false, round: 9,
     blurb: "매곳·베켓츠의 초고속 S자. 첫 월드 챔피언십 레이스가 열린 곳.", since: "1950년부터 영국 GP" },
+  { id: "silverstone-2024", name: "실버스톤 2024 · 3D", fullName: "Silverstone Circuit 2024", country: "영국", km: 5.891, turns: 18, direction: CW, scenery: "grass", width: 15, street: false, round: 0, model: true, special: "3D 모델 · 실험", blurb: "원본 2024 모델 기반의 실험용 레이스.", since: "2024 레이아웃" },
   { id: "silverstone-movie", name: "실버스톤 · 무비", fullName: "Silverstone Circuit · F1 The Movie Opening", country: "영국", km: 5.891, turns: 18, direction: CW, scenery: "grass", width: 15, street: false, round: 0,
     trackId: "silverstone", preset: { tod: 18.35, weather: "clear" }, special: "F1 더 무비 · 스페셜",
     blurb: "F1 더 무비 오프닝의 실버스톤. 늦은 오후 햇빛과 가득 찬 관중 속에서 2025 그랑프리 레이아웃을 달려요.", since: "F1 더 무비 오프닝" },
