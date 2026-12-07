@@ -760,7 +760,9 @@ export type CarRig = {
   lightGlow: THREE.Mesh;
   band: THREE.MeshStandardMaterial;
   halo: THREE.Object3D;
-  cockpitHalo: THREE.Group; // eye-relative halo, only visible in dashboard view
+  cockpitHalo: THREE.Group; // dashboard-only halo
+  cockpitHands: THREE.Group;
+  updateHands: (angle: number) => void;
   wingL: THREE.Group;
   wingR: THREE.Group;
   rearWing: THREE.Group;
@@ -906,9 +908,9 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     // This dashboard-only rig uses the same chassis footprint with an upper hoop and central pillar.
     // Body-coloured composite upper hoop stays inside the dashboard lens, with a slim support.
     const finish = new THREE.MeshStandardMaterial({ color: apx ? team.secondary : team.primary, roughness: 0.39, metalness: 0.28, envMapIntensity: 0.9 });
-    const upper = tube([V(-0.35,0.83,-0.19), V(-0.39,1.10,0.35), V(-0.32,1.19,0.83), V(0,1.22,0.94), V(0.32,1.19,0.83), V(0.39,1.10,0.35), V(0.35,0.83,-0.19)], 0.045, 32, 10);
+    const upper = tube([V(-0.35,0.83,-0.19), V(-0.40,1.10,0.30), V(-0.34,1.205,0.79), V(0,1.22,0.94), V(0.34,1.205,0.79), V(0.40,1.10,0.30), V(0.35,0.83,-0.19)], 0.039, 40, 12);
     // Slim center strut connects the visible hoop to the nose; exterior model is unchanged.
-    const pillar = tube([V(0,0.68,1.10),V(0,0.87,1.03),V(0,1.20,0.94)],0.016,16,10);
+    const pillar = tube([V(0,0.68,1.10),V(0,0.87,1.03),V(0,1.22,0.94)],0.019,16,12);
     add(cockpitHalo, merge([upper,pillar]), finish, false);
   }
   body.add(cockpitHalo);
@@ -1087,6 +1089,50 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     display = { canvas, tex };
     add(fallbackWheel, g.steering.screen, new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), false);
   } else add(fallbackWheel, g.steering.screen, m.screenOff, false);
+  // Original procedural racing gloves. Palms, curled fingers and thumb follow the
+  // same steering pivot as either wheel asset; sleeves articulate from fixed elbows.
+  // Dashboard only, no additional shadow pass, no per-frame geometry allocation.
+  const cockpitHands = new THREE.Group();
+  cockpitHands.visible = false;
+  wheel.add(cockpitHands);
+  const handsSpin = new THREE.Group();
+  cockpitHands.add(handsSpin);
+  const arms: { mesh: THREE.Mesh; elbow: THREE.Vector3; wrist: THREE.Vector3 }[] = [];
+  const up = V(0,1,0), spinAxis = V(0,0,1), target = V(0,0,0), direction = V(0,0,0);
+  if (player) {
+    const cloth = new THREE.MeshStandardMaterial({color: team.secondary, roughness: 0.84, metalness: 0});
+    const palmMat = new THREE.MeshStandardMaterial({color: 0x22252a, roughness: 0.94});
+    const seamMat = new THREE.MeshStandardMaterial({color: team.accent, roughness: 0.78});
+    const armGeo = new THREE.CylinderGeometry(0.037,0.055,1,10,1);
+    const ell = (x:number,y:number,z:number,sx:number,sy:number,sz:number) =>
+      new THREE.SphereGeometry(1,12,8).scale(sx,sy,sz).translate(x,y,z);
+    for (const side of [-1,1]) {
+      const grip = (x:number,y:number,z:number) => V(side*x,y,z);
+      const shell: G[] = [ell(side*0.182,-0.005,-0.032,0.041,0.062,0.025)];
+      const fingers: G[] = [];
+      for(let j=0;j<4;j++){
+        const y=0.034-j*0.022;
+        fingers.push(tube([grip(0.193,y,-0.030),grip(0.198,y,0.001),grip(0.174,y,0.023),grip(0.152,y,0.014)],0.0105,8,8));
+      }
+      shell.push(tube([grip(0.17,0.032,-0.043),grip(0.148,0.053,-0.035),grip(0.133,0.039,-0.025)],0.013,10,8));
+      add(handsSpin,merge(shell),cloth,false);
+      add(handsSpin,merge(fingers),palmMat,false);
+      add(handsSpin,merge([tube([grip(0.204,0.026,-0.044),grip(0.209,-0.01,-0.046),grip(0.19,-0.046,-0.048)],0.003,10,6)]),seamMat,false);
+      const mesh = add(cockpitHands,armGeo,cloth,false);
+      arms.push({mesh,elbow:grip(0.24,-0.24,-0.27),wrist:grip(0.182,-0.055,-0.038)});
+    }
+  }
+  const updateHands = (angle:number) => {
+    if (!cockpitHands.visible) return;
+    handsSpin.rotation.z = angle;
+    for (const arm of arms) {
+      target.copy(arm.wrist).applyAxisAngle(spinAxis,angle);
+      direction.subVectors(target,arm.elbow);
+      arm.mesh.position.copy(arm.elbow).addScaledVector(direction,0.5);
+      arm.mesh.scale.y = Math.max(0.001,direction.length());
+      arm.mesh.quaternion.setFromUnitVectors(up,direction.normalize());
+    }
+  };
   body.add(wheel);
   // only the car the camera can sit inside needs its steering wheel: nineteen rivals' wheels are
   // three draws each that no camera in the game ever sees
@@ -1218,7 +1264,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     const m = o as THREE.Mesh;
     if (m.isMesh && m.castShadow) casters.push(m);
   });
-  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters, cockpitHalo, brakeMat, lod: { near: lodNear, far: lodFar } };
+  return { root, body, wheels, steer, light, lightGlow, band, halo, wingL, wingR, rearWing, drsFlap, driver, wheel: spin, display, shadow, detail, casters, cockpitHalo, cockpitHands, updateHands, brakeMat, lod: { near: lodNear, far: lodFar } };
 }
 
 // The player's steering wheel screen: rev lights, gear, speed, and a damage warning.

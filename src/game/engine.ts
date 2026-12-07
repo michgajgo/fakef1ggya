@@ -2292,6 +2292,8 @@ export class Race {
     for (const part of p.rig.driver) part.visible = !insideHead || this.orbit;
     p.rig.halo.visible = !insideHead || this.orbit;
     p.rig.cockpitHalo.visible = insideHead && !this.orbit;
+    p.rig.cockpitHands.visible = insideHead && !this.orbit;
+    p.rig.updateHands(p.rig.wheel.rotation.z);
     p.rig.wheel.visible = true;
     if (this.orbit) {
       const qa = this.orbitAng;
