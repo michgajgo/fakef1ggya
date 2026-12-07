@@ -10,7 +10,7 @@ import raw from "../game/tracks/silverstone.json";
 // In game X/Z: model = R(-angle) * game * scale + translation.
 // The source GLB already has its node transforms; do not rotate its vertices again.
 const angle = 0.0236725521, scale = 0.999212147;
-const tx = 18.7899799, tz = -63.2732451;
+const tx = 18.7899799, tz = 63.2732451;
 const packedHash = "4dececa14c397458594eacc76976e914743bd62c68f0679608cc71b0df0144f7";
 const originalHash = "e4f3a24f5d59b66c3c42db6f4188b4d544ae652d042765c36e628f17980737d7";
 async function digest(bytes: ArrayBuffer) {
