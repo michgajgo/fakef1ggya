@@ -100,8 +100,8 @@ try {
         race.metrics.finishFrame(performance.now(), 0);
         if (gl.getError() !== gl.NO_ERROR) throw new Error("Wet night render error");
         const metrics = race.performanceTiming;
-        if (metrics.output !== "SDR/sRGB" || metrics.calls < 10 || metrics.triangles < 1000 || !metrics.cpuMs.mirrorOverlay) {
-          throw new Error("Wet scene or mirror not measured");
+        if (metrics.output !== "SDR/sRGB" || metrics.calls < 10 || metrics.triangles < 1000 || !metrics.cpuMs.scene) {
+          throw new Error("Wet scene not measured");
         }
         result.wet = { draws: metrics.calls, tris: metrics.triangles, color: metrics.output, gpuTimer: metrics.gpuMs !== null };
         const pixel = new Uint8Array(4);
@@ -146,8 +146,8 @@ try {
   }
   const lobby = await run(500, 60, "&room=ABC123&name=Test");
   assert.deepEqual(lobby, { rate: 500, solo: true });
-  const turnSoundOn = page.getByRole("button", { name: "소리 켜기", exact: true });
-  if (await turnSoundOn.isVisible()) await page.keyboard.press('m'); // grid overlay covers the HUD button
+  const held = await page.evaluate(() => sessionStorage.getItem("airgrid.audioHeld") === "1");
+  if (held) await page.keyboard.press('m'); // release prior navigation audio hold before testing pagehide lifecycle
   const audio = await page.evaluate(async () => {
     const r = window.__race;
     r.enableAudio();
@@ -177,12 +177,12 @@ try {
     r.render(1 / 30);
     const gl = r.renderer.getContext();
     return { pipeline: r.performanceTiming.internal, visor: r.visor.mode, ratio: r.renderer.getPixelRatio(),
-      mirror: !!r.performanceTiming.cpuMs.mirrorOverlay, error: gl.getError() };
+      scene: !!r.performanceTiming.cpuMs.scene, error: gl.getError() };
   });
   assert.equal(mobile.pipeline, "direct WebGL2");
   assert.equal(mobile.visor, "2d");
   assert(mobile.ratio > 1, "high-density canvas");
-  assert(mobile.mirror, "mirror overlay drawn on touch device");
+  assert(mobile.scene, "main scene drawn on touch device");
   assert.equal(mobile.error, 0);
   assert.deepEqual(touchErrors, []);
   console.log({ audio, mobile });

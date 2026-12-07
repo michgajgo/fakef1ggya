@@ -10,7 +10,7 @@ import { SECTOR_BG, SectorTimes, LapList, towerRows, cleanBest } from "./raceHud
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RaceView() {
   const c = useContext(RaceCtx);
-  const { canvasRef, grid, hud, inRoom, laps, loading, me, meta, miniRef, muted, myTeam, newPb, pb, phase, player, practice, raceRef, setMuted, startHour, tt, uiScale, vp, weather } = c;
+  const { camReady, canvasRef, control, grid, hud, inRoom, laps, loading, me, meta, miniRef, myTeam, newPb, pb, phase, player, practice, raceRef, startHour, tt, uiScale, vp, weather } = c;
 
   // time trial: the live gap to the player's own best lap. Plus is slower, minus is faster.
   const ttDelta: number | null = hud?.tt ? hud.delta ?? null : null;
@@ -35,7 +35,6 @@ export function RaceView() {
       <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-start justify-between p-3 md:p-4">
         <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
           <Link to="/" className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm">← 서킷</Link>
-          <button onClick={() => setMuted((m) => !m)} className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm" aria-pressed={muted}>{muted ? "소리 켜기" : "소리 끄기"}</button>
           {practice && phase === "racing" && (
             <button onClick={() => raceRef.current?.endPractice()} className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs font-semibold sm:px-3 sm:text-sm">{tt ? "기록 세션 끝내기" : "연습 끝내기"}</button>
           )}
@@ -87,9 +86,6 @@ export function RaceView() {
         </div>
       </div>
 
-      {/* practice: the lap list */}
-      {practice && hud?.camera !== "dash" && <LapList log={hud?.lapLog ?? []} pb={pb} clean={hud?.lapClean ?? true} running={phase === "racing"} lapTime={hud?.lapTime ?? 0} name={meta.name} />}
-
       {newPb > 0 && (
         <div className="pointer-events-none absolute left-1/2 top-24 z-10 -translate-x-1/2 rounded bg-[#7b3fe4] px-4 py-2 text-center shadow-lg" role="status">
           <div className="text-xs font-semibold">개인 최고 기록</div>
@@ -97,27 +93,49 @@ export function RaceView() {
         </div>
       )}
 
-      {/* timing tower: broadcast style, dark rows, red leader, white player row */}
-      <div className={`pointer-events-none absolute left-0 top-[3.5rem] hidden max-h-[calc(100dvh-4.5rem)] w-[12rem] overflow-hidden text-xs shadow-[0_14px_34px_rgba(0,0,0,0.55)] ${practice || inRoom ? "" : "md:block"}`}>
-        <div className="flex items-stretch justify-between bg-[#0b0c10]/80 px-2 py-1.5">
-          <span className="font-display text-[13px] font-black italic leading-none tracking-tight">에쁘 <span className="text-[#e10600]">1</span></span>
-          <span className="self-center text-[10px] font-semibold uppercase tracking-[0.16em] text-[#aab2c3]">
-            {tt ? "타임 트라이얼" : practice ? "연습" : <>LAP {hud?.lap ?? 1}/{laps}</>}
-          </span>
-        </div>
-        {towerRows(hud?.tower ?? [], player).map(({ t, k, gap }) => (
-          <div key={t.code + k} className={`flex items-center gap-1.5 border-b border-black/50 px-1.5 py-[1.5px] leading-[1.4] ${t.player ? "bg-white text-[#0d0f14]" : k === 0 ? "bg-[#e10600] text-white" : "bg-[#0e1014]/72 text-white"} ${gap ? "border-t border-dashed border-white/25" : ""}`}>
-            <span className="w-5 text-center font-display text-[11px] font-bold tabular-nums">{k + 1}</span>
-            <span className="h-3.5 w-[3px] rounded-sm" style={{ background: `linear-gradient(${t.color} 55%, ${t.color2} 55%)` }} />
-            <span className="w-9 font-display font-bold">{t.code}</span>
-            <span className={`ml-auto pr-0.5 font-display tabular-nums ${t.player ? "text-[#0d0f14]" : "text-white/80"}`}>{t.gap}</span>
+      {/* top-left unified HUD group: ranking board (or practice lap list) + minimap beside it + numeric speed below */}
+      <div data-testid="hud-left-cluster" className="pointer-events-none absolute left-0 top-[3.5rem] flex items-start gap-1.5 max-sm:left-1.5 max-sm:top-[3.4rem] md:gap-2.5">
+        {!practice && !inRoom && (
+          <div data-testid="hud-ranking" className="max-h-[calc(100dvh-11rem)] w-[7.75rem] overflow-hidden text-[11px] shadow-[0_14px_34px_rgba(0,0,0,0.55)] sm:w-[9.5rem] md:w-[12rem] md:text-xs">
+            <div className="flex items-stretch justify-between bg-[#0b0c10]/80 px-2 py-1 md:py-1.5">
+              <span className="font-display text-[12px] font-black italic leading-none tracking-tight md:text-[13px]">에쁘 <span className="text-[#e10600]">1</span></span>
+              <span className="self-center text-[9px] font-semibold uppercase tracking-[0.12em] text-[#aab2c3] md:text-[10px] md:tracking-[0.16em]">
+                {tt ? "타임 트라이얼" : practice ? "연습" : <>LAP {hud?.lap ?? 1}/{laps}</>}
+              </span>
+            </div>
+            {towerRows(hud?.tower ?? [], player).map(({ t, k, gap }) => (
+              <div key={t.code + k} className={`flex items-center gap-1 border-b border-black/50 px-1.5 py-[1px] leading-[1.35] md:gap-1.5 md:py-[1.5px] md:leading-[1.4] ${t.player ? "bg-white text-[#0d0f14]" : k === 0 ? "bg-[#e10600] text-white" : "bg-[#0e1014]/72 text-white"} ${gap ? "border-t border-dashed border-white/25" : ""}`}>
+                <span className="w-4 text-center font-display text-[10px] font-bold tabular-nums md:w-5 md:text-[11px]">{k + 1}</span>
+                <span className="h-3 w-[3px] rounded-sm md:h-3.5" style={{ background: `linear-gradient(${t.color} 55%, ${t.color2} 55%)` }} />
+                <span className="w-7 font-display font-bold md:w-9">{t.code}</span>
+                <span className={`ml-auto pr-0.5 font-display tabular-nums ${t.player ? "text-[#0d0f14]" : "text-white/80"}`}>{t.gap}</span>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
+
+        {practice && hud?.camera !== "dash" && (
+          <LapList log={hud?.lapLog ?? []} pb={pb} clean={hud?.lapClean ?? true} running={phase === "racing"} lapTime={hud?.lapTime ?? 0} name={meta.name} />
+        )}
+
+        {/* transparent circuit minimap right beside the ranking board, with pure km/h integer directly underneath */}
+        <div data-testid="hud-minimap-group" className="flex flex-col items-center">
+          <div aria-label="서킷 지도">
+            <canvas ref={miniRef} width={240} height={200} className="h-[67px] w-[80px] sm:h-[84px] sm:w-[100px] md:h-[96px] md:w-[115px] [@media(max-height:500px)]:h-[60px] [@media(max-height:500px)]:w-[72px]" />
+          </div>
+          <div
+            data-testid="hud-speed"
+            aria-label={`속도 ${hud?.speed ?? 0} km/h`}
+            className="mt-0.5 font-display text-[26px] font-bold leading-none tabular-nums tracking-tight text-white [text-shadow:0_2px_10px_rgba(0,0,0,0.9)] sm:text-[32px] md:text-[38px] [@media(max-height:500px)]:text-[22px]"
+          >
+            {hud?.speed ?? 0}
+          </div>
+        </div>
       </div>
 
-      {/* driver card, bottom left over the minimap: position, name, tyre, gap, sectors */}
-      {hud && phase !== "grid" && (
-        <div className="pointer-events-none absolute left-2 bottom-[calc(8.5rem+env(safe-area-inset-bottom))] hidden w-[9rem] overflow-hidden bg-[#0b0c10]/72 shadow-[0_10px_28px_rgba(0,0,0,0.5)] md:block [@media(max-height:640px)]:hidden">
+      {/* driver card: shown only when bottom-left touch pads are not active */}
+      {hud && phase !== "grid" && (control === "phone" || camReady) && (
+        <div className="pointer-events-none absolute left-2 bottom-[calc(1rem+env(safe-area-inset-bottom))] hidden w-[9rem] overflow-hidden bg-[#0b0c10]/72 shadow-[0_10px_28px_rgba(0,0,0,0.5)] md:block [@media(max-height:640px)]:hidden">
           <div className="flex items-stretch border-b border-white/10">
             <div className="grid w-8 place-items-center bg-white/12 font-display text-base font-bold tabular-nums">{hud.position}</div>
             <div className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1">
@@ -134,11 +152,6 @@ export function RaceView() {
           </div>
         </div>
       )}
-
-      {/* RR3-inspired transparent left-side circuit outline; no bulky panel */}
-      <div className="pointer-events-none absolute left-3 bottom-[calc(1rem+env(safe-area-inset-bottom))] max-sm:bottom-auto max-sm:top-[3.9rem] [@media(max-height:640px)]:bottom-auto [@media(max-height:640px)]:top-[4.1rem]" aria-label="서킷 지도">
-        <canvas ref={miniRef} width={240} height={200} className="h-[86px] w-[103px] md:h-[96px] md:w-[115px] [@media(max-height:640px)]:h-[86px] [@media(max-height:640px)]:w-[103px]" />
-      </div>
 
       <RacePanels />
       </div>

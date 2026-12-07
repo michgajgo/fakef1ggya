@@ -171,7 +171,7 @@ export function LapList({ log, pb, clean, running, lapTime, name }: { log: LapEn
   const best = cleanBest(log);
   const rows = log.slice(-8).reverse();
   return (
-    <div className="lg-chip pointer-events-none absolute left-3 top-16 hidden w-56 overflow-hidden text-[13px] md:block [@media(max-height:640px)]:hidden" aria-label="랩 기록">
+    <div className="lg-chip pointer-events-none hidden w-48 overflow-hidden text-[12px] md:block [@media(max-height:600px)]:hidden" aria-label="랩 기록">
       <div className="flex items-center justify-between bg-[#e10600] px-2 py-1 text-xs font-semibold">
         <span>{name}</span><span>연습</span>
       </div>
@@ -241,12 +241,15 @@ export function PracticeResults({ log, pb, name, onHome, onAgain }: { log: LapEn
 }
 
 export function towerRows<T>(tower: T[], player: number) {
-  // rows are ~25 px tall (12 px text, one and a half pixels of padding each side); the list starts
-  // 60 px down and must clear the bottom-left minimap, so the window is sized from the viewport height
-  const fit = typeof window === "undefined" ? tower.length : Math.max(6, Math.floor((window.innerHeight - 60 - 168 - 16) / 25));
+  // rows are ~25 px tall on desktop and ~21 px tall on compact screens; reserve room at the bottom
+  // for enlarged touch steering controls so the timing tower never overlaps thumb pads
+  const compact = typeof window !== "undefined" && window.innerWidth < 768;
+  const rowH = compact ? 21 : 25;
+  const maxRows = compact ? 5 : tower.length;
+  const fit = typeof window === "undefined" ? tower.length : Math.min(maxRows, Math.max(4, Math.floor((window.innerHeight - 60 - 168 - 16) / rowH)));
   const all = tower.map((t, k) => ({ t, k, gap: false }));
   if (fit >= tower.length) return all;
-  const win = fit - 3;
+  const win = Math.max(1, fit - 3);
   let from = Math.max(3, Math.min(tower.length - win, (player < 0 ? 0 : player) - Math.floor(win / 2)));
   if (from <= 3) from = 3;
   return [...all.slice(0, 3), ...all.slice(from, from + win).map((r, i) => ({ ...r, gap: i === 0 && from > 3 }))];

@@ -21,6 +21,11 @@ try {
   await p.waitForFunction(() => typeof actions.pause === 'function');
   // Pause while the theme is still downloading; a stale completion may not start any source.
   await p.evaluate(() => actions.pause()); release();
+  const openAudioSettings = async (page) => {
+    const details = page.locator('details', { hasText: '오디오 설정' });
+    if (!(await details.evaluate((el) => el.open))) await details.locator('summary').click();
+  };
+  await openAudioSettings(p);
   const on = p.getByRole('button',{name:'배경 음악 켜기'});
   await on.waitFor();
   async function interruptions() {
@@ -28,7 +33,7 @@ try {
   }
   await interruptions(); await p.waitForLoadState('networkidle');
   assert.deepEqual(await p.evaluate(() => [starts,contexts.every(c=>c.state==='closed'),actions.play,actions.pause,navigator.mediaSession.position,navigator.mediaSession.metadata,navigator.mediaSession.playbackState]),[0,true,null,null,[],null,'none']);
-  await p.reload(); await on.waitFor(); assert.equal(await p.evaluate(()=>contexts.length),0);
+  await p.reload(); await openAudioSettings(p); await on.waitFor(); assert.equal(await p.evaluate(()=>contexts.length),0);
   await on.click(); await p.waitForFunction(()=>starts>0 && contexts.some(c=>c.state==='running'));
   assert.equal(await p.evaluate(()=>navigator.audioSession.type),'ambient');
   // WebKit may expose a suspension without delivering a MediaSession pause action.
@@ -63,6 +68,7 @@ try {
     await new Promise(ok=>setTimeout(ok,100)); return [outputs.every(c=>c.state==='closed'),mediaClaims];
   });
   assert.deepEqual(await cycle(),[true,0]);
+  await openAudioSettings(ipad);
   await ipad.getByRole('button',{name:'배경 음악 켜기'}).click();
   await ipad.waitForFunction(()=>outputs.some(c=>c.state==='running')); assert.deepEqual(await cycle(),[true,0]);
   console.log('Simulated iPad reconnect: all outputs closed; zero Now Playing API accesses; manual restart passed.');

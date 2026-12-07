@@ -7,7 +7,7 @@ import { WEATHER, fmtClock, parseHour, parseWeather, partOfDay, randomStartHour,
 import { Race, type Hud } from "../game/engine";
 import { Vision, type Sensitivity, type VisionState } from "../game/vision";
 import { TeamRadio, type RadioMode, type VoiceStatus } from "../game/voice";
-import { playBoxBox, prepareRadioAudio, startMusic, stopMusic, stopRadioAudio, audioForeground, onAudioForeground, observeSound, soundPaused, setSoundPaused, restoreWantedTheme } from "../game/audio";
+import { playBoxBox, prepareRadioAudio, startMusic, stopMusic, stopRadioAudio, audioForeground, onAudioForeground, observeSound, soundPaused, setSoundPaused, releaseTemporaryAudioHold, restoreWantedTheme } from "../game/audio";
 import { COMPOUNDS, type Compound } from "../game/tires";
 import { LEVELS, parseLevel, parseRaceLaps, type Level } from "../game/settings";
 import { Room, normalizeCode, validCode, type RoomPlayer, type RoomStatus } from "../lib/multiplayer";
@@ -276,8 +276,14 @@ export default function RacePage() {
       if (e.code === "KeyV" && !e.repeat) talkRef.current();
     };
     const up = (e: KeyboardEvent) => { keys.current[e.code] = false; };
+    const clearKeys = () => {
+      keys.current = {};
+      kSteer = 0;
+      revHold = 0;
+    };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
+    window.addEventListener("blur", clearKeys);
     let revHold = 0;
     let remotePeer: PhoneWheel | null = null;
     let remotePit = 0, remoteCamera = 0, remoteReset = 0;
@@ -481,6 +487,7 @@ export default function RacePage() {
       cancelAnimationFrame(raf); stopOnHide(); stopRumble();
       window.removeEventListener("gamepaddisconnected", padDisconnected);
       window.removeEventListener("keydown", down); window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", clearKeys);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [control]);
@@ -523,13 +530,14 @@ export default function RacePage() {
   function begin() {
     const r = raceRef.current;
     if (!r || r.phase !== "grid") return;
+    releaseTemporaryAudioHold();
     // Silverstone keeps the F1 theme playing under the race, softer than on the home screen;
     // everywhere else the theme fades away as before.
     const silverstone = meta.id === "silverstone" || meta.id === "silverstone-movie" || meta.trackId === "silverstone";
     if (silverstone) startMusic(0.32);
     else stopMusic();
     r.enableAudio();
-    r.audio?.mute(muted);
+    r.audio?.mute(soundPaused());
     if (practice && inRoom) r.startPractice();
     // a guest room drops the lights on a fixed clock so every screen starts together
     else r.startLights(inRoom);
@@ -544,6 +552,7 @@ export default function RacePage() {
   // Microphone -> camera -> calibrated grip -> start. Keyboard bypasses camera only.
   async function go() {
     if (check || raceRef.current?.phase !== "grid" || (control === "phone" && !phoneRef.current?.read())) return;
+    releaseTemporaryAudioHold();
     raceRef.current?.enableAudio();
     prepareRadioAudio();
     if (voiceCheck) { setCheck("voice"); return; }
