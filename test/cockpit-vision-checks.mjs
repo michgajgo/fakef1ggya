@@ -24,24 +24,22 @@ const top=screenY(wy+0.10), bottom=screenY(wy-0.10);
 assert.ok(top>0.32 && top<0.75 && bottom<1.02, "wheel stays in lower view at neutral steering");
 assert.ok(vision.includes("m.t !== this.sentAt"), "stale worker results rejected");
 assert.ok(vision.includes("poseInterval"), "pose budget separated from hand tracking");
-// Keep the previously working eye and bounded hoop, not the near-eye custom trim.
-assert.deepEqual([x,y,z,aimY,ahead,fov],[0,0.955,-0.015,0.24,6.5,57], "restore proven dashboard camera mount");
-const halo = model.match(/TorusGeometry\(([\d.]+), ([\d.]+), 12, 72\)/);
-const haloAt = model.match(/hoop\.translate\(0, ([\d.]+), ([\d.]+)\)/);
-assert.ok(halo && haloAt && model.includes("hoop.scale(1, 0.52, 1)"));
-const [R,r]=halo.slice(1).map(Number),[hy,hz]=haloAt.slice(1).map(Number);
-let haloScreen=-Infinity;
-for(let i=0;i<72;i++)for(let j=0;j<12;j++){
- const a=i*Math.PI/36,b=j*Math.PI/6;
- const X=(R+r*Math.cos(b))*Math.cos(a);
- const Y=hy-r*Math.sin(b)*0.52-y,Z=hz+(R+r*Math.cos(b))*Math.sin(a)-z;
+// Exercise the actual generated canopy vertices, not a hand-picked test point.
+const { DASH_EYE, dashboardCanopy } = await import("../src/game/dashboardCanopy.mjs");
+assert.deepEqual([x,y,z,aimY,ahead,fov],DASH_EYE);
+const {positions,indices}=dashboardCanopy();
+assert.ok(positions.every(Number.isFinite) && indices.every(i=>i>=0 && i<positions.length/3));
+let haloScreen=-Infinity, minDepth=Infinity;
+for(let i=0;i<positions.length;i+=3){
+ const X=positions[i],Y=positions[i+1]-y,Z=positions[i+2]-z;
  const depth=Y*Math.sin(pitch)+Z*Math.cos(pitch);
- if(depth<0.025)continue;
- const screenX=X/(depth*tan*1.35),screenY=0.5-(Y*Math.cos(pitch)-Z*Math.sin(pitch))/(2*depth*tan);
- if(Math.abs(screenX)<=1)haloScreen=Math.max(haloScreen,screenY);
+ minDepth=Math.min(minDepth,depth);
+ const screenY=0.5-(Y*Math.cos(pitch)-Z*Math.sin(pitch))/(2*depth*tan);
+ haloScreen=Math.max(haloScreen,screenY);
 }
-assert.ok(haloScreen>0 && haloScreen<0.25,"hoop stays above road and wheel");
-assert.ok(!model.includes("const blade=new THREE.BufferGeometry()") && !model.includes("add(cockpitHalo,rim"), "remove obstructing custom geometry");
+assert.ok(minDepth>0.65 && haloScreen>=0.29 && haloScreen<=0.31,"canopy stays ahead of eye and covers only upper view");
+assert.ok(model.includes("root.add(cockpitHalo)") && model.includes("dashboardCanopy()"),"canopy shares camera chassis coordinate system");
+assert.ok(engine.includes("ctx.drawImage(m.backdrop,0,0)") && engine.includes("this.mini = { ctx, path, backdrop"),"static map is cached");
 assert.ok(model.includes("color:0xc9f514") && model.includes("color:0x202328"), "contrasting racing gloves and sleeves");
 assert.ok(engine.includes("Low-amplitude continuous cockpit vibration"), "speed-driven dash vibration");
 assert.ok(model.includes("handsSpin.rotation.z = angle") && model.includes("setFromUnitVectors(up,direction.normalize())") && engine.includes("p.rig.updateHands(p.rig.wheel.rotation.z)"), "gloves follow wheel and articulated sleeves");

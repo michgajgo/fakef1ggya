@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { dashboardCanopy } from "./dashboardCanopy.mjs";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 // Car local frame: +z forward, +y up, +x left. Origin on the ground midway between axles.
@@ -951,18 +952,19 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     add(cockpitInterior, merge([rear]), tubMat, false);
   }
   if (player) {
-    // Restore the previously visible, bounded dashboard hoop. Avoid the custom wide
-    // blade and near-eye cockpit rim that could obstruct the driver view.
-    // Keep the satin black finish and a slim central support.
-    const finish = new THREE.MeshStandardMaterial({color:0x111317,roughness:0.54,metalness:0.10,envMapIntensity:0.4});
-    const hoop = new THREE.TorusGeometry(0.67, 0.046, 12, 72).toNonIndexed();
-    hoop.rotateX(Math.PI / 2);
-    hoop.scale(1, 0.52, 1);
-    hoop.translate(0, 1.285, 0.30);
-    const pillar = tube([V(0,0.72,1.18),V(0,0.88,1.10),V(0,1.285,0.97)],0.019,16,12);
-    add(cockpitHalo,merge([hoop,pillar]),finish,false);
+    const finish = new THREE.MeshStandardMaterial({color:0x111317,roughness:0.61,metalness:0.08,envMapIntensity:0.32,side:THREE.DoubleSide});
+    const canopy = dashboardCanopy();
+    const roof = new THREE.BufferGeometry();
+    roof.setAttribute("position",new THREE.Float32BufferAttribute(canopy.positions,3));
+    roof.setIndex(canopy.indices);
+    roof.computeVertexNormals();
+    const [jx,jy,jz] = canopy.joint;
+    const pillar = tube([V(0,0.72,1.18),V(0,0.88,1.10),V(jx,jy,jz)],0.016,20,12);
+    const joint = new THREE.SphereGeometry(1,12,8).scale(0.039,0.047,0.036).translate(jx,jy,jz);
+    add(cockpitHalo,roof,finish,false);
+    add(cockpitHalo,merge([pillar,joint]),finish,false);
   }
-  body.add(cockpitHalo);
+  root.add(cockpitHalo);
   const driver = [add(body, g.helmet, helmet), add(body, g.visor, m.visor, false), add(body, g.helmetStripe, stripe, false)];
   const tcam = add(body, g.tcam, second ? new THREE.MeshStandardMaterial({ color: 0xf5e400, roughness: 0.4, emissive: 0x2a2600 }) : m.dark, false);
   const detail: THREE.Object3D[] = [...driver, tcam, halo];
