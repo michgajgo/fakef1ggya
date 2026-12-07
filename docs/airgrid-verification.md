@@ -12,6 +12,8 @@
 
 ## 검증 및 남은 범위
 
+- 통과: `BASE_PATH=/fakef1ggya/ npm run build`, 정적 회귀, 랩 기록 보간, 대시보드 4가지 화면비, 자이로, 스마트폰 핸들 승인·입력·타임아웃, `node test/rival-drs.mjs`(몬차에서 첫 랩·1초 감지·제동·비·윙 파손). 소프트웨어 그래픽을 사용하는 경쟁 상대 성능 비교는 브라우저가 종료되어 전후 수치를 얻지 못했다.
+- Chromium 타임 트라이얼(900×650, 맑은 낮, 몬차, 내 차 한 대)에서 그래픽 초기화 강제 실패 → 다시 열기 → DRS와 조향 분리 → 최고 랩 저장 → 무효 랩이 기록을 바꾸지 않는지 확인 → 지도 재생·일시정지 → 새로고침 후 기록 복원까지 통과했다. 모의 카메라 권한 취소와 모의 iPad 오디오 수명주기 검사도 통과했다.
 - `npm run check`는 저장소 밖 `../_tools/check.mjs`가 있어야 한다. 독립 검사는 `node test/cockpit-vision-checks.mjs`, `node test/trial-ghost.mjs`, `node test/dashboard-raycast.mjs`, `node test/gyro-wheel.mjs`, `node test/phone-wheel-pairing.mjs`로 실행한다.
 - 브라우저 경로는 `PLAYWRIGHT_MODULE` 설정이 가능하다. `test/trial-ghost-browser.mjs`는 실제 레이스 시작 버튼을 누른 뒤 고정 스텝과 통제된 궤적으로 타이밍·저장·리플레이를 검사한다. 이는 직접 주행으로 몬차를 완주했다는 뜻이 아니다. 오디오·권한 테스트의 OS 이벤트와 카메라 스트림도 모의 입력이다.
 - 미완료: 기준 차량·서킷의 신규 자산 파이프라인과 낮/일몰/밤/비 동일 구도 비교, 전체 청크 스트리밍과 WebGPU 장면 포팅, 추가 물리 모델·규칙·전략, 방 간 동기화 및 실외 네트워크 검증, 신규 커리어/챔피언십 등. iPad Air M3의 60 FPS·1% low, 30분 주행·발열, 손 인식 지연, 실제 음질 및 잠금 화면 위젯은 측정하지 않았다. 소프트웨어 렌더링을 실기기 FPS로 보고하지 않는다.
