@@ -136,9 +136,9 @@ export function RaceView() {
         </div>
       )}
 
-      {/* minimap */}
-      <div className="pointer-events-none absolute left-2 bottom-[calc(1rem+env(safe-area-inset-bottom))] lg-chip p-1 max-sm:bottom-auto max-sm:top-[3.9rem] [@media(max-height:640px)]:bottom-auto [@media(max-height:640px)]:top-[4.1rem]">
-        <canvas ref={miniRef} width={220} height={180} className="h-[86px] w-[106px] md:h-[140px] md:w-[172px] [@media(max-height:640px)]:h-[96px] [@media(max-height:640px)]:w-[118px]" />
+      {/* RR3-inspired transparent left-side circuit outline; no bulky panel */}
+      <div className="pointer-events-none absolute left-3 bottom-[calc(1rem+env(safe-area-inset-bottom))] max-sm:bottom-auto max-sm:top-[3.9rem] [@media(max-height:640px)]:bottom-auto [@media(max-height:640px)]:top-[4.1rem]" aria-label="서킷 지도">
+        <canvas ref={miniRef} width={240} height={200} className="h-[86px] w-[103px] md:h-[132px] md:w-[158px] [@media(max-height:640px)]:h-[86px] [@media(max-height:640px)]:w-[103px]" />
       </div>
 
       {/* speed / gear / wheel */}
