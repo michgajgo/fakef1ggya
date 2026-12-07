@@ -170,3 +170,10 @@ assert.ok(racePage.includes("phoneRef.current?.approve()") && phonePage.includes
 assert.ok(phonePage.includes("event-driven, no wait") && phonePage.includes("delta > 0.035 ? 1") && phonePage.includes("applyAngle(0, now)") && phonePage.includes("devicemotion"), "low latency gyro and stable first calibration");
 assert.ok(racePage.includes("r.input.auto = p.brake < 0.05 && p.throttle < 0.05") && engine.includes("this.input.fastSteer ? 105"), "phone automatic throttle and quicker steering only in phone mode");
 assert.ok(phonePage.includes("navigator.vibrate") && racePage.includes("peer?.haptic(impact * intensity, true)") && phoneWheel.includes("receivedVibration"), "collision feedback reaches phone with replay guard");
+
+const view = read("../src/pages/raceView.tsx");
+assert.ok(!view.includes("<SteeringWheel") && !view.includes("speed / gear / wheel"),"redundant bottom HUD removed");
+assert.ok(world.includes("Time trial racing chevrons") && world.includes("const guide = makeTrialGuide()") && engine.includes("this.world.guide.visible = this.tt"),"chevrons limited to time trial");
+assert.ok(engine.includes("p.steer * 0.055") && engine.includes("cam.rotateY(-this.steerLook"),"bounded steering look, independent of head tracking");
+assert.ok(model.includes("slick-rubber-grain-v1") && model.includes("sx * 0.39"),"rubber detail and lowered side padding");
+console.log("compact cockpit, time trial chevrons and steering look checks passed");
