@@ -47,17 +47,13 @@ const onboardMounts = {
   // local left, height, forward, aim height, aim distance, vertical FOV
   tcam: [0, 1.42, -0.50, 0.40, 6.8, 66],
   // Driver eye behind and above the wheel, not a close-up of the LCD. Keep the road and halo visible.
-  dash: [0, 0.955, -0.015, 0.24, 6.5, 57],
+  dash: [0, 1.045, -0.13, 0.68, 6.5, 54],
 } as const;
 export type CamMode = keyof typeof chaseMounts | keyof typeof onboardMounts;
 export const CAM_NAMES: Record<CamMode, string> = {
   tcam: "T캠 시점", dash: "대시보드", chase: "추격 시점", far: "원거리 추격",
 };
 const CAM_ORDER = Object.keys(CAM_NAMES) as CamMode[];
-// Explicit whitelist: only the two cockpit cameras draw the rear-view mirror. Keep this as a
-// comparison, not a membership test on a shared mount table, so a future chase/near camera can
-// never inherit the mirror (and the HUD uses the same predicate for its housing).
-export const hasMirror = (mode: CamMode) => mode === "tcam" || mode === "dash";
 export type Part = "fl" | "fr" | "rw";
 export const PART_NAMES: Record<Part, string> = { fl: "프론트 윙 왼쪽", fr: "프론트 윙 오른쪽", rw: "리어 윙" };
 export type Damage = Record<Part, number>;
@@ -256,16 +252,6 @@ export class Race {
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   // seconds spent under the frame budget with the post chain on: past this it is switched off once
-  // the rear-view mirror: the same scene drawn again through a narrow lens at the top centre
-  private mirrorCam = new THREE.PerspectiveCamera(20, 3.6, 0.4, 240);
-  // The mirror is drawn into its own small picture at 60 a second and copied to the screen. Drawing
-  // the whole scene a second time on every frame was the heaviest thing in a corner, where all the
-  // scenery and every car are in view. A half-rate mirror with a cheap copy costs a fraction of that.
-  private mirrorRT: THREE.WebGLRenderTarget | null = null;
-  private mirrorScene = new THREE.Scene();
-  private mirrorOrtho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private mirrorQuad: THREE.Mesh | null = null;
-  private mirrorTime = -Infinity;
   private world: World;
   private cars: Car[] = [];
   private player: Car;
@@ -439,7 +425,7 @@ export class Race {
   // the final picture: HDR bloom and the colour grade. Built after the first resize has measured
   // the screen; `?nopost` or a machine that cannot hold the frame rate falls back to a direct draw
   private post: PostFX | null = null;
-  // Mobile drivers may present a black frame from HDR/MSAA composer targets even when the mirror works.
+  // Mobile drivers may present a black frame from HDR/MSAA composer targets.
   // Keep the main scene on the default framebuffer for touch devices; retain desktop HDR when supported.
   private postOn = !this.touchDisplay && !/nopost/.test(location.search);
   private contextLost = false;
@@ -453,7 +439,6 @@ export class Race {
   private onContextRestored = () => {
     this.contextLost = false;
     if (this.metricsEnabled) this.metrics = new RaceMetrics(this.renderer);
-    this.mirrorTime = -Infinity;
     this.resetFrameClock();
     this.resize();
   };
@@ -520,7 +505,7 @@ export class Race {
     this.pitNext = opts.tire === "medium" ? "hard" : "medium";
     r.toneMapping = THREE.AgXToneMapping;
     r.outputColorSpace = THREE.SRGBColorSpace;
-    // Performance-first: no dynamic shadow passes, including the rear-view mirror.
+    // Performance-first: no dynamic shadow passes, in every camera.
     r.shadowMap.enabled = false;
     r.shadowMap.autoUpdate = false;
     r.shadowMap.needsUpdate = false;
@@ -529,17 +514,6 @@ export class Race {
     this.env = supportsHdr ? new SkyEnv(r, this.scene) : null;
     // Bloom plus the colour grade. A touch screen already runs at two device pixels per point,
     // so it gets the grade and a cheaper bloom buffer instead of extra multisamples.
-    // A desktop GPU antialiases the small mirror picture too, so the cars behind do not shimmer in it.
-    this.mirrorRT = new THREE.WebGLRenderTarget(256, 76, { depthBuffer: true, stencilBuffer: false, samples: this.touchDisplay ? 0 : 4 });
-    this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace;
-    this.mirrorRT.texture.minFilter = THREE.LinearFilter;
-    this.mirrorRT.texture.magFilter = THREE.LinearFilter;
-    this.mirrorQuad = new THREE.Mesh(
-      new THREE.PlaneGeometry(2, 2),
-      new THREE.MeshBasicMaterial({ map: this.mirrorRT.texture, depthTest: false, depthWrite: false, toneMapped: false }),
-    );
-    this.mirrorQuad.frustumCulled = false;
-    this.mirrorScene.add(this.mirrorQuad);
     // the fog chunk must be replaced before the first material compiles
     installVolumetricFog();
     this.world = buildWorld(this.scene, this.track, r);
@@ -850,18 +824,6 @@ export class Race {
       catch (error) { this.postOn = false; console.warn("PostFX resize failed", error); }
     }
     this.visor.resize(w, h);
-    // the mirror picture is small, but it is drawn at the screen's own pixel density so it stays sharp
-    if (this.mirrorRT) {
-      // A tablet's mirror is an auxiliary view. It is drawn smaller and less densely there so the
-      // main picture keeps the fill; it still updates at a readable rate in the corner.
-      const mw = Math.round(w * (this.touchDisplay ? 0.19 : 0.22)), mh = Math.round(mw / 3.4), pr = Math.min(this.touchDisplay ? 1.2 : 1.5, this.renderer.getPixelRatio());
-      const rw = Math.max(64, Math.round(mw * pr)), rh = Math.max(16, Math.round(mh * pr));
-      if (this.mirrorRT.width !== rw || this.mirrorRT.height !== rh) {
-        this.mirrorRT.setSize(rw, rh);
-        this.mirrorTime = -Infinity;
-      }
-    }
-
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.projectedFov = this.camera.fov;
@@ -942,7 +904,7 @@ export class Race {
         // A drop reallocates the whole drawing buffer, which is a visible flash. It is worth it
         // only for a machine that is clearly failing, so the dip must last five seconds and the
         // picture cannot climb back for a while after it.
-        // Give the cached shadow/mirror budgets time to settle before reducing main resolution.
+        // Reduce quality only after sustained frame pressure.
         if (this.slowT >= (this.fps < target * 0.65 ? 0.75 : 1.5) && now - this.lastQualityDrop > 1500) {
           this.slowT = 0;
           this.stableSeconds = 0;
@@ -2197,56 +2159,6 @@ export class Race {
     setTailLights(this.tailPts, on);
   }
 
-  private renderMirror(root: THREE.Object3D, fwd: THREE.Vector3, refresh: boolean, now: number) {
-    const r = this.renderer, cv = r.domElement;
-    // A renderer viewport is given in CSS pixels and multiplied by the pixel ratio by three
-    // itself. Handing it the drawing buffer's size scaled the picture a second time, which is
-    // what drew the scene larger than the screen and pushed the mirror off the top-right corner.
-    const W = cv.clientWidth, H = cv.clientHeight;
-    if (!W || !H || !this.mirrorRT) return;
-    const mw = Math.round(W * 0.22), mh = Math.round(mw / 3.4);
-    const x = Math.round((W - mw) / 2), y = H - mh - Math.round(H * 0.012);
-    if (refresh) {
-      const m = this.mirrorCam;
-      m.position.set(root.position.x - fwd.x * 0.34, root.position.y + 1.2, root.position.z - fwd.z * 0.34);
-      m.lookAt(root.position.x - fwd.x * 60, root.position.y + 1.0, root.position.z - fwd.z * 60);
-      m.aspect = mw / mh;
-      m.updateProjectionMatrix();
-      this.mirrorTime = now;
-      const target = r.getRenderTarget();
-      const scissor = r.getScissorTest();
-      // Adapted from LibreCorsa virtual-mirror.ts @ 0b3dbd9 (public/licenses/LibreCorsa-MIT.txt).
-      const start = this.metrics?.begin("mirror");
-      try {
-        r.setScissorTest(false);
-        r.setRenderTarget(this.mirrorRT);
-        r.render(this.scene, m);
-      } finally {
-        this.metrics?.end("mirror", start);
-        r.setRenderTarget(target);
-        r.setScissorTest(scissor);
-      }
-    }
-    // The opaque mirror quad needs no clear or depth test. Never let its overlay clear the primary frame.
-    const autoClear = r.autoClear;
-    const overlayStart = this.metrics?.begin("mirrorOverlay");
-    try {
-      r.setRenderTarget(null);
-      r.autoClear = false;
-      r.setScissorTest(true);
-      r.setScissor(x, y, mw, mh);
-      r.setViewport(x, y, mw, mh);
-      r.render(this.mirrorScene, this.mirrorOrtho);
-    } finally {
-      this.metrics?.end("mirrorOverlay", overlayStart);
-      r.autoClear = autoClear;
-      r.setRenderTarget(null);
-      r.setScissorTest(false);
-      r.setScissor(0, 0, W, H);
-      r.setViewport(0, 0, W, H);
-    }
-  }
-
   private render(dt: number) {
     const tr = this.track, p = this.player;
     this.placeCars(dt);
@@ -2332,6 +2244,16 @@ export class Race {
         cam.rotateX(groundLump(ph * 0.61 + 7.3) * 0.006 * roughCam);
         cam.rotateZ(groundLump(ph * 0.83 + 41.7) * 0.005 * roughCam);
       }
+      // Low-amplitude continuous cockpit vibration, derived from speed and distance.
+      // No random per-frame shake or steering/physics changes. Fade out while stopped.
+      if (insideHead && this.phase === "racing") {
+        const v = Math.abs(p.v), k = Math.min(1, v / 70);
+        const phase = p.s * 0.9;
+        const impact = Math.min(1, this.shake);
+        cam.position.y += (Math.sin(t*32)*0.0024 + Math.sin(phase)*0.0016)*k + jitter.y*impact*0.45;
+        cam.rotateX((Math.sin(t*29+0.7)*0.0018 + Math.sin(phase*0.7)*0.0011)*k + jitter.x*impact*0.12);
+        cam.rotateZ(Math.sin(t*23+1.3)*0.0012*k);
+      }
       cam.near = 0.025;
       // Preserve horizontal cockpit framing on narrow screens without affecting T-cam.
       const dashFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.max(1, 1.35 / Math.max(0.1, cam.aspect))));
@@ -2369,17 +2291,8 @@ export class Race {
     // Count scheduled renders rather than raw RAF callbacks (which may be skipped at 144 Hz).
     // Spend the frame budget on the primary view first; cached auxiliary passes do not lower
     // main-view resolution, remove lighting, or change simulation/input timing.
-    const displayHz = Math.min(240, Math.max(60, 1000 / this.refreshMs));
-    const pressured = this.slowT >= 0.75 || this.workMs > 1000 / displayHz * 0.92;
-    const severe = this.phase !== "grid" && this.fps > 0 && this.fps < displayHz * 0.65;
-    const highRefresh = displayHz >= 165;
     const shadowNow = performance.now();
-    const showMirror = hasMirror(mode);
-    // The mirror is a second full scene pass. On a tablet it runs at 12 Hz (10 when the frame is
-    // under pressure): enough to read a car behind without paying for it on every other frame.
-    const mirrorHz = severe ? 5 : this.touchDisplay ? (pressured ? 6 : 10) : highRefresh && pressured ? 9 : pressured || this.opts.perf ? 10 : 24;
-    const refreshMirror = showMirror && shadowNow - this.mirrorTime >= 1000 / mirrorHz - 0.5;
-    // Start every frame from a known, primary-render-ready canvas state. Mirror and post passes
+    // Start every frame from a known, primary-render-ready canvas state. Post passes
     // borrow the viewport/scissor/render-target during the frame; if the previous frame ended with
     // a borrowed state still in place the next primary draw can paint only a small rectangle or a
     // blank field, which is what makes the picture go black and flicker once the car is moving.
@@ -2451,8 +2364,6 @@ export class Race {
       this.audio.placeRivals(this.nearOut, cam.position.x, cam.position.y, cam.position.z,
         this.tmpLook.x, this.tmpLook.y, this.tmpLook.z, up.x, up.y, up.z);
     }
-    // rear-view mirror, drawn as a second small viewport at the top of the same canvas
-    if (showMirror) this.renderMirror(root, fwd, refreshMirror, shadowNow);
     // night: the floodlights, the boards and the wet road bloom harder, which is what makes a
     // dark race read as floodlit instead of flat grey
     // the mini map does not change fast enough to need every frame
@@ -2647,9 +2558,6 @@ export class Race {
       }
     });
     this.env?.dispose();
-    this.mirrorRT?.dispose();
-    (this.mirrorQuad?.material as THREE.Material | undefined)?.dispose();
-    this.mirrorQuad?.geometry.dispose();
     this.renderer.dispose();
     exitRaceAudio();
   }
