@@ -325,7 +325,7 @@ export class Race {
   private message = "";
   private messageT = 0;
   private camInit = false;
-  private mini: { ctx: CanvasRenderingContext2D; path: Path2D; scale: number; ox: number; oz: number; w: number; h: number } | null = null;
+  private mini: { ctx: CanvasRenderingContext2D; path: Path2D; backdrop: HTMLCanvasElement; scale: number; ox: number; oz: number; w: number; h: number } | null = null;
   private resizeObs: ResizeObserver;
   private tmp = { x: 0, y: 0, z: 0, hx: 0, hz: 0 };
   private disposed = false;
@@ -716,7 +716,31 @@ export class Race {
       const x = ox + (tr.px[k] - tr.minX) * scale, y = oz + (tr.pz[k] - tr.minZ) * scale;
       if (i === 0) path.moveTo(x, y); else path.lineTo(x, y);
     }
-    this.mini = { ctx, path, scale, ox, oz, w, h };
+    // Cache all static circuit lines once; only vehicle positions redraw at 20Hz.
+    const backdrop=document.createElement("canvas");backdrop.width=w;backdrop.height=h;
+    const bg=backdrop.getContext("2d")!;
+    bg.lineJoin="round";bg.lineCap="round";
+    bg.strokeStyle="rgba(9,13,17,0.88)";bg.lineWidth=9;bg.stroke(path);
+    bg.strokeStyle="rgba(243,247,250,0.94)";bg.lineWidth=4.2;bg.stroke(path);
+    const p={x:0,y:0,z:0,hx:0,hz:0};
+    bg.strokeStyle="rgba(87,224,165,0.94)";bg.lineWidth=4.2;
+    for(const zone of tr.drsZones){
+      bg.beginPath();const n=Math.max(2,Math.round(zone.len/25));
+      for(let i=0;i<=n;i++){
+        tr.pos(zone.a+zone.len*i/n,0,p);
+        const x=ox+(p.x-tr.minX)*scale,y=oz+(p.z-tr.minZ)*scale;
+        if(i===0)bg.moveTo(x,y);else bg.lineTo(x,y);
+      }
+      bg.stroke();
+    }
+    tr.pos(0,0,p);
+    const sx=ox+(p.x-tr.minX)*scale,sy=oz+(p.z-tr.minZ)*scale;
+    bg.save();bg.translate(sx,sy);bg.rotate(Math.atan2(p.hz,p.hx)); 
+    for(let i=0;i<2;i++)for(let j=0;j<4;j++){
+      bg.fillStyle=(i+j)%2===0?"#fff":"#161a20";bg.fillRect(i*2-2,j*2-4,2,2);
+    }
+    bg.restore();
+    this.mini = { ctx, path, backdrop, scale, ox, oz, w, h };
   }
 
   enableAudio() {
@@ -2391,52 +2415,23 @@ export class Race {
     if (!m) return;
     const { ctx, w, h } = m;
     ctx.clearRect(0, 0, w, h);
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = "rgba(0,0,0,0.55)";
-    ctx.lineWidth = 7;
-    ctx.stroke(m.path);
-    ctx.strokeStyle = "rgba(255,255,255,0.9)";
-    ctx.lineWidth = 3;
-    ctx.stroke(m.path);
-    const tr = this.track, p = this.tmp;
-    // start line
-    // DRS 구간: 지도 위에 초록색 구간으로 그린다. 이 구간 밖에서는 DRS가 열리지 않는다.
-    ctx.strokeStyle = "rgba(61,220,132,0.95)";
-    ctx.lineWidth = 3.4;
-    ctx.lineCap = "round";
-    for (const z of tr.drsZones) {
+    ctx.drawImage(m.backdrop,0,0);
+    const tr=this.track,p=this.tmp;
+    for(const c of this.cars){
+      if(c.player) continue;
+      tr.pos(c.s,c.d,p);
       ctx.beginPath();
-      const steps = Math.max(2, Math.round(z.len / 25));
-      for (let k = 0; k <= steps; k++) {
-        tr.pos(z.a + (z.len * k) / steps, 0, p);
-        const x = m.ox + (p.x - tr.minX) * m.scale, y = m.oz + (p.z - tr.minZ) * m.scale;
-        if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
+      ctx.arc(m.ox+(p.x-tr.minX)*m.scale,m.oz+(p.z-tr.minZ)*m.scale,3.6,0,Math.PI*2);
+      ctx.fillStyle="#dce3e9";
+      ctx.strokeStyle="#14191d";ctx.lineWidth=1.7;ctx.stroke();ctx.fill();
     }
-    ctx.lineCap = "butt";
-    // start line
-    tr.pos(0, 0, p);
-    ctx.fillStyle = "#e10600";
-    ctx.fillRect(m.ox + (p.x - tr.minX) * m.scale - 3, m.oz + (p.z - tr.minZ) * m.scale - 3, 6, 6);
-    for (const c of this.cars) {
-      if (c.player) continue;
-      tr.pos(c.s, c.d, p);
-      ctx.fillStyle = TEAMS[c.team].primary;
-      ctx.beginPath();
-      ctx.arc(m.ox + (p.x - tr.minX) * m.scale, m.oz + (p.z - tr.minZ) * m.scale, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-      // the teammate's dot carries the accent colour as a ring
-      if (c.seat) { ctx.strokeStyle = TEAMS[c.team].accent; ctx.lineWidth = 1.6; ctx.stroke(); }
-    }
-    tr.pos(this.player.s, this.player.d, p);
-    ctx.fillStyle = "#fff";
-    ctx.strokeStyle = "#e10600";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(m.ox + (p.x - tr.minX) * m.scale, m.oz + (p.z - tr.minZ) * m.scale, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    tr.pos(this.player.s,this.player.d,p);
+    const x=m.ox+(p.x-tr.minX)*m.scale,y=m.oz+(p.z-tr.minZ)*m.scale;
+    // Compact directional player marker, using the track's current tangent.
+    ctx.save();ctx.translate(x,y);ctx.rotate(Math.atan2(p.hz,p.hx));
+    ctx.beginPath();ctx.moveTo(9,0);ctx.lineTo(-5,5);ctx.lineTo(-3,0);ctx.lineTo(-5,-5);ctx.closePath();
+    ctx.lineJoin="round";ctx.lineWidth=2.4;ctx.strokeStyle="#10191b";ctx.stroke();
+    ctx.fillStyle="#d9ff25";ctx.fill();ctx.restore();
   }
 
   private emitHud() {
