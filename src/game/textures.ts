@@ -40,7 +40,7 @@ export function asphaltTexture() {
   const r = rng(7);
   // darker than the run-off and the kerbs around it: the road has to read as a solid dark
   // ribbon at a distance instead of a thin grey line between two pale surfaces
-  g.fillStyle = "#3b3937";
+  g.fillStyle = "#45464a";
   g.fillRect(0, 0, S, S);
   // large tonal patches first: older, darker tarmac and paler, polished areas
   for (let k = 0; k < 90; k++) {
@@ -57,14 +57,14 @@ export function asphaltTexture() {
   const img = g.getImageData(0, 0, S, S);
   for (let i = 0; i < img.data.length; i += 4) {
     const q = r();
-    const n = (r() - 0.5) * 5 + (q < 0.02 ? 11 : q < 0.05 ? -6 : 0);
+    const n = (r() - 0.5) * 12 + (q < 0.025 ? 21 : q < 0.07 ? -13 : 0);
     img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n + 2;
   }
   g.putImageData(img, 0, 0);
   // aggregate: thousands of little stones catching and losing the light
   for (let k = 0; k < 34000; k++) {
     const x = r() * S, y = r() * S, s = 0.5 + r() * 1.1;
-    g.fillStyle = r() < 0.48 ? `rgba(150,152,158,${0.02 + r() * 0.05})` : `rgba(10,10,13,${0.03 + r() * 0.07})`;
+    g.fillStyle = r() < 0.48 ? `rgba(150,152,158,${0.07 + r() * 0.13})` : `rgba(10,10,13,${0.06 + r() * 0.12})`;
     g.fillRect(x, y, s, s);
   }
   // hairline cracks and tar seams: the snaking repair lines a real circuit has everywhere
