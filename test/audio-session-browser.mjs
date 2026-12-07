@@ -26,6 +26,7 @@ try {
     if (!(await details.evaluate((el) => el.open))) await details.locator('summary').click();
   };
   await openAudioSettings(p);
+  assert.equal(await p.getByLabel('전체 음량').inputValue(), '100', 'fresh browser starts at audible default volume');
   const on = p.getByRole('button',{name:'배경 음악 켜기'});
   await on.waitFor();
   async function interruptions() {

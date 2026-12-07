@@ -283,8 +283,8 @@ if (uTailOn * wsFilm > 0.002 && wsCameraDistance < uRayRange) {
       * uTailOn * wsFilm * falloff * (0.25 + 0.75 * fresnel);
   }
 }
-if (uCarOn * wsFilm > 0.02 && uAnalytic > 0.5 && wsCameraDistance < uRayRange && wsReflect.y > 0.0) {
-  float carHit = 0.0; vec3 carCol = vec3(0.0);
+if (uCarOn * wsFilm * wsRayFade > 0.02 && uAnalytic > 0.5 && wsReflect.y > 0.0) {
+  float carHit = 0.0; float carDepth = 65.0; vec3 carCol = vec3(0.0);
   for (int i = 0; i < 4; i++) {
     if (uCarP[i].w < 0.5) continue;
     vec3 o = vWetP - uCarP[i].xyz;
@@ -296,9 +296,12 @@ if (uCarOn * wsFilm > 0.02 && uAnalytic > 0.5 && wsCameraDistance < uRayRange &&
     float a = dot(ld, ld), b = dot(lo, ld), c = dot(lo, lo) - 1.0;
     float disc = b * b - a * c;
     if (disc <= 0.0 || b > 0.0) continue;
+    float invA = 1.0 / max(a, 1e-4);
+    float depth = (-b - sqrt(disc)) * invA;
+    if (depth < 0.0 || depth >= carDepth) continue;
     // soft silhouette widened by roughness, so a damp road blurs the shape and a puddle keeps it sharp
-    float h = smoothstep(0.0, 0.05 + roughnessFactor * 0.45, disc / max(a, 1e-4));
-    if (h > carHit) { carHit = h; carCol = uCarC[i]; }
+    float h = smoothstep(0.0, 0.05 + roughnessFactor * 0.45, disc * invA);
+    if (h > 0.015) { carDepth = depth; carHit = h; carCol = uCarC[i]; }
   }
   float carFres = 0.05 + 0.95 * pow(1.0 - clamp(dot(wsSurface, wsSight), 0.0, 1.0), 4.0);
   float k = carHit * wsFilm * carFres * uCarOn * wsRayFade;

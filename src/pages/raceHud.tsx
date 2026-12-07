@@ -197,7 +197,7 @@ export function LapList({ log, pb, clean, running, lapTime, name }: { log: LapEn
   );
 }
 
-export function PracticeResults({ log, pb, name, onHome, onAgain }: { log: LapEntry[]; pb: number; name: string; onHome: () => void; onAgain: () => void }) {
+export function PracticeResults({ log, pb, name, onHome, onAgain, replay }: { log: LapEntry[]; pb: number; name: string; onHome: () => void; onAgain: () => void; replay?: React.ReactNode }) {
   const best = cleanBest(log);
   const clean = log.filter((e) => e.note === "");
   const avg = clean.length ? clean.reduce((a, e) => a + e.t, 0) / clean.length : 0;
@@ -220,6 +220,7 @@ export function PracticeResults({ log, pb, name, onHome, onAgain }: { log: LapEn
         </div>
         {best > 0 && best === pb && <p className="mt-2 text-sm text-[#c99bff]">이번에 내 기록을 새로 세웠어요.</p>}
         <div className="mt-4 min-h-0 flex-1 overflow-auto text-sm">
+          {replay}
           <LapChart log={log} />
           {log.length === 0 && <p className="py-6 text-center text-[#8a93a6]">한 바퀴를 다 돌기 전에 끝냈어요.</p>}
           {log.map((e) => (

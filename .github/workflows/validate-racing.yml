@@ -18,6 +18,8 @@ jobs:
           cache: npm
       - run: node test/cockpit-vision-checks.mjs
       - run: npm ci
+      - run: node test/trial-ghost.mjs
+      - run: node test/rival-drs.mjs
       - run: node test/dashboard-raycast.mjs
       - run: node test/gyro-wheel.mjs
       - run: node test/phone-wheel-pairing.mjs

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { GRID_SIZE, TEAMS, findCircuit, findDriver } from "../game/circuits";
 import { loadTrack } from "../game/track";
+import { readLapTrace } from "../game/lapTrace";
 import { WEATHER, fmtClock, parseHour, parseWeather, partOfDay, randomStartHour, randomWeather, type Weather } from "../game/sky";
 import { Race, type Hud } from "../game/engine";
 import { Vision, type Sensitivity, type VisionState } from "../game/vision";
@@ -32,7 +33,8 @@ export default function RacePage() {
   // q=perf: "120 fps first", a lower resolution ceiling for weaker GPUs
   const perf = sp.get("q") === "perf";
   const laps = practice ? 9999 : parseRaceLaps(sp.get("laps"));
-  const grid = Math.max(0, Math.min(GRID_SIZE - 1, Number(sp.get("grid") ?? 11) - 1));
+  const requestedGrid = Number(sp.get("grid") ?? 11);
+  const grid = Math.max(0, Math.min(GRID_SIZE - 1, (Number.isFinite(requestedGrid) ? Math.trunc(requestedGrid) : 11) - 1));
   const me = findDriver(sp.get("driver"));
   const myTeam = TEAMS.find((t) => t.id === me.team) ?? TEAMS[0];
   const [startHour, setStartHour] = useState(() => parseHour(sp.get("tod")) ?? randomStartHour());
@@ -91,13 +93,18 @@ export default function RacePage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const miniRef = useRef<HTMLCanvasElement>(null);
   const raceRef = useRef<Race | null>(null);
+  const [loadIssue, setLoadIssue] = useState<"load" | "graphics" | null>(null);
+  const [contextLost, setContextLost] = useState(false);
+  const [trialHasGhost, setTrialHasGhost] = useState(false);
+  const [trialGhostOn, setTrialGhostOn] = useState(true);
+  const [trialGuideOn, setTrialGuideOn] = useState(true);
+  const trialKey = `airgrid.trial.trace.v1.${meta.id}`;
   const visionRef = useRef<Vision | null>(null);
+  const pendingCameraCheck = useRef<Race | null>(null);
   const keys = useRef<Record<string, boolean>>({});
   // the wheel as the car sees it: one smoothed value, so it behaves the same at 30 fps as at 120
   const wheel = useRef({ s: 0 });
-  // Touch driving: a finger on the screen buttons drives the car, and there the throttle is
-  // automatic (there is no pedal to hold). A coarse pointer starts in that mode, and touching
-  // any drive button switches to it as well.
+  // A coarse pointer starts with touch controls; only the camera mode manages speed for you.
   const touchDrive = useRef(typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches);
   const [hud, setHud] = useState<Hud | null>(null);
   const [cam, setCam] = useState<CamStatus>("off");
@@ -145,12 +152,18 @@ export default function RacePage() {
   // Keep old opt-in practice records addressable; every race now already uses the same 500 Hz clock.
   const legacyPracticeRecord = practice && !tt && !inRoom && sp.get("physics") === "500";
   const pbKey = legacyPracticeRecord ? `airgrid.pb.500hz.${meta.id}` : `airgrid.pb.${meta.id}`;
-  const [pb, setPb] = useState(() => Number(localStorage.getItem(pbKey)) || 0);
+  function readBestTime() {
+    try {
+      const t = Number(localStorage.getItem(pbKey));
+      return Number.isFinite(t) && t > 0 ? t : 0;
+    } catch { return 0; }
+  }
+  const [pb, setPb] = useState(readBestTime);
   const pbRef = useRef(pb);
   pbRef.current = pb;
   const [newPb, setNewPb] = useState(0);
   useEffect(() => {
-    setPb(Number(localStorage.getItem(pbKey)) || 0);
+    setPb(readBestTime());
     setNewPb(0);
   }, [pbKey]);
   useEffect(() => {
@@ -162,10 +175,30 @@ export default function RacePage() {
   // engine lifecycle
   useEffect(() => {
     setLoading(true);
+    setLoadIssue(null);
+    setContextLost(false);
+    setHud(null);
+    setTrialHasGhost(false);
     let race: Race | null = null, gone = false;
+    let issue: "load" | "graphics" = "load";
     loadTrack(meta.id).then((raw) => {
       if (gone) return;
+      issue = "graphics";
       race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, mist: mistRef.current, practice, tt, perf, solo: inRoom }, raw, miniRef.current!);
+      race.onGraphicsLost = setContextLost;
+      race.trialGuideEnabled = trialGuideOn;
+      race.trialGhostEnabled = trialGhostOn;
+      if (tt && !inRoom) {
+        try {
+          const trace = readLapTrace(localStorage, trialKey, race.track.length);
+          race.setTrialBest(trace);
+          setTrialHasGhost(trace !== null);
+        } catch { /* private browser: the current session can still record a ghost */ }
+        race.onTrialBest = (trace) => {
+          try { localStorage.setItem(trialKey, JSON.stringify(trace)); } catch { /* keep the current session's ghost */ }
+          setTrialHasGhost(true);
+        };
+      }
       // the race opens on the broadcast T-cam: airbox height behind the halo, nose and both front
       // tyres in frame, with the rear-view mirror at the top. C still cycles the other views.
       race.cameraMode = "tcam";
@@ -174,7 +207,8 @@ export default function RacePage() {
         if (e.note !== "" || e.t < 20) return;
         const old = pbRef.current;
         if (old && e.t >= old) return;
-        localStorage.setItem(pbKey, String(e.t));
+        try { localStorage.setItem(pbKey, String(e.t)); } catch { /* timing still works in this session */ }
+        pbRef.current = e.t;
         setPb(e.t);
         setNewPb(e.t);
         if (radioOnRef.current && old) radioRef.current?.say(`개인 최고 기록이에요! ${speakTime(e.t)}`, mutedRef.current);
@@ -187,10 +221,22 @@ export default function RacePage() {
       };
       raceRef.current = race;
       setLoading(false);
-    }).catch(err=>{if(!gone){console.error("Track load failed",err);setLoading(false);setCamMsg("서킷 로딩 실패: 홈으로 돌아가 다시 시도해 주세요.");}});
+    }).catch((err) => {
+      if (gone) return;
+      console.warn("Race preparation failed", err);
+      setLoadIssue(issue);
+      setLoading(false);
+    });
     return () => { gone = true; race?.dispose(); raceRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meta.id, laps, grid, diff, me.code, runKey, practice, inRoom]);
+  }, [meta.id, laps, grid, diff, me.code, runKey, practice, tt, inRoom, pbKey]);
+
+  useEffect(() => {
+    if (raceRef.current) {
+      raceRef.current.trialGuideEnabled = trialGuideOn;
+      raceRef.current.trialGhostEnabled = trialGhostOn;
+    }
+  }, [trialGuideOn, trialGhostOn]);
 
   // guest room: a socket ticket from /api/multiplayer/ticket, then presence carries our car
   useEffect(() => {
@@ -374,7 +420,7 @@ export default function RacePage() {
         return;
       }
       const k = keys.current;
-      const left = k.ArrowLeft || k.KeyA, right = k.ArrowRight || k.KeyD;
+      const left = k.ArrowLeft || k.KeyA, right = k.ArrowRight;
       const gas = k.ArrowUp || k.KeyW, brk = k.ArrowDown || k.KeyS || k.Space;
       const kt = (right ? 1 : 0) - (left ? 1 : 0);
       const keyStep = dt * (kt ? 4 : 6);
@@ -385,14 +431,12 @@ export default function RacePage() {
       // holding the brake at a standstill selects reverse, like a road car's automatic
       revHold = brk && !gas && r.playerSpeed < 0.4 ? revHold + dt : brk && revHold > 0.45 ? revHold : 0;
       const manual = control === "keyboard";
-      // Camera and touch supply steering while the game manages speed.
-      const touch = touchDrive.current;
-      let steer = kSteer, throttle = gas ? 1 : 0, brake = brk ? 1 : 0, auto = !gas && (!manual || touch), reverse = revHold > 0.45;
+      let steer = kSteer, throttle = gas ? 1 : 0, brake = brk ? 1 : 0, auto = !gas && !manual && v?.ready === true, reverse = revHold > 0.45;
       // Blend the tracker samples into a smooth wheel movement. Clearly tracked
       // two-handed turns respond faster while small corrections keep the same damping.
       if (v?.ready && Number.isFinite(v.steer)) {
         const st = wheel.current;
-        const want = Math.max(-1, Math.min(1, v.steer));
+        const want = v.source === "none" && v.lostFor > 700 ? 0 : Math.max(-1, Math.min(1, v.steer));
         const firmTurn = v.source === "hands" && Math.abs(want) > 0.15;
         // the hands turn the wheel at the speed they turn: fast enough that the on-screen wheel
         // and the car answer the same movement in the same frame, still damped against jitter
@@ -469,7 +513,7 @@ export default function RacePage() {
       r.input.auto = auto;
       // DRS is held while the open hand is up, and the engine decides whether it may open.
       // The touch button writes its own flag, so a tap never steers the car (K is steering too).
-      r.input.drs = !!(v?.ready && v.drs) || !!k.DRS || (control === "keyboard" && !!k.KeyD) || !!pad?.drs;
+      r.input.drs = !!(v?.ready && v.drs) || !!k.DRS || !!k.KeyD || !!pad?.drs;
       // re-render the page only when one of the few values it shows actually changed, not ten
       // times a second: a full re-render of the HUD is what makes a fast frame look jerky
       if (v?.ready && now - visT > 180) {
@@ -498,12 +542,12 @@ export default function RacePage() {
   }
 
   async function startCamera() {
-    if (visionRef.current?.state.ready) return true;
+    if (visionRef.current) return visionRef.current.state.ready;
     setCam("loading");
     const v = new Vision();
     try {
       visionRef.current = v;
-      await v.start(setCamMsg);
+      await v.start((message) => { if (visionRef.current === v) setCamMsg(message); });
       if (visionRef.current !== v) { v.stop(); return false; }
       v.setSensitivity(sens);
       setCam("on");
@@ -511,7 +555,8 @@ export default function RacePage() {
       return true;
     } catch (e) {
       v.stop();
-      if (visionRef.current === v) visionRef.current = null;
+      if (visionRef.current !== v) return false;
+      visionRef.current = null;
       if ((e as DOMException)?.name === "AbortError") return false;
       setCam("error");
       const err = e as DOMException;
@@ -559,13 +604,19 @@ export default function RacePage() {
   }
 
   async function afterVoice() {
+    const race = raceRef.current;
+    if (!race || race.phase !== "grid" || pendingCameraCheck.current) return;
     const radio = radioRef.current!;
     radio.onHeard = undefined;
     radio.keepOpen = false;
     radio.stop();
     if (control === "camera") {
-      if (cam === "loading") { setCheck(null); return; }
-      if (!(await startCamera())) { setCheck(null); return; }
+      if (cam === "loading") return;
+      pendingCameraCheck.current = race;
+      const ready = await startCamera();
+      if (pendingCameraCheck.current !== race) return;
+      pendingCameraCheck.current = null;
+      if (!ready || raceRef.current !== race) { setCheck(null); return; }
       poseHold.current = 0;
       poseDone.current = false;
       setPoseProgress(0);
@@ -577,6 +628,18 @@ export default function RacePage() {
   }
 
   function afterPose() { setCheck(null); beginRef.current(); }
+
+  function cancelStart() {
+    pendingCameraCheck.current = null;
+    const vision = visionRef.current;
+    visionRef.current = null;
+    vision?.stop();
+    wheel.current.s = 0;
+    radioRef.current?.stop();
+    setCam("off");
+    setCamMsg("");
+    setCheck(null);
+  }
 
   function startNow() { void afterVoice(); }
   const afterVoiceRef = useRef(afterVoice);
@@ -694,6 +757,8 @@ export default function RacePage() {
 
   function restart() {
     setHud(null);
+    cancelStart();
+    keys.current = {};
     // a room starts together: after a race everybody presses 준비 again
     setMyReady(false);
     roomRef.current?.setReady(false);
@@ -786,8 +851,8 @@ export default function RacePage() {
 
   const view = { wheelCode, phoneStatus, phoneReady, phoneVerify, approvePhone, reconnectPhone, copyPhoneLink, phoneCopied, COMPOUNDS, LEVELS, WEATHER, allReady, cam, camMsg, camReady, canvasRef, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, miniRef, muted, myReady, myTeam, nav, newPb, partOfDay, pb, perf, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setMuted, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, uiScale, mist, setMistLevel, setRainLevel, vis, visionRef, voiceCheck, voiceTest, vp, weather };
   return (
-    <RaceCtx.Provider value={view}>
-      <RaceView />
+    <RaceCtx.Provider value={{ ...view, cancelStart, trialHasGhost, trialGhostOn, trialGuideOn, setTrialGhostOn, setTrialGuideOn }}>
+      <RaceView runKey={runKey} loadIssue={loadIssue} contextLost={contextLost} />
     </RaceCtx.Provider>
   );
 }
