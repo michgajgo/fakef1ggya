@@ -1,19 +1,92 @@
-import { useContext, useEffect, useState, type TouchEvent } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type PointerEvent } from "react";
 import { RaceCtx } from "./raceCtx";
 import CameraView from "../components/CameraView";
 import { CAM_NAMES, PART_NAMES, fmtTime, type CamMode } from "../game/engine";
 import { TEAMS } from "../game/circuits";
 import { COMPOUNDS, TIRES } from "../game/tires";
 import type { Level } from "../game/settings";
-import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, MicIcon, PracticeResults, RADIO_TEXT, TireIcon, setupTip } from "./raceHud";
+import { CheckPanel, DamagePanel, GESTURE_TEXT, LapChart, PracticeResults, TireIcon, setupTip } from "./raceHud";
+
+type TouchKey = "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function RacePanels() {
   const c = useContext(RaceCtx);
-  const { wheelCode, phoneStatus, phoneReady, phoneVerify, approvePhone, reconnectPhone, copyPhoneLink, phoneCopied, LEVELS, WEATHER, allReady, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, heard, hud, inRoom, keys, laps, listening, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, talk, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
+  const { wheelCode, phoneStatus, phoneReady, phoneVerify, approvePhone, reconnectPhone, copyPhoneLink, phoneCopied, LEVELS, WEATHER, allReady, cam, camMsg, camReady, check, control, copied, copyRoom, countdown, diff, engineer, fmtClock, go, grid, hud, inRoom, keys, laps, loading, me, meta, micToggle, myReady, myTeam, nav, partOfDay, pb, phase, pit, pitButton, player, poseProgress, practice, tt, raceRef, radioMode, radioOn, radioRef, radioStatus, readyCount, rerollTime, rerollWeather, restart, roomCode, roomPlayers, roomSize, roomStatus, sens, setCheck, setControl, setDiff, setRadioMode, setRadioOn, setSens, setTire, startCamera, startHour, startNow, tire, touchDrive, toggleReady, vis, visionRef, voiceCheck, voiceTest, weather, mist, setMistLevel, setRainLevel } = c;
   const rainLevel = weather === "rain" ? 1 : weather === "drizzle" ? 0.45 : 0;
-  // a finger on any screen button is touch driving: from then on the car accelerates itself
-  const touched = (e: TouchEvent) => { e.preventDefault(); touchDrive.current = true; };
+  // Track every active pointer by pointerId so multi-touch steering + pedal inputs stay independent
+  // and any pointerup, pointercancel, blur, tab hide, or phase exit releases stuck keys immediately.
+  const activePointers = useRef<Map<number, TouchKey>>(new Map());
+  const [padHeld, setPadHeld] = useState<Record<TouchKey, boolean>>({
+    ArrowLeft: false,
+    ArrowRight: false,
+    ArrowUp: false,
+    ArrowDown: false,
+  });
+  const syncTouchKeys = useCallback(() => {
+    const held: Record<TouchKey, boolean> = {
+      ArrowLeft: false,
+      ArrowRight: false,
+      ArrowUp: false,
+      ArrowDown: false,
+    };
+    for (const code of activePointers.current.values()) held[code] = true;
+    keys.current.ArrowLeft = held.ArrowLeft;
+    keys.current.ArrowRight = held.ArrowRight;
+    keys.current.ArrowUp = held.ArrowUp;
+    keys.current.ArrowDown = held.ArrowDown;
+    setPadHeld((prev) =>
+      prev.ArrowLeft === held.ArrowLeft &&
+      prev.ArrowRight === held.ArrowRight &&
+      prev.ArrowUp === held.ArrowUp &&
+      prev.ArrowDown === held.ArrowDown
+        ? prev
+        : held,
+    );
+  }, [keys]);
+  const clearTouchKeys = useCallback(() => {
+    if (activePointers.current.size === 0 && !keys.current.ArrowLeft && !keys.current.ArrowRight && !keys.current.ArrowUp && !keys.current.ArrowDown) return;
+    activePointers.current.clear();
+    syncTouchKeys();
+  }, [keys, syncTouchKeys]);
+  const onPadDown = useCallback((code: TouchKey) => (e: PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
+    if (e.pointerType === "touch") touchDrive.current = true;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic or unsupported capture */ }
+    activePointers.current.set(e.pointerId, code);
+    syncTouchKeys();
+  }, [syncTouchKeys, touchDrive]);
+  const onPadUp = useCallback((e: PointerEvent<HTMLButtonElement>) => {
+    if (!activePointers.current.has(e.pointerId)) return;
+    activePointers.current.delete(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch { /* already released */ }
+    syncTouchKeys();
+  }, [syncTouchKeys]);
+  const onPadCancel = useCallback((e: PointerEvent<HTMLButtonElement>) => {
+    if (!activePointers.current.has(e.pointerId)) return;
+    activePointers.current.delete(e.pointerId);
+    syncTouchKeys();
+  }, [syncTouchKeys]);
+  useEffect(() => {
+    if (phase !== "racing") clearTouchKeys();
+  }, [phase, clearTouchKeys]);
+  useEffect(() => {
+    const onHidden = () => { if (document.visibilityState !== "visible") clearTouchKeys(); };
+    window.addEventListener("blur", clearTouchKeys);
+    window.addEventListener("pagehide", clearTouchKeys);
+    window.addEventListener("orientationchange", clearTouchKeys);
+    document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      window.removeEventListener("blur", clearTouchKeys);
+      window.removeEventListener("pagehide", clearTouchKeys);
+      window.removeEventListener("orientationchange", clearTouchKeys);
+      document.removeEventListener("visibilitychange", onHidden);
+      clearTouchKeys();
+    };
+  }, [clearTouchKeys]);
   // On a phone (or on a keyboard without a camera) DRS is a button rather than a hand signal.
   // It writes its own flag, not the D key, because D also steers the car right.
   const [touchDrs, setTouchDrs] = useState(false);
@@ -33,12 +106,6 @@ export function RacePanels() {
       {/* tyre + pit */}
       {phase !== "grid" && hud && (
         <div className="absolute right-2 top-[5.8rem] flex flex-col items-end gap-1">
-          <div className={`lg-chip pointer-events-none flex max-w-[11rem] items-center gap-1 px-2 py-1 text-[10px] ${hud.drs.available ? "lg-chip-on" : ""}`} aria-live="polite">
-            <span className={`font-display text-[12px] font-bold ${hud.drs.on ? "text-[#2bd46b]" : hud.drs.available ? "text-[#f5c518]" : "text-[#8a93a6]"}`}>DRS</span>
-            <span className="text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
-              {hud.drs.on ? "열림 · 최고 속도" : hud.drs.available ? (control === "camera" ? "사용 가능 · 손바닥 위로" : "사용 가능 · D 키 / 화면 버튼") : hud.drs.reason}
-            </span>
-          </div>
           <div className="pointer-events-none flex items-center gap-2 rounded bg-black/40 px-2 py-1 text-[10px] tabular-nums" aria-label="차량 및 타이어 상태">
             <DamagePanel d={hud.damage} />
             <div className="flex flex-col gap-0.5">
@@ -53,11 +120,6 @@ export function RacePanels() {
               </div>
             </div>
           </div>
-          {phase === "racing" && (hud.weather === "rain" || hud.damp || hud.tire === "wet" || hud.tire === "intermediate") && (
-            <div className="lg-chip px-2.5 py-1.5 text-[11px] text-[#b9dcff]">
-              {WEATHER[hud.weather].name} · 추천 {TIRES[hud.recommendation].name}
-            </div>
-          )}
           {phase === "racing" && pit?.state === "none" && (
             <div className="lg-chip flex items-center gap-1 p-1">
               {pit.requested && COMPOUNDS.map((c) => (
@@ -70,22 +132,6 @@ export function RacePanels() {
               </button>
             </div>
           )}
-          {radioOn && (radioMode === "push" ? (
-            <button type="button" onClick={talk} aria-pressed={listening || radioStatus === "starting"}
-              className={`lg-chip flex max-w-[230px] items-center gap-2 px-3 py-2 text-left text-xs ${listening ? "lg-chip-on" : ""}`}>
-              <MicIcon on={listening} />
-              <span className="text-[#e6e9ef]" style={{ wordBreak: "keep-all" }} aria-live="polite">
-                {heard ? `“${heard.text}”` : listening ? "말하세요 · 박스 박스 / 취소" : radioStatus === "starting" ? "마이크 켜는 중" : radioStatus === "denied" || radioStatus === "error" ? RADIO_TEXT[radioStatus] : <>무전 <span className="text-[#8a93a6] max-md:hidden">(V)</span></>}
-              </span>
-            </button>
-          ) : (
-            <div className="lg-chip pointer-events-none flex max-w-[220px] items-center gap-2 px-2.5 py-1.5 text-xs" aria-live="polite">
-              <MicIcon on={listening} />
-              <span className={listening ? "text-[#c8cfdc]" : radioStatus === "denied" || radioStatus === "error" ? "text-[#aab2c3]" : "text-[#ff8a80]"} style={{ wordBreak: "keep-all" }}>
-                {heard ? `“${heard.text}”` : radioStatus === "denied" || radioStatus === "error" ? "무전 꺼짐" : RADIO_TEXT[radioStatus]}
-              </span>
-            </div>
-          ))}
           {inRoom && (
             <div className="lg-chip hidden w-[196px] px-2.5 py-1.5 text-xs sm:block">
               <div className="flex items-center justify-between">
@@ -448,31 +494,94 @@ export function RacePanels() {
 
       {/* touch controls */}
       {phase === "racing" && control !== "phone" && !camReady && (
-        <div className="absolute inset-x-0 bottom-32 flex items-end justify-between pl-[max(4px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))] pointer-events-none [@media(max-height:640px)]:bottom-6">
-          <div className="pointer-events-auto flex gap-2 touch-none">
+        <div
+          data-testid="touch-controls"
+          className="pointer-events-none absolute inset-x-0 bottom-[max(14px,env(safe-area-inset-bottom))] flex items-end justify-between pl-[max(4px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))] sm:bottom-[max(20px,env(safe-area-inset-bottom))] [@media(max-height:520px)]:bottom-[max(10px,env(safe-area-inset-bottom))]"
+        >
+          <div className="pointer-events-auto flex gap-2.5 touch-none sm:gap-3">
             {([["ArrowLeft", "◀", "왼쪽"], ["ArrowRight", "▶", "오른쪽"]] as const).map(([code, label, aria]) => (
-              <button key={code} aria-label={aria} className="h-[clamp(58px,12vw,96px)] w-[clamp(58px,12vw,96px)] select-none rounded-full bg-white/15 text-2xl font-bold backdrop-blur active:bg-white/30"
-                onTouchStart={(e) => { touched(e); keys.current[code] = true; }} onTouchEnd={() => { keys.current[code] = false; }} onTouchCancel={() => { keys.current[code] = false; }}>
-                {label}
+              <button
+                key={code}
+                type="button"
+                data-testid={`touch-${code}`}
+                aria-label={aria}
+                aria-pressed={padHeld[code]}
+                style={{ touchAction: "none" }}
+                className={`grid h-[clamp(74px,15vw,120px)] w-[clamp(74px,15vw,120px)] place-items-center select-none rounded-full border text-3xl font-bold backdrop-blur-sm transition-colors [@media(max-height:520px)]:h-[68px] [@media(max-height:520px)]:w-[68px] [@media(max-height:520px)]:text-2xl ${
+                  padHeld[code]
+                    ? "border-white/60 bg-white/30 text-white"
+                    : "border-white/20 bg-black/30 text-white/85"
+                }`}
+                onPointerDown={onPadDown(code)}
+                onPointerUp={onPadUp}
+                onPointerCancel={onPadCancel}
+                onLostPointerCapture={onPadCancel}
+                onContextMenu={(e) => e.preventDefault()}
+              >
+                <span aria-hidden>{label}</span>
               </button>
             ))}
           </div>
-          {/* brake sits under DRS on the right thumb, where the other driving buttons are */}
-          <div className="pointer-events-auto flex flex-col items-center gap-3 touch-none">
-            {/* the car accelerates itself on a touch screen; this button is only a full-throttle
-                override for a driver who wants it */}
-            <button aria-label="가속" className="h-24 min-w-24 select-none rounded-full bg-[#2bd46b]/40 px-5 text-lg font-bold text-[#06210f] backdrop-blur active:bg-[#2bd46b]/70"
-              onTouchStart={(e) => { touched(e); keys.current.ArrowUp = true; }} onTouchEnd={() => { keys.current.ArrowUp = false; }} onTouchCancel={() => { keys.current.ArrowUp = false; }}>
-              가속
-            </button>
-            <button aria-label="브레이크 (멈춘 뒤 계속 누르면 후진)" className="h-24 min-w-24 select-none rounded-full bg-white/15 px-5 text-lg font-bold backdrop-blur active:bg-white/30"
-              onTouchStart={(e) => { touched(e); keys.current.ArrowDown = true; }} onTouchEnd={() => { keys.current.ArrowDown = false; }} onTouchCancel={() => { keys.current.ArrowDown = false; }}>
-              브레이크
-            </button>
-            <button type="button" onClick={toggleDrs} onTouchStart={() => { touchDrive.current = true; }} aria-pressed={touchDrs} aria-label="DRS 열기 또는 닫기"
-              className={`h-20 min-w-24 select-none rounded-full px-5 text-base font-bold backdrop-blur ${touchDrs ? "bg-[#2bd46b]/80 text-[#06210f]" : hud?.drs.available ? "bg-[#f5c518]/70 text-[#241d00]" : "bg-white/15"}`}>
+          {/* brake and throttle sit side-by-side on the right thumb so they never overlap the top-right HUD */}
+          <div className="pointer-events-auto flex flex-col items-end gap-2 touch-none sm:gap-2.5">
+            <button
+              type="button"
+              data-testid="touch-DRS"
+              onClick={toggleDrs}
+              onPointerDown={(e) => { if (e.pointerType === "touch") touchDrive.current = true; }}
+              onContextMenu={(e) => e.preventDefault()}
+              aria-pressed={touchDrs}
+              aria-label="DRS 열기 또는 닫기"
+              style={{ touchAction: "none" }}
+              className={`h-[62px] min-w-[100px] select-none rounded-full border px-4 text-sm font-bold tracking-wider backdrop-blur-sm transition-colors sm:h-[64px] sm:min-w-[116px] sm:text-base ${
+                touchDrs
+                  ? "border-[#2bd46b]/80 bg-[#2bd46b]/55 text-white"
+                  : "border-white/20 bg-black/30 text-white/85"
+              }`}
+            >
               DRS
             </button>
+            <div className="flex items-end gap-2.5 sm:gap-3">
+              <button
+                type="button"
+                data-testid="touch-ArrowDown"
+                aria-label="브레이크 (멈춘 뒤 계속 누르면 후진)"
+                aria-pressed={padHeld.ArrowDown}
+                style={{ touchAction: "none" }}
+                className={`grid h-[clamp(78px,15vw,118px)] min-w-[clamp(78px,15vw,118px)] place-items-center select-none rounded-full border px-4 text-base font-bold backdrop-blur-sm transition-colors sm:text-lg [@media(max-height:520px)]:h-[70px] [@media(max-height:520px)]:min-w-[78px] [@media(max-height:520px)]:text-sm ${
+                  padHeld.ArrowDown
+                    ? "border-[#ff6b6b]/80 bg-[#e10600]/45 text-white"
+                    : "border-white/20 bg-black/30 text-white/85"
+                }`}
+                onPointerDown={onPadDown("ArrowDown")}
+                onPointerUp={onPadUp}
+                onPointerCancel={onPadCancel}
+                onLostPointerCapture={onPadCancel}
+                onContextMenu={(e) => e.preventDefault()}
+              >
+                브레이크
+              </button>
+              {/* the car accelerates itself on a touch screen; this button is a full-throttle override */}
+              <button
+                type="button"
+                data-testid="touch-ArrowUp"
+                aria-label="가속"
+                aria-pressed={padHeld.ArrowUp}
+                style={{ touchAction: "none" }}
+                className={`grid h-[clamp(78px,15vw,118px)] min-w-[clamp(78px,15vw,118px)] place-items-center select-none rounded-full border px-4 text-base font-bold backdrop-blur-sm transition-colors sm:text-lg [@media(max-height:520px)]:h-[70px] [@media(max-height:520px)]:min-w-[78px] [@media(max-height:520px)]:text-sm ${
+                  padHeld.ArrowUp
+                    ? "border-[#2bd46b]/85 bg-[#2bd46b]/50 text-white"
+                    : "border-[#2bd46b]/35 bg-[#2bd46b]/22 text-white/90"
+                }`}
+                onPointerDown={onPadDown("ArrowUp")}
+                onPointerUp={onPadUp}
+                onPointerCancel={onPadCancel}
+                onLostPointerCapture={onPadCancel}
+                onContextMenu={(e) => e.preventDefault()}
+              >
+                가속
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Braces, Clapperboard, Volume2, VolumeX } from "lucide-react";
+import { Braces, Clapperboard } from "lucide-react";
 import { findDriver, CIRCUITS, DRIVERS, GRID_SIZE, TEAMS, type Team } from "../game/circuits";
 import { outlinePath } from "../game/outline";
 import { LEVELS, RACE_LAP_OPTIONS } from "../game/settings";
 import { COMPOUNDS, TIRES, type Compound } from "../game/tires";
 import { randomStartHour, randomWeather } from "../game/sky";
 import { Room, makeRoomCode, normalizeCode, validCode, type RoomPlayer, type RoomSettings, type RoomStatus } from "../lib/multiplayer";
-import { musicOn, setMusicOn, startMusic, stopMusic, observeSound } from "../game/audio";
+import { getMasterVolume, musicOn, setMasterVolume, setMusicOn, startMusic, stopMusic, observeSound } from "../game/audio";
 
 // "1:36.123", without pulling the race engine into the home screen
 const fmtLap = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, "0")}`;
@@ -59,9 +59,13 @@ export default function Home() {
   const [diff, setDiff] = useState(2);
   const [tire, setTire] = useState<Compound>("medium");
   const [control, setControl] = useState<"camera" | "keyboard" | "phone">("camera");
-  // the intro theme can be switched off (and back on) from the home screen; the choice is remembered
+  // driving sound is enabled by default; volume and pause/accessibility controls stay in settings
   const [sound, setSound] = useState(() => musicOn());
-  useEffect(() => { if (musicOn()) startMusic(); return observeSound(() => setSound(musicOn())); }, []);
+  const [volume, setVolume] = useState(() => getMasterVolume());
+  useEffect(() => {
+    if (musicOn()) startMusic();
+    return observeSound(() => { setSound(musicOn()); setVolume(getMasterVolume()); });
+  }, []);
   // guest rooms: a nickname and a 6-character invite code, no account
   const [guest, setGuest] = useState(() => localStorage.getItem("airgrid.guest") ?? "");
   const [joinCode, setJoinCode] = useState("");
@@ -200,12 +204,6 @@ export default function Home() {
             <div className="whitespace-nowrap font-display text-2xl font-bold tracking-tight md:text-4xl">에쁘 <span className="text-[#e10600]">1</span> 시뮬 ㅠㅠㅠ</div>
             <div className="text-sm text-[#8a93a6]">카메라 핸들 F1</div>
             <div className="ml-auto flex shrink-0 items-center gap-1.5 self-center">
-              <button type="button" onClick={() => { const on = !sound; setSound(on); setMusicOn(on); }}
-                aria-pressed={sound} aria-label={sound ? "배경 음악 끄기" : "배경 음악 켜기"} title={sound ? "배경 음악 끄기" : "배경 음악 켜기"}
-                className="lg-btn inline-flex h-9 items-center gap-1.5 px-3 text-sm font-semibold">
-                {sound ? <Volume2 className="h-4 w-4" aria-hidden="true" /> : <VolumeX className="h-4 w-4" aria-hidden="true" />}
-                <span className="hidden sm:inline">음악 {sound ? "켜짐" : "꺼짐"}</span>
-              </button>
               <Link to="/source" className="lg-btn inline-flex h-9 items-center gap-1.5 px-3 text-sm font-semibold">
                 <Braces className="h-4 w-4" aria-hidden="true" /> 소스코드
               </Link>
@@ -307,6 +305,25 @@ export default function Home() {
             게임패드(USB·블루투스)를 연결하면 그대로 달릴 수 있어요. 왼쪽 스틱 조향, RT·A 가속, LT·B 브레이크, Y DRS, LB 피트, X 시점.
           </p>
           <p className="-mt-3 text-xs leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>출발 시각은 매번 아침부터 밤 사이에서 무작위로 정해지고, 레이스 동안 시간이 흘러 해가 지거나 떠요.</p>
+          <details className="lg-soft px-3 py-2 text-xs text-[#c8cfdc]">
+            <summary className="cursor-pointer select-none font-semibold text-white">오디오 설정</summary>
+            <div className="mt-2.5 flex flex-wrap items-center gap-3">
+              <label className="flex min-w-[180px] flex-1 items-center gap-2">
+                <span className="shrink-0 text-[#aab2c3]">음량 {Math.round(volume * 100)}%</span>
+                <input type="range" min={0} max={100} value={Math.round(volume * 100)} aria-label="전체 음량"
+                  onChange={(e) => setMasterVolume(Number(e.target.value) / 100)}
+                  className="w-full accent-[#e10600]" />
+              </label>
+              <button type="button" onClick={() => { const on = !sound; setSound(on); setMusicOn(on); }}
+                aria-pressed={sound} aria-label={sound ? "배경 음악 끄기" : "배경 음악 켜기"}
+                className="lg-btn px-3 py-1.5 text-xs font-semibold">
+                {sound ? "오디오 일시정지" : "오디오 다시 켜기"}
+              </button>
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-[#8a93a6]" style={{ wordBreak: "keep-all" }}>
+              주행음은 출발 버튼을 누를 때 기본으로 켜져요. 기기 무음·음량 설정을 따르며, 여기서 음량 조절과 일시정지를 할 수 있어요.
+            </p>
+          </details>
 
           <button type="button" onClick={start}
             className="lg-btn lg-cta mt-1 px-6 py-4 font-display text-xl font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
