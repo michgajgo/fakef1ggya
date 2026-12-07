@@ -24,10 +24,24 @@ const top=screenY(wy+0.10), bottom=screenY(wy-0.10);
 assert.ok(top>0.32 && top<0.75 && bottom<1.02, "wheel stays in lower view at neutral steering");
 assert.ok(vision.includes("m.t !== this.sentAt"), "stale worker results rejected");
 assert.ok(vision.includes("poseInterval"), "pose budget separated from hand tracking");
-// Reference-inspired curved black blade: project the lower centre edge, not its top.
-const haloTopY=1.325-0.095-y, haloTopZ=0.90-z;
-const haloScreen=0.5-(haloTopY*Math.cos(pitch)-haloTopZ*Math.sin(pitch))/(2*(haloTopY*Math.sin(pitch)+haloTopZ*Math.cos(pitch))*tan);
-assert.ok(haloScreen>0.10 && haloScreen<0.35 && model.includes("const blade=new THREE.BufferGeometry()"), "wide black 3D halo occupies the upper view");
+// Keep the previously working eye and bounded hoop, not the near-eye custom trim.
+assert.deepEqual([x,y,z,aimY,ahead,fov],[0,0.955,-0.015,0.24,6.5,57], "restore proven dashboard camera mount");
+const halo = model.match(/TorusGeometry\(([\d.]+), ([\d.]+), 12, 72\)/);
+const haloAt = model.match(/hoop\.translate\(0, ([\d.]+), ([\d.]+)\)/);
+assert.ok(halo && haloAt && model.includes("hoop.scale(1, 0.52, 1)"));
+const [R,r]=halo.slice(1).map(Number),[hy,hz]=haloAt.slice(1).map(Number);
+let haloScreen=-Infinity;
+for(let i=0;i<72;i++)for(let j=0;j<12;j++){
+ const a=i*Math.PI/36,b=j*Math.PI/6;
+ const X=(R+r*Math.cos(b))*Math.cos(a);
+ const Y=hy-r*Math.sin(b)*0.52-y,Z=hz+(R+r*Math.cos(b))*Math.sin(a)-z;
+ const depth=Y*Math.sin(pitch)+Z*Math.cos(pitch);
+ if(depth<0.025)continue;
+ const screenX=X/(depth*tan*1.35),screenY=0.5-(Y*Math.cos(pitch)-Z*Math.sin(pitch))/(2*depth*tan);
+ if(Math.abs(screenX)<=1)haloScreen=Math.max(haloScreen,screenY);
+}
+assert.ok(haloScreen>0 && haloScreen<0.25,"hoop stays above road and wheel");
+assert.ok(!model.includes("const blade=new THREE.BufferGeometry()") && !model.includes("add(cockpitHalo,rim"), "remove obstructing custom geometry");
 assert.ok(model.includes("color:0xc9f514") && model.includes("color:0x202328"), "contrasting racing gloves and sleeves");
 assert.ok(engine.includes("Low-amplitude continuous cockpit vibration"), "speed-driven dash vibration");
 assert.ok(model.includes("handsSpin.rotation.z = angle") && model.includes("setFromUnitVectors(up,direction.normalize())") && engine.includes("p.rig.updateHands(p.rig.wheel.rotation.z)"), "gloves follow wheel and articulated sleeves");
