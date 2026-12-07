@@ -32,6 +32,6 @@ export async function loadSilverstoneModel(){
   const angle=0.0236725521, scale=0.999212147, tx=18.7899799, tz=63.2732451;
   const root=new THREE.Group();
   root.name="Silverstone 2024 model";root.scale.setScalar(1/scale);root.rotation.y=-angle;
-  root.position.set(-(Math.cos(angle)*tx+Math.sin(angle)*tz)/scale,0,-(Math.sin(angle)*tx-Math.cos(angle)*tz)/scale);
+  root.position.set(-(Math.cos(angle)*tx-Math.sin(angle)*tz)/scale,0,-(Math.sin(angle)*tx+Math.cos(angle)*tz)/scale);
   root.add(gltf.scene);root.updateMatrixWorld(true);return root;
 }
