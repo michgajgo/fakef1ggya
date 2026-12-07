@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { GRID_SIZE, TEAMS, findCircuit, findDriver } from "../game/circuits";
 import { loadTrack } from "../game/track";
+import { disposeSilverstoneModel } from "../game/silverstoneAsset";
 import { WEATHER, fmtClock, parseHour, parseWeather, partOfDay, randomStartHour, randomWeather, type Weather } from "../game/sky";
 import { Race, type Hud } from "../game/engine";
 import { Vision, type Sensitivity, type VisionState } from "../game/vision";
@@ -164,7 +165,7 @@ export default function RacePage() {
     setLoading(true);
     let race: Race | null = null, gone = false;
     loadTrack(meta.id).then((raw) => {
-      if (gone) return;
+      if (gone) { if(raw.modelGroup)disposeSilverstoneModel(raw.modelGroup); return; }
       race = new Race(canvasRef.current!, { circuit: meta.id, laps, gridSlot: grid, difficulty: diff, tire, driver: me.code, startHour: startHourRef.current, weather: weatherRef.current, mist: mistRef.current, practice, tt, perf, solo: inRoom }, raw, miniRef.current!);
       // the race opens on the broadcast T-cam: airbox height behind the halo, nose and both front
       // tyres in frame, with the rear-view mirror at the top. C still cycles the other views.
@@ -187,7 +188,7 @@ export default function RacePage() {
       };
       raceRef.current = race;
       setLoading(false);
-    });
+    }).catch(err=>{if(!gone){console.error("Track load failed",err);setLoading(false);setCamMsg("서킷 로딩 실패: 홈으로 돌아가 다시 시도해 주세요.");}});
     return () => { gone = true; race?.dispose(); raceRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meta.id, laps, grid, diff, me.code, runKey, practice, inRoom]);

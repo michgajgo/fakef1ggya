@@ -35,3 +35,5 @@ export async function loadSilverstoneModel(){
   root.position.set(-(Math.cos(angle)*tx-Math.sin(angle)*tz)/scale,0,-(Math.sin(angle)*tx+Math.cos(angle)*tz)/scale);
   root.add(gltf.scene);root.updateMatrixWorld(true);return root;
 }
+
+export function disposeSilverstoneModel(root:THREE.Group){const resources=new Set<{dispose():void}>();root.traverse(o=>{if(!(o instanceof THREE.Mesh))return;resources.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material]){resources.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture)resources.add(v);}});for(const item of resources)item.dispose();root.removeFromParent();}

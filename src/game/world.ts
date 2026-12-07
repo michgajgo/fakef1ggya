@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Track } from "./track";
-import { loadSilverstoneModel } from "./silverstoneAsset";
 import * as T from "./textures";
 import * as F from "./flora";
 import { TEAMS, type Scenery } from "./circuits";
@@ -249,7 +248,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   // A circuit with its own model brings its own valley floor; this plane only fills the far edge
   ground.position.set(cx, track.meta.model ? -72 : -0.06, cz);
   ground.receiveShadow = true;
-  scene.add(ground);
+  if (track.meta.id !== "silverstone-2024") scene.add(ground);
   if (!track.meta.model) {
     // fine land only where it is seen up close; the far plane carries the same field beyond
     const inPad = 320;
@@ -510,11 +509,10 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     let dead = false;
     const url = `${import.meta.env.BASE_URL}models/imola.glb`;
     if (isSilverstone) {
-      void loadSilverstoneModel().then(model=>{
-        model.traverse(o=>{if(!(o instanceof THREE.Mesh))return;o.castShadow=false;o.receiveShadow=true;for(const mat of Array.isArray(o.material)?o.material:[o.material]){if(!(mat instanceof THREE.MeshStandardMaterial))continue;if(mat.map)mat.map.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());if(/^asphalt|^asph_pitlane/i.test(mat.name)){wet(mat);mat.envMapIntensity=.7;}}});
-        if(dead){model.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material]){for(const v of Object.values(m))if(v instanceof THREE.Texture)v.dispose();m.dispose();}}});return;}
-        group.add(model);
-      }).catch(err=>console.error("Silverstone model failed",err));
+      const model=track.modelGroup;
+      if(!model)throw Error("Silverstone model must load before race creation");
+      model.traverse(o=>{if(!(o instanceof THREE.Mesh))return;o.castShadow=false;o.receiveShadow=true;for(const mat of Array.isArray(o.material)?o.material:[o.material]){if(!(mat instanceof THREE.MeshStandardMaterial))continue;if(mat.map)mat.map.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());if(/^asphalt|^asph_pitlane/i.test(mat.name)){wet(mat);mat.envMapIntensity=.7;}}});
+      group.add(model);
     } else void import("three/examples/jsm/loaders/GLTFLoader.js").then(async ({ GLTFLoader }) => {
       const { DRACOLoader } = await import("three/examples/jsm/loaders/DRACOLoader.js");
       const draco = new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
