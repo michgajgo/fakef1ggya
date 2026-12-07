@@ -24,14 +24,26 @@ const top=screenY(wy+0.10), bottom=screenY(wy-0.10);
 assert.ok(top>0.32 && top<0.75 && bottom<1.02, "wheel stays in lower view at neutral steering");
 assert.ok(vision.includes("m.t !== this.sentAt"), "stale worker results rejected");
 assert.ok(vision.includes("poseInterval"), "pose budget separated from hand tracking");
-// The dashboard hoop is a ring, so its closest point is the centre of the front of the ring:
-// read the radius and the ring's own position from the model and project that point.
-const hoopR = Number(model.match(/TorusGeometry\(([\d.]+),/)?.[1]);
-const hoopAt = model.match(/hoop\.translate\(0, ([\d.]+), ([\d.]+)\)/);
-assert.ok(hoopR > 0 && hoopAt, "dashboard halo hoop exists");
-const haloTopY=Number(hoopAt[1])-y, haloTopZ=Number(hoopAt[2])+hoopR-z;
-const haloScreen=0.5-(haloTopY*Math.cos(pitch)-haloTopZ*Math.sin(pitch))/(2*(haloTopY*Math.sin(pitch)+haloTopZ*Math.cos(pitch))*tan);
-assert.ok(haloScreen>0 && haloScreen<0.25 && hoopR >= 0.6, "wide dashboard halo projects into top quarter of dash view");
+// Keep the previously working eye and bounded hoop, not the near-eye custom trim.
+assert.deepEqual([x,y,z,aimY,ahead,fov],[0,0.955,-0.015,0.24,6.5,57], "restore proven dashboard camera mount");
+const halo = model.match(/TorusGeometry\(([\d.]+), ([\d.]+), 12, 72\)/);
+const haloAt = model.match(/hoop\.translate\(0, ([\d.]+), ([\d.]+)\)/);
+assert.ok(halo && haloAt && model.includes("hoop.scale(1, 0.52, 1)"));
+const [R,r]=halo.slice(1).map(Number),[hy,hz]=haloAt.slice(1).map(Number);
+let haloScreen=-Infinity;
+for(let i=0;i<72;i++)for(let j=0;j<12;j++){
+ const a=i*Math.PI/36,b=j*Math.PI/6;
+ const X=(R+r*Math.cos(b))*Math.cos(a);
+ const Y=hy-r*Math.sin(b)*0.52-y,Z=hz+(R+r*Math.cos(b))*Math.sin(a)-z;
+ const depth=Y*Math.sin(pitch)+Z*Math.cos(pitch);
+ if(depth<0.025)continue;
+ const screenX=X/(depth*tan*1.35),screenY=0.5-(Y*Math.cos(pitch)-Z*Math.sin(pitch))/(2*depth*tan);
+ if(Math.abs(screenX)<=1)haloScreen=Math.max(haloScreen,screenY);
+}
+assert.ok(haloScreen>0 && haloScreen<0.25,"hoop stays above road and wheel");
+assert.ok(!model.includes("const blade=new THREE.BufferGeometry()") && !model.includes("add(cockpitHalo,rim"), "remove obstructing custom geometry");
+assert.ok(model.includes("color:0xc9f514") && model.includes("color:0x202328"), "contrasting racing gloves and sleeves");
+assert.ok(engine.includes("Low-amplitude continuous cockpit vibration"), "speed-driven dash vibration");
 assert.ok(model.includes("handsSpin.rotation.z = angle") && model.includes("setFromUnitVectors(up,direction.normalize())") && engine.includes("p.rig.updateHands(p.rig.wheel.rotation.z)"), "gloves follow wheel and articulated sleeves");
 assert.ok(engine.includes("p.rig.cockpitHands.visible = insideHead && !this.orbit"), "hands dashboard only");
 console.log("cockpit framing static regression passed", {top,bottom,haloScreen});
@@ -39,7 +51,7 @@ console.log("cockpit framing static regression passed", {top,bottom,haloScreen})
 // Native 240 Hz scheduling regression. This verifies code policy, not GPU throughput.
 assert.ok(!engine.includes("paceN"), "no every-other-frame cap");
 assert.ok(engine.includes("Math.max(1000 / 240, Math.min(1000 / 60, this.refreshMs))"), "240 Hz frame budget");
-assert.ok(engine.includes("Math.min(240, Math.max(60, 1000 / this.refreshMs))"), "auxiliary rendering uses native refresh target");
+assert.ok(!engine.includes("private mirrorRT") && !engine.includes("private renderMirror(") && !engine.includes("hasMirror"), "rear-view renderer is removed entirely");
 assert.ok(engine.includes("this.render(this.renderAcc);\n    this.fpsN++"), "FPS counts renders rather than skipped callbacks");
 assert.ok(engine.includes("shadowNow - this.miniT >= 50"), "mini map has fixed real-time update interval");
 assert.ok(engine.includes("this.stepSeconds = 1 / 500"), "preserve 500 Hz physics");
@@ -72,12 +84,10 @@ assert.ok(audio.includes("createPanner()") && audio.includes("placeRivals("), "r
 assert.ok(engine.includes("this.audio.placeRivals("), "the engine feeds the panners every frame");
 console.log("visor, clouds, temperature and spatial audio checks passed");
 
-// Black-frame regression guards: the mirror must never clear the already drawn main image.
+// Black-frame regression guards: single main view must not suffer a black frame.
 assert.ok(engine.includes('private postOn = !this.touchDisplay'), 'mobile uses direct framebuffer rendering');
 assert.ok(engine.includes('this.postOn = this.postOn && supportsHdr'), 'HDR post requires supported render targets');
-const mirror = engine.slice(engine.indexOf('private renderMirror('), engine.indexOf('private render(dt: number)'));
-assert.ok(mirror.includes('r.autoClear = false;') && mirror.includes('r.autoClear = autoClear;'), 'mirror overlay preserves the main framebuffer');
-assert.ok(mirror.includes('finally {') && mirror.includes('r.setScissor(0, 0, W, H);'), 'mirror restores full viewport/scissor');
+assert.ok(!engine.includes("mirrorScene") && !engine.includes("mirrorQuad") && !engine.includes("mirrorCam"), "no rear-view camera or render buffers");
 assert.match(engine, /if \(!this\.post \|\| !this\.postOn\) \{[\s\S]*?this\.renderer\.render\(this\.scene, cam\);/, 'direct draw remains available after post failure');
 assert.ok(engine.includes('webglcontextrestored') && engine.includes('isContextLost()'), 'context recovery guards');
 assert.ok(engine.includes('size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== ratio'), 'unchanged canvas buffers are not reset');
