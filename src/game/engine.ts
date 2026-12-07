@@ -2272,15 +2272,18 @@ export class Race {
         cam.rotateX(groundLump(ph * 0.61 + 7.3) * 0.006 * roughCam);
         cam.rotateZ(groundLump(ph * 0.83 + 41.7) * 0.005 * roughCam);
       }
-      // Low-amplitude continuous cockpit vibration, derived from speed and distance.
-      // No random per-frame shake or steering/physics changes. Fade out while stopped.
-      if (insideHead && this.phase === "racing") {
-        const v = Math.abs(p.v), k = Math.min(1, v / 70);
-        const phase = p.s * 0.9;
-        const impact = Math.min(1, this.shake);
-        cam.position.y += (Math.sin(t*32)*0.0024 + Math.sin(phase)*0.0016)*k + jitter.y*impact*0.45;
-        cam.rotateX((Math.sin(t*29+0.7)*0.0018 + Math.sin(phase*0.7)*0.0011)*k + jitter.x*impact*0.12);
-        cam.rotateZ(Math.sin(t*23+1.3)*0.0012*k);
+      // Low-amplitude continuous cockpit vibration: visual approximation, not measured F1 telemetry.
+      // Smooth road texture and engine/load cues are deliberately subtle; kerbs add a brief nod.
+      // Continuous distance/time phases avoid random frame-to-frame shake or steering changes.
+      if (this.phase === "racing") {
+        const v=Math.abs(p.v), smooth=(x:number)=>{const u=Math.max(0,Math.min(1,x));return u*u*(3-2*u);};
+        const moving=smooth(v/12), aero=smooth((v-30)/65), rev=smooth((this.rpm-4000)/8000);
+        const road=0.00035+0.0009*aero, engine=0.00025+0.0003*rev;
+        const phase=p.s*0.82, kerb=p.bump*smooth(v/35), factor=insideHead?1:0.65;
+        const heave=moving*(Math.sin(phase)*road+Math.sin(t*31)*engine+Math.sin(p.s*1.7)*0.0015*kerb);
+        cam.position.y += factor*heave + jitter.y*Math.min(1,this.shake)*0.24;
+        cam.rotateX(factor*moving*(Math.sin(phase*0.71)*0.00065+Math.sin(t*27)*0.00035*rev+Math.sin(p.s*1.1)*0.0009*kerb));
+        cam.rotateZ(factor*moving*Math.sin(t*19+0.8)*0.00045*aero);
       }
       cam.near = 0.025;
       // Preserve horizontal cockpit framing on narrow screens without affecting T-cam.
