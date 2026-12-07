@@ -110,7 +110,7 @@ export class Track {
     this.step = r.official / n;
     // The 3D-model circuits are drawn at their real width: the model's own tarmac, kerbs and
     // barriers are the picture, so the road must not be widened under them.
-    this.hw = (meta.width / 2) * (meta.model ? 1 : ROAD_SCALE);
+    this.hw = (meta.width / 2) * (meta.model || meta.id === "yas" ? 1 : ROAD_SCALE);
     this.px = new Float32Array(n); this.pz = new Float32Array(n); this.py = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       this.px[i] = pts[i][0];
@@ -504,6 +504,16 @@ export class Track {
     return (this.terrain = { x0, z0, cell, w, h, y });
   }
 
+  // Yas Marina Turn 9 is banked in the post-2021 layout. This is a smooth visual
+  // approximation of crossfall, not a surveyed elevation profile; the centreline DEM is retained.
+  bankHeight(s: number, d: number) {
+    if (this.meta.id !== "yas") return 0;
+    const q=((s%this.length)+this.length)%this.length;
+    const smooth=(v:number)=>{const a=Math.max(0,Math.min(1,v));return a*a*(3-2*a);};
+    const fade=smooth((q-3470)/80)*smooth((3810-q)/80);
+    return fade*0.035*(this.hw+Math.max(-this.hw,Math.min(this.hw,d)));
+  }
+
   pos(s: number, d: number, out = { x: 0, y: 0, z: 0, hx: 0, hz: 0 }) {
     const { i, j, t } = this.idx(s);
     const x = this.px[i] + (this.px[j] - this.px[i]) * t;
@@ -512,7 +522,7 @@ export class Track {
     const nz = this.nz[i] + (this.nz[j] - this.nz[i]) * t;
     out.x = x + nx * d;
     out.z = z + nz * d;
-    out.y = this.py[i] + (this.py[j] - this.py[i]) * t;
+    out.y = this.py[i] + (this.py[j] - this.py[i]) * t + this.bankHeight(s,d);
     if (this.surfaceCm) {
       // Model heights sampled every four metres across each track section.
       const column = Math.max(0, Math.min(16, (d + 32) / 4));
