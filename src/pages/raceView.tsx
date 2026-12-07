@@ -3,7 +3,7 @@ import { useContext } from "react";
 import { Link } from "react-router";
 import { RaceCtx } from "./raceCtx";
 import { RacePanels } from "./racePanels";
-import { CAM_NAMES, hasMirror, fmtTime } from "../game/engine";
+import { CAM_NAMES, fmtTime } from "../game/engine";
 import { WEATHER, fmtClock } from "../game/sky";
 import { TIRES } from "../game/tires";
 import { SECTOR_BG, SectorTimes, LapList, gearLabel, towerRows, cleanBest } from "./raceHud";
@@ -45,7 +45,7 @@ export function RaceView() {
             <button onClick={() => raceRef.current?.resetCar()} aria-label="차를 트랙으로 옮기기" title="차를 트랙 가운데로 옮겨요" className="lg-btn whitespace-nowrap px-2.5 py-2 text-xs sm:px-3 sm:text-sm">↺<span className="ml-1 hidden sm:inline">리셋</span></button>
           )}
         </div>
-        {(!hud || !hasMirror(hud.camera)) && (
+        {hud?.camera !== "dash" && (
           <div className="pointer-events-none absolute left-1/2 top-1 hidden -translate-x-1/2 text-[11px] tabular-nums text-white/45 md:block">{hud?.fps ?? 0} fps{hud ? ` · ${hud.res}p` : ""}</div>
         )}
         <div className="lg-chip flex items-stretch overflow-hidden">
@@ -95,15 +95,6 @@ export function RaceView() {
         <div className="pointer-events-none absolute left-1/2 top-24 z-10 -translate-x-1/2 rounded bg-[#7b3fe4] px-4 py-2 text-center shadow-lg" role="status">
           <div className="text-xs font-semibold">개인 최고 기록</div>
           <div className="font-display text-2xl font-bold tabular-nums">{fmtTime(newPb)}</div>
-        </div>
-      )}
-
-      {/* rear-view mirror: the 3D canvas draws the road behind into the same rectangle, this is
-          only the housing around it. Both use 22% of the width at 1.2% from the top (the mirror
-          was 30%: smaller now, so it covers less of the road ahead). */}
-      {hud && hasMirror(hud.camera) && (
-        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2" style={{ top: "1.2%", width: "22%" }} aria-hidden="true">
-          <div className="w-full rounded-[9px] border border-white/30 shadow-[0_8px_26px_rgba(0,0,0,0.6)] ring-1 ring-black/60" style={{ aspectRatio: "3.4 / 1" }} />
         </div>
       )}
 
