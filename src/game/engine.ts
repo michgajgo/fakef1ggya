@@ -355,6 +355,8 @@ export class Race {
   private contactPairT = new Float64Array(0);
   private camYaw = 0;
   private steerLook = 0;
+  private onboardLoadPitch = 0;
+  private onboardLoadRoll = 0;
   private tSec = 0;
   // picture quality: the scene is drawn at a fixed line count whatever the window size, so the
   // image stays sharp instead of being scaled down when frames run long
@@ -2223,8 +2225,18 @@ export class Race {
     );
     const mode = this.cameraMode;
     // Small visual look into the steering direction, independent of vehicle physics.
-    const lookWant = this.phase === "racing" && !this.orbit ? p.steer * 0.055 : 0;
-    this.steerLook += (lookWant - this.steerLook) * (1 - Math.exp(-dt * 9));
+    const activeLook = this.phase === "racing" && !this.orbit;
+    const speedLook = Math.min(1, Math.abs(p.v) / 18);
+    const lookWant = activeLook ? THREE.MathUtils.clamp(p.steer, -1, 1) * (0.025 + 0.047 * speedLook) : 0;
+    this.steerLook += (lookWant - this.steerLook) * (1 - Math.exp(-dt * (activeLook ? 13 : 10)));
+    // Visual load transfer only: do not feed camera motion back into steering or physics.
+    const brakePitch = THREE.MathUtils.clamp(p.brake, 0, 1) * 0.017;
+    const drivePitch = THREE.MathUtils.clamp(p.throttle, 0, 1) * 0.005;
+    const pitchWant = activeLook ? (drivePitch - brakePitch) * speedLook : 0;
+    const rollWant = activeLook ? THREE.MathUtils.clamp(p.steer, -1, 1) * speedLook * 0.007 : 0;
+    const loadBlend = 1 - Math.exp(-dt * 10);
+    this.onboardLoadPitch += (pitchWant - this.onboardLoadPitch) * loadBlend;
+    this.onboardLoadRoll += (rollWant - this.onboardLoadRoll) * loadBlend;
     // The look follows a head turn within a couple of frames, at a fixed time constant that reads the
     // same at 30 fps and at 144 fps, and it eases back to the middle when the head is lost instead
     // of snapping there. The pitch is a little calmer than the yaw.
@@ -2289,6 +2301,10 @@ export class Race {
         cam.rotateX(factor*moving*(Math.sin(phase*0.71)*0.00065+Math.sin(t*27)*0.00035*rev+Math.sin(p.s*1.1)*0.0009*kerb));
         cam.rotateZ(factor*moving*Math.sin(t*19+0.8)*0.00045*aero);
       }
+      // Small, bounded camera nod and lean on top of existing road vibration.
+      const loadFactor = insideHead ? 1 : 0.55;
+      cam.rotateX(this.onboardLoadPitch * loadFactor);
+      cam.rotateZ(this.onboardLoadRoll * loadFactor);
       cam.near = 0.025;
       // Preserve horizontal cockpit framing on narrow screens without affecting T-cam.
       const dashFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.max(1, 1.35 / Math.max(0.1, cam.aspect))));
