@@ -42,17 +42,20 @@ export function refineSilverstoneMaterials(model:THREE.Group,renderer:THREE.WebG
   const aniso=Math.min(matchMedia("(pointer: coarse)").matches?4:8,renderer.capabilities.getMaxAnisotropy());
   const textures=new Map<Surface,THREE.DataTexture>(), seen=new Set<THREE.MeshStandardMaterial>();
   const pos=new THREE.Vector3();
+  const geometryUsers=new Map<THREE.BufferGeometry,number>();
+  model.traverse(o=>{if(o instanceof THREE.Mesh)geometryUsers.set(o.geometry,(geometryUsers.get(o.geometry)??0)+1);});
   model.updateMatrixWorld(true);
   model.traverse(o=>{
     if(!(o instanceof THREE.Mesh))return;
     o.castShadow=false;o.receiveShadow=true;
     const mats=Array.isArray(o.material)?o.material:[o.material];
     // Source model has TEXCOORD_0..2. Reserve channel 3 exclusively for micro relief.
-    if(mats.some(m=>m instanceof THREE.MeshStandardMaterial&&surface(m.name)&&!m.normalMap&&!m.bumpMap)){
+    if(mats.some(m=>m instanceof THREE.MeshStandardMaterial&&surface(m.name)&&!m.normalMap&&(!m.bumpMap||m.bumpMap.channel===3))){
       const g=o.geometry;
       if(g.getAttribute("position") && !g.getAttribute("uv3")){
         // A shared source mesh may have different node transforms. Clone before adding world UV.
-        o.geometry=g.clone();
+        const users=geometryUsers.get(g)??1;
+        if(users>1){o.geometry=g.clone();geometryUsers.set(g,users-1);}
         const p=o.geometry.getAttribute("position"),uv=new Float32Array(p.count*2);
         for(let i=0;i<p.count;i++){
           pos.fromBufferAttribute(p,i).applyMatrix4(o.matrixWorld);
