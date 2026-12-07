@@ -904,31 +904,16 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   const cockpitHalo = new THREE.Group();
   cockpitHalo.visible = false;
   if (player) {
-    // Reference-inspired satin-black composite halo: a continuous, wide curved blade
-    // with a tapered central junction. The blade is actual geometry, not a screen overlay.
-    const finish = new THREE.MeshStandardMaterial({color:0x111317,roughness:0.48,metalness:0.18,envMapIntensity:0.52});
-    const pos:number[]=[], idx:number[]=[];
-    const segments=48, radial=12;
-    for(let i=0;i<=segments;i++){
-      const x=(i/segments*2-1)*0.83, u=Math.abs(x)/0.83;
-      const y=1.325+0.115*Math.pow(u,0.85), z=0.90-0.55*Math.pow(u,1.65);
-      const ry=0.063+0.032*Math.pow(1-u,4), rz=0.125;
-      for(let j=0;j<radial;j++){
-        const a=j/radial*Math.PI*2;
-        pos.push(x,y+Math.cos(a)*ry,z+Math.sin(a)*rz);
-        if(i<segments){const k=i*radial+j,l=i*radial+(j+1)%radial;idx.push(k,l,k+radial,l,l+radial,k+radial);}
-      }
-    }
-    const blade=new THREE.BufferGeometry();
-    blade.setAttribute("position",new THREE.Float32BufferAttribute(pos,3));
-    blade.setIndex(idx);blade.computeVertexNormals();
-    const pillar=tube([V(0,0.74,1.04),V(0,0.91,0.99),V(0,1.12,0.94),V(0,1.29,0.90)],0.019,24,12);
-    const joint=new THREE.SphereGeometry(1,16,12).scale(0.065,0.115,0.085).translate(0,1.225,0.91);
-    const sideRails=[-1,1].map(s=>tube([V(s*0.82,1.43,0.35),V(s*0.57,1.32,-0.02),V(s*0.35,0.92,-0.38)],0.037,20,10));
-    add(cockpitHalo,merge([blade,pillar,joint,...sideRails]),finish,false);
-    // Carbon cockpit opening trim, keeping the visible painted bodywork and team livery.
-    const rim=tube([V(-0.37,0.75,0.31),V(-0.30,0.82,0.58),V(-0.19,0.875,0.76),V(0,0.895,0.83),V(0.19,0.875,0.76),V(0.30,0.82,0.58),V(0.37,0.75,0.31)],0.035,32,12);
-    add(cockpitHalo,rim,m.carbon,false);
+    // Restore the previously visible, bounded dashboard hoop. Avoid the custom wide
+    // blade and near-eye cockpit rim that could obstruct the driver view.
+    // Keep the satin black finish and a slim central support.
+    const finish = new THREE.MeshStandardMaterial({color:0x111317,roughness:0.54,metalness:0.10,envMapIntensity:0.4});
+    const hoop = new THREE.TorusGeometry(0.67, 0.046, 12, 72).toNonIndexed();
+    hoop.rotateX(Math.PI / 2);
+    hoop.scale(1, 0.52, 1);
+    hoop.translate(0, 1.285, 0.30);
+    const pillar = tube([V(0,0.72,1.18),V(0,0.88,1.10),V(0,1.285,0.97)],0.019,16,12);
+    add(cockpitHalo,merge([hoop,pillar]),finish,false);
   }
   body.add(cockpitHalo);
   const driver = [add(body, g.helmet, helmet), add(body, g.visor, m.visor, false), add(body, g.helmetStripe, stripe, false)];
