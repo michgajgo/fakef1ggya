@@ -438,7 +438,7 @@ export function carGeometry(): CarGeometry {
     for (const [x, y] of a) prof.push(new THREE.Vector2(x, y));
     for (let k = 1; k < 6; k++) prof.push(new THREE.Vector2(R, -hw + 0.03 + ((w.w - 0.06) * k) / 6));
     for (const [x, y] of b2) prof.push(new THREE.Vector2(x, y));
-    const tread = new THREE.LatheGeometry(prof, 40);
+    const tread = new THREE.LatheGeometry(prof, 56);
     tread.rotateZ(Math.PI / 2);
     const rimG = merge([
       new THREE.CylinderGeometry(rim, rim, w.w * 0.92, 32, 1, true).rotateZ(Math.PI / 2),
@@ -555,7 +555,7 @@ function sharedMat() {
     // rubber is not a pure diffuse surface: a little clearcoat picks up the sky along the
     // sidewall while the tread stays matte, which is what stops the tyres reading as black plastic
     // 타이어: 트레드는 무광 검정, 사이드월은 하늘을 조금 받아 광이 도는 고무로 마감한다.
-    shared.tire = new THREE.MeshPhysicalMaterial({ color: 0x131316, roughness: 0.80, metalness: 0.03, clearcoat: 0.32, clearcoatRoughness: 0.5, envMapIntensity: 0.62 });
+    shared.tire = new THREE.MeshPhysicalMaterial({ color: 0x19191b, roughness: 0.88, metalness: 0.0, clearcoat: 0.12, clearcoatRoughness: 0.65, envMapIntensity: 0.48 });
     shared.rim = new THREE.MeshStandardMaterial({ color: 0x2a2e35, roughness: 0.20, metalness: 1, envMapIntensity: 1.1 });
     shared.cover = new THREE.MeshPhysicalMaterial({ color: 0x101114, roughness: 0.35, metalness: 0.3, clearcoat: 0.8, envMapIntensity: 0.5 });
     shared.drum = new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.8 });
@@ -940,7 +940,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     // Side padding: a tall soft block down each side of the tub, angled out toward the top.
     const sides: G[] = [];
     for (const sx of [1, -1]) {
-      sides.push(plate(rounded([[-0.55, 0.62, 0.06], [0.74, 0.62, 0.06], [0.80, 0.80, 0.05], [0.5, 0.93, 0.06], [-0.4, 0.95, 0.06], [-0.55, 0.86, 0.05]]), 0.11, sx * 0.315));
+      sides.push(plate(rounded([[-0.55, 0.59, 0.04], [0.90, 0.59, 0.04], [0.92, 0.70, 0.035], [0.55, 0.76, 0.035], [-0.4, 0.79, 0.04], [-0.55, 0.73, 0.04]]), 0.065, sx * 0.39));
     }
     // Rear bulkhead behind the seat and the crash-pad roll above the driver's shoulders.
     const rear = box(0.66, 0.52, 0.07, 0, 0.86, -0.5);
@@ -960,7 +960,7 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
     roof.computeVertexNormals();
     const [jx,jy,jz] = canopy.joint;
     const pillar = tube([V(0,0.72,1.18),V(0,0.88,1.10),V(jx,jy,jz)],0.016,20,12);
-    const joint = new THREE.SphereGeometry(1,12,8).scale(0.039,0.047,0.036).translate(jx,jy,jz);
+    const joint = new THREE.SphereGeometry(1,12,8).scale(0.017,0.021,0.019).translate(jx,jy,jz);
     add(cockpitHalo,roof,finish,false);
     add(cockpitHalo,merge([pillar,joint]),finish,false);
   }
