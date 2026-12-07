@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { gunzip } from "fflate";
+import { fetchSilverstonePacked } from "../game/silverstoneAsset";
 import raw from "../game/tracks/silverstone.json";
 
 // Provisional alignment from 74 equally spaced existing track samples.
@@ -63,7 +64,7 @@ export default function SilverstonePreview() {
       const sun=new THREE.DirectionalLight(0xfff1da,2.5);sun.position.set(800,900,400);scene.add(sun);
       const root=new THREE.Group();
       root.scale.setScalar(1/scale);root.rotation.y=-angle;
-      root.position.set(-(Math.cos(angle)*tx-Math.sin(angle)*tz)/scale,0,-(Math.sin(angle)*tx+Math.cos(angle)*tz)/scale);
+      root.position.set(-(Math.cos(angle)*tx+Math.sin(angle)*tz)/scale,0,-(Math.sin(angle)*tx-Math.cos(angle)*tz)/scale);
       root.add(model);scene.add(root);root.updateMatrixWorld(true);
       const road:THREE.Mesh[]=[], roadMats=new Map<THREE.MeshStandardMaterial,{roughness:number;color:THREE.Color}>();
       model.traverse(o=>{
@@ -95,7 +96,7 @@ export default function SilverstonePreview() {
       let progress=0, onboard=false, raf=0, disposed=false;
       const draw=()=>{if(disposed)return;raf=requestAnimationFrame(draw);if(onboard){camera.position.copy(path.getPointAt(progress));camera.lookAt(path.getPointAt((progress+0.002)%1));}else orbit.update();renderer.render(scene,camera);};
       const disposeModel=cleanup;
-      session.current={setLap(v){progress=v;},setView(v){onboard=v;orbit.enabled=!v;if(!v){camera.position.set(0,1400,1500);orbit.target.set(0,0,0);orbit.update();}},setWet(v){for(const [m,d] of roadMats){m.roughness=v?Math.min(d.roughness,.33):d.roughness;m.color.copy(d.color).multiplyScalar(v?.72:1);}},dispose(){disposed=true;cancelAnimationFrame(raf);observer.disconnect();orbit.dispose();renderer.dispose();canvas.remove();disposeModel?.();}};
+      session.current={setLap(v){progress=v;},setView(v){onboard=v;orbit.enabled=!v;if(!v){camera.position.set(0,1400,1500);orbit.target.set(0,0,0);orbit.update();}},setWet(v){for(const [m,d] of roadMats){m.roughness=v?Math.min(d.roughness,.33):d.roughness;m.color.copy(d.color).multiplyScalar(v ? .72 : 1);}},dispose(){disposed=true;cancelAnimationFrame(raf);observer.disconnect();orbit.dispose();renderer.dispose();canvas.remove();disposeModel?.();}};
       cleanup=null;setLap(0);setCockpit(false);setWet(false);draw();
       setStatus("모델 로딩 성공 · 노면 표본 "+hitCount+"/"+samples.length+" · 실험용 시점 검증");
     }catch(err){cleanup?.();if(g===generation.current)setStatus("로드 실패: "+(err instanceof Error?err.message:String(err)));}finally{if(g===generation.current)setBusy(false);}
@@ -106,7 +107,7 @@ export default function SilverstonePreview() {
     <p>모델: Dave Love SketchFab · <a href="https://sketchfab.com/3d-models/silverstone-circuit-2024-layout-bbaf4b12d5244c76998fd44f771fc0b3">원본</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></p>
     <div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"center",margin:"12px 0"}}>
       <input disabled={busy} type="file" accept=".glb,.gz" onChange={e=>{const f=e.currentTarget.files?.[0];if(f)void open(()=>f.arrayBuffer());}}/>
-      <button disabled={busy} onClick={()=>void open(async()=>{const response=await fetch(import.meta.env.BASE_URL+"models/silverstone-2024.glb.gz");if(!response.ok)throw new Error("서버 파일 없음");return response.arrayBuffer();})}>서버 파일 불러오기</button>
+      <button disabled={busy} onClick={()=>void open(fetchSilverstonePacked)}>서버 파일 불러오기</button>
       <button onClick={()=>{const v=!cockpit;setCockpit(v);session.current?.setView(v);}}>{cockpit?"항공 시점":"주행 시점"}</button>
       <label><input type="checkbox" checked={wet} onChange={e=>{setWet(e.target.checked);session.current?.setWet(e.target.checked);}}/> 젖은 노면 미리보기</label>
       <label>랩 위치 <input type="range" min="0" max="0.999" step="0.001" value={lap} onChange={e=>{const v=Number(e.target.value);setLap(v);session.current?.setLap(v);}}/> {Math.round(lap*5891)}m</label>

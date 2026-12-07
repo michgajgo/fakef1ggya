@@ -1523,13 +1523,14 @@ export class Race {
     if (off && this.phase === "racing" && c.started && this.lapNote === "") this.lapNote = "off";
     // off the tarmac the car is slower, but only a little: running wide should cost time,
     // not stop the car
-    const offDrag = offRoad ? 1.7 + 0.05 * Math.max(0, c.v) : 0;
+    const surface = tr.surfaceKind(c.s,c.d);
+    const offDrag = offRoad ? (surface===5 ? 3.1 : surface===4 ? 2.0 : 1.7) + 0.05 * Math.max(0, c.v) : 0;
     // The painted kerb and the white line have less grip than the racing surface: enough to feel
     // a wheel on the rumble strip, not enough to spin the car. The grass and gravel keep their
     // much bigger penalty, and a street circuit has no grass at all.
     const edgeD = Math.abs(c.d) - edge;
     const onKerb = !off && edgeD > -0.12 && edgeD < 1.5;
-    const surfaceGrip = offRoad ? 0.74 : onKerb ? 0.955 : 1;
+    const surfaceGrip = offRoad ? (surface===5 ? 0.56 : surface===4 ? 0.68 : 0.74) : onKerb || surface===3 ? 0.955 : 1;
     const tg = tireGrip(c.compound, c.wear) * tireTempGrip(c.temp) * this.trackGrip;
     // wet tyres keep their grip as the road gets wet while a slick gives it away
     const tb = wetBalance(c.compound, this.wetness);
