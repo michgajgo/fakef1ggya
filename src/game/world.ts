@@ -387,26 +387,40 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const garageCrewMat = keep(new THREE.MeshStandardMaterial({ roughness: 0.82 }));
 
   // ---------- a circuit that brings its own 3D model: the model is the world
+  // Original low-poly chevrons, one static mesh for the entire circuit. The target
+  // speed profile supplies braking colours; no texture or extra lighting pass.
+  const makeTrialGuide = () => {
+    const strip: Strip = {pos:[],uv:[],col:[]};
+    const at = (s:number, offset:number) => {
+      const q=track.pos(s,track.sample(track.raceD,s)+offset);
+      return [q.x,q.y+0.065,q.z];
+    };
+    const count=Math.max(1,Math.round(track.length/5.5));
+    const green=new THREE.Color(0x30f65c), amber=new THREE.Color(0xffc32b), red=new THREE.Color(0xff392f);
+    for(let i=0;i<count;i++){
+      const s=i*track.length/count;
+      const v=track.sample(track.vProfile,s), ahead=track.sample(track.vProfile,s+24);
+      const decel=Math.max(0,(v*v-ahead*ahead)/48);
+      const color=green.clone().lerp(amber,Math.min(1,decel/5)).lerp(red,Math.max(0,Math.min(1,(decel-5)/7))).toArray();
+      // Two joined swept wings, pointing forward along the actual racing line.
+      const uv=[[0,0],[1,0],[0,1],[1,1]];
+      for(const side of [-1,1]){
+        addQuad(strip,at(s,side*0.88),at(s+0.65,side*0.88),at(s+0.85,0),at(s+1.5,0),uv,[color,color,color,color]);
+      }
+    }
+    const mat=fadeGuide(offsetMat(new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:0.88,depthWrite:false,toneMapped:false,side:THREE.DoubleSide}),6) as THREE.MeshBasicMaterial,guideFocus,guideClock);
+    const mesh=toMesh(strip,mat,false);
+    mesh.name="Time trial racing chevrons";
+    mesh.visible=false;
+    return mesh;
+  };
+
   // Imola is drawn from the circuit's own model (public/models/imola.glb). The model already holds
   // the tarmac, kerbs, barriers, garages, grandstands, trees and the hills around the valley, so the
   // generator leaves all of that to it and adds only what the race needs: the start gantry and its
   // lights, the grid and finish line, the pit boxes, the pit board and the time-trial guide.
   if (track.meta.model) {
-    const guideMat = fadeGuide(offsetMat(new THREE.MeshBasicMaterial({ color: 0xffcf24, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false }), 5) as THREE.MeshBasicMaterial, guideFocus, guideClock);
-    const guideCoreMat = fadeGuide(offsetMat(new THREE.MeshBasicMaterial({ color: 0xffe04a, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }), 6) as THREE.MeshBasicMaterial, guideFocus, guideClock);
-    const guideWide: Strip = { pos: [], uv: [] }, guideCore: Strip = { pos: [], uv: [] };
-    for (let i = 0; i < n; i += 2) {
-      const j = (i + 2) % n;
-      const a = track.raceD[i], b = track.raceD[j];
-      addQuad(guideWide, P(i, a - 0.72, 0.045), P(j, b - 0.72, 0.045), P(i, a + 0.72, 0.045), P(j, b + 0.72, 0.045), [[0, 0], [0, 1], [1, 0], [1, 1]]);
-      addQuad(guideCore, P(i, a - 0.18, 0.05), P(j, b - 0.18, 0.05), P(i, a + 0.18, 0.05), P(j, b + 0.18, 0.05), [[0, 0], [0, 1], [1, 0], [1, 1]]);
-    }
-    const guide = toMesh(guideWide, guideMat, false);
-    guide.name = "Time trial racing guide";
-    const guideCoreMesh = toMesh(guideCore, guideCoreMat, false);
-    guideCoreMesh.name = "Time trial racing guide core";
-    guide.add(guideCoreMesh);
-    guide.visible = false;
+    const guide = makeTrialGuide();
 
     // ---------- start / finish, grid boxes, gantry (the model's own bridge sits at the same spot)
     const checker = keep(T.checkerTexture());
@@ -595,7 +609,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   for (const tex of [asphalt, asphaltN, asphaltR]) tex.anisotropy = roadAnisotropy;
   // a roughness map so the sheen of the sun moves across polished and coarse patches instead of
   // sitting flat on the whole road, and a little more relief from the stone normal map
-  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.31, 0.31), roughnessMap: asphaltR, vertexColors: true, roughness: 0.93, metalness: 0.03, color: 0xadb3bb })), 2);
+  const roadMat = offsetMat(wet(new THREE.MeshStandardMaterial({ map: asphalt, normalMap: asphaltN, normalScale: new THREE.Vector2(0.48, 0.48), roughnessMap: asphaltR, vertexColors: true, roughness: 0.93, metalness: 0.03, color: 0xadb3bb })), 2);
   // the tarmac itself gets wet per pixel: water in the pores, a film, standing water in the hollows
   // with raindrop rings on it, so the sheen of the sky and the floods reflects off real puddles
   applyWetRoad(roadMat as THREE.MeshStandardMaterial);
@@ -733,29 +747,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   }
   toMesh(lines, lineMat);
 
-  // Time trial guide: the racing line painted on the tarmac in yellow, like the tutorial line in
-  // the official game. It follows the same racing line the AI and the assists use (a wide entry,
-  // the apex, a wide exit), is wider and softer round the edge, and stays hidden until a time
-  // trial turns it on. One flat strip: no extra light, no extra pass.
-  const guideMat = fadeGuide(new THREE.MeshBasicMaterial({ color: 0xffcf24, transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false }), guideFocus, guideClock);
-  guideMat.polygonOffset = true; guideMat.polygonOffsetFactor = -5; guideMat.polygonOffsetUnits = -20;
-  const guideCoreMat = fadeGuide(new THREE.MeshBasicMaterial({ color: 0xffe04a, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }), guideFocus, guideClock);
-  guideCoreMat.polygonOffset = true; guideCoreMat.polygonOffsetFactor = -6; guideCoreMat.polygonOffsetUnits = -24;
-  keep(guideMat); keep(guideCoreMat);
-  const guideWide: Strip = { pos: [], uv: [] }, guideCore: Strip = { pos: [], uv: [] };
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    const a = track.raceD[i], b = track.raceD[j];
-    addQuad(guideWide, P(i, a - 0.72, 0.045), P(j, b - 0.72, 0.045), P(i, a + 0.72, 0.045), P(j, b + 0.72, 0.045), [[0, 0], [0, 1], [1, 0], [1, 1]]);
-    addQuad(guideCore, P(i, a - 0.18, 0.05), P(j, b - 0.18, 0.05), P(i, a + 0.18, 0.05), P(j, b + 0.18, 0.05), [[0, 0], [0, 1], [1, 0], [1, 1]]);
-  }
-  const guide = toMesh(guideWide, guideMat, false);
-  guide.name = "Time trial racing guide";
-  const guideCoreMesh = toMesh(guideCore, guideCoreMat, false);
-  guideCoreMesh.name = "Time trial racing guide core";
-  guide.add(guideCoreMesh);
-  guideCoreMesh.position.y = 0;
-  guide.visible = false;
+  const guide = makeTrialGuide();
 
   // kerbs in corners, red/white blocks
   const kerbWear = cfg.ground === "city" ? keep(T.runoffTexture()) : runoffTex;
