@@ -511,7 +511,7 @@ export class Track {
     const q=((s%this.length)+this.length)%this.length;
     const smooth=(v:number)=>{const a=Math.max(0,Math.min(1,v));return a*a*(3-2*a);};
     const fade=smooth((q-3470)/80)*smooth((3810-q)/80);
-    return fade*0.035*(this.hw+Math.max(-this.hw,Math.min(this.hw,d)));
+    return fade*0.035*(this.hw-Math.max(-this.hw,Math.min(this.hw,d)));
   }
 
   pos(s: number, d: number, out = { x: 0, y: 0, z: 0, hx: 0, hz: 0 }) {
