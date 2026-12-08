@@ -19,8 +19,9 @@ try {
       const result = await page.evaluate(() => {
         const race = window.__race;
         cancelAnimationFrame(race.raf);
-        const mesh = race.scene.getObjectByName("Asphalt racing surface");
-        if (!mesh?.isMesh || !mesh.visible || !mesh.material.map) throw new Error("Asphalt mesh/material missing");
+        const roads = [];
+        race.scene.traverse(mesh => { if (mesh.name === "Road section" && mesh.isMesh) roads.push(mesh); });
+        if (!roads.length || !roads.every(mesh => mesh.visible && mesh.material.map && mesh.geometry.getAttribute("lineOffset"))) throw new Error("Asphalt road sections/material missing");
         race.render(1 / 30);
         const programs = race.renderer.info.programs ?? [];
         return { count: programs.length, bad: programs.filter(p => p.diagnostics?.runnable === false).length };
