@@ -24,6 +24,11 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - name: Adaptive speed and source regression checks
+        run: |
+          node test/adaptive-speed.mjs
+          node test/cockpit-vision-checks.mjs
+          npx tsc -b
       - name: Build
         run: npx vite build
         env:

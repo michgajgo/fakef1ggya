@@ -18,6 +18,7 @@ import { PostFX } from "./postfx";
 import { installVolumetricFog } from "./fog";
 import { RaceMetrics } from "./raceMetrics";
 import { pitService } from "./pitService";
+import { adaptiveSpeedPedals } from "./adaptiveSpeed.mjs";
 
 export type RaceOptions = {
   circuit: CircuitMeta["id"];
@@ -233,7 +234,7 @@ const speedCap = (team: number, drs: boolean) =>
   TEAMS[team]?.id === "apex" ? (drs ? TOP_SPEED_DRS : TOP_SPEED) : drs ? RIVAL_TOP_DRS : RIVAL_TOP;
 export class Race {
   track: Track;
-  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: false, drs: false, fastSteer: false };
+  input = { steer: 0, throttle: 0, brake: 0, reverse: false, auto: false, adaptiveAuto: false, drs: false, fastSteer: false };
   phase: Hud["phase"] = "grid";
   onHud?: (h: Hud) => void;
   onLap?: (lap: LapEntry) => void;
@@ -1598,7 +1599,15 @@ export class Race {
       const kMaxA = Math.min(MAX_STEER_CURVATURE, (STEER_BITE * playerLateralLimit(c.v) * load) / v2a);
       steer = Math.max(-1, Math.min(1, -kWant / kMaxA));
     } else if (this.human && this.phase === "racing") steer = this.humanSteer(c, dt);
-    if (this.input.auto) {
+    if (this.input.auto && this.input.adaptiveAuto && this.phase === "racing" && !this.input.reverse) {
+      const assist = adaptiveSpeedPedals(
+        c.v, brake, this.wetness, this.rainRate, gripMul, grade,
+        offRoad, this.drsOn, distance => tr.sample(tr.vProfile, c.s + distance),
+        c.psi, Math.abs(c.d) / Math.max(1, edge),
+      );
+      throttle = assist.throttle;
+      brake = assist.brake;
+    } else if (this.input.auto) {
       // with the wing open the assist aims a little higher too, so DRS is worth a real gain even
       // when the driver lets the car do the throttle
       const target = tr.sample(tr.vProfile, c.s + 4 + c.v * 0.1) * 0.985 * (this.drsOn ? 1.03 : 1) * Math.sqrt(tg * tb * dg * wg) * teamBoost(c.team) * (offRoad ? 0.8 : 1);

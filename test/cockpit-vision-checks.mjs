@@ -191,6 +191,7 @@ assert.ok(!/\bRIPPLE_(?:CELL_SIZE|SPEED|SECONDARY_SPEED|SECONDARY_OFFSET)\b/.tes
 const fixture = wetShader.slice(wetShader.indexOf("vec2 fixtureLight("), wetShader.indexOf("#include <roughnessmap_fragment>"));
 assert.ok(fixture.includes("float traced = 0.0;") && fixture.includes("wsTraceEmitter(vWetP, refl, fixture"), "fixture reflection declares traced before use");
 assert.ok(world.includes('roadMesh.name = "Asphalt racing surface"'), "shared road mesh identifiable");
-assert.ok(racePage.includes('if (manual && !padLive)') && racePage.includes('if (brake > 0 || reverse) throttle = 0;') && racePage.includes('else if (r.phase === "racing") throttle = 1;'), "keyboard/touch throttle-only assist with brake priority");
+assert.ok(racePage.includes('if (manual && !padLive)') && racePage.includes('auto = !reverse && brake === 0 && r.phase === "racing"') && racePage.includes('r.input.adaptiveAuto = control === "keyboard"'), "keyboard/touch adaptive speed assist with manual brake priority");
+assert.ok(engine.includes("adaptiveSpeedPedals(") && engine.includes('this.input.auto && this.input.adaptiveAuto') && engine.includes("tr.sample(tr.vProfile, c.s + distance)"), "assist reads actual upcoming track speed profile without steering");
 assert.ok(audio.includes("this.exhaustNoise.gain.setTargetAtTime") && audio.includes("setPeriodicWave(rivalWave)"), "load dependent exhaust and bandlimited rival engine");
 console.log("road shader declarations, throttle assist and engine voice source checks passed");

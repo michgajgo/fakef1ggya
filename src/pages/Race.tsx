@@ -387,6 +387,7 @@ export default function RacePage() {
       const r = raceRef.current;
       if (!r || !audioForeground()) return;
       r.input.fastSteer = control === "phone";
+      r.input.adaptiveAuto = control === "keyboard";
       if (control === "phone") {
         const peer = phoneRef.current;
         if (peer !== remotePeer) { remotePeer = peer; remotePit = remoteCamera = remoteReset = 0; revHold = 0; phoneRumble = -Infinity; lastImpact = 0; }
@@ -506,12 +507,11 @@ export default function RacePage() {
           reverse = false;
         }
       }
-      // Keyboard and touch share a throttle-only assist: no AI steering or automatic braking.
-      // Do not apply it before the start signal, after finishing, or against the driver's brake.
+      // Keyboard/touch: weather-aware speed assistance only; steering remains manual.
+      // Manual braking and reverse always override the assist, and it never launches on the grid.
       if (manual && !padLive) {
-        auto = false;
-        if (brake > 0 || reverse) throttle = 0;
-        else if (r.phase === "racing") throttle = 1;
+        auto = !reverse && brake === 0 && r.phase === "racing";
+        if (brake > 0 || reverse || auto) throttle = 0;
       }
       r.input.steer = steer;
       r.input.throttle = throttle;

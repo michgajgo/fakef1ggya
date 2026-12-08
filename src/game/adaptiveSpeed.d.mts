@@ -1,0 +1,1 @@
+export function adaptiveSpeedPedals(speed: number, manualBrake: number, wetness: number, rain: number, grip: number, grade: number, offRoad: boolean, drs: boolean, profile: (distance: number) => number, headingError?: number, lateralFraction?: number): { target: number; throttle: number; brake: number };
