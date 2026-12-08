@@ -28,6 +28,17 @@ jobs:
         run: npx vite build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+      - name: Install browser for road shader validation
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+      - name: Validate actual WebGL asphalt before publishing
+        run: |
+          npx vite preview --host 127.0.0.1 --port 4173 > /tmp/f1-preview.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4173/fakef1ggya/ > /dev/null && break; sleep 1; done
+          node test/road-shader-browser.mjs
+        env:
+          BASE_PATH: /fakef1ggya/
       - name: SPA fallback (so /race/... links work on refresh)
         run: cp dist/index.html dist/404.html && touch dist/.nojekyll
       - uses: actions/upload-pages-artifact@v3
