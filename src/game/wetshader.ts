@@ -123,10 +123,9 @@ vec2 wsRippleLayer( vec2 p, float cellM, float rate, float t, float seed ) {
 }
 // Enhanced ripple system with multiple layers for more realistic water effects
 vec2 wsRipples( vec2 p, float t ) {
-  // Primary ripple layer
-  vec2 primary = wsRippleLayer( p, RIPPLE_CELL_SIZE, RIPPLE_SPEED, t, 0.0 );
-  // Secondary ripple layer with different frequency and offset
-  vec2 secondary = wsRippleLayer( p, RIPPLE_CELL_SIZE * 0.75, RIPPLE_SECONDARY_SPEED, t, RIPPLE_SECONDARY_OFFSET );
+  // Explicit, independent world-space ripple bands.
+  vec2 primary = wsRippleLayer( p, 0.70, 1.25, t, 0.0 );
+  vec2 secondary = wsRippleLayer( p, 0.53, 1.60, t, 17.3 );
   // Combine ripples with proper weighting
   return primary + secondary * 0.6;
 }
@@ -193,14 +192,10 @@ vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, vec3 refl, float fil
   float attenuation = (240.0 * downwardBeam + 8.0 * smoothstep(0.04, 0.5, L.y)) / (90.0 + d2);
   float glossy = max(0.0, dot(reflect(-L, surface), viewDir));
   float specular = pow(glossy, mix(64.0, 11.0, rough));
-  // Simple height-based falloff for the light beam: core is brightest near the fixture,
-  // fading smoothly toward the edges. This avoids needing full ray-marching in the fragment
-  // shader while still selling the "volume" feel of floodlights.
-  float Ldist = length(L);
-  float beamWidth = smoothstep(0.24, 0.82, L.y / max(Ldist, 0.001));
-  float coreFalloff = 1.0 - smoothstep(0.0, 0.3, Ldist);
-  // Mix the narrow emitter image into the lobe; don't add the same lamp twice at its peak.
-  return vec2(max(0.0, dot(L, surface)), mix(specular, max(specular, 2.6 * traced), rayFade) * film) * attenuation * (0.8 + 0.2 * coreFalloff);
+  // Trace the finite light proxy only on wet, nearby surfaces.
+  float traced = 0.0;
+  if (uAnalytic > 0.5 && film * rayFade > 0.02) traced = wsTraceEmitter(vWetP, refl, fixture, 0.85, rough);
+  return vec2(max(0.0, dot(L, surface)), mix(specular, max(specular, 2.6 * traced), rayFade) * film) * attenuation;
 }`,
       )
       .replace(
@@ -261,6 +256,9 @@ vec3 wsSight = wsToCam / max( wsCameraDistance, 1e-4 );
   roughnessFactor = mix( roughnessFactor, roughnessFactor * 0.88, track * dry * 0.55 );
   float seamDist = vRoadUv.y * 9.0;
   float seam = smoothstep( 0.975, 0.999, fract( seamDist / 24.0 ) ) * ( 1.0 - smoothstep( 0.02, 0.09, fwidth( seamDist ) ) );
+  // A restrained grazing-angle sheen keeps dry asphalt textured rather than mirror-like.
+  float grazing = pow(1.0 - clamp(abs(sight.y), 0.0, 1.0), 3.0);
+  roughnessFactor = clamp(roughnessFactor * (1.0 - 0.13 * grazing * dry), 0.045, 1.0);
   diffuseColor.rgb *= 1.0 - 0.42 * seam;
   roughnessFactor = mix( roughnessFactor, roughnessFactor * 0.9, seam );
 }
@@ -376,6 +374,6 @@ if (uCarOn * wsFilm * wsRayFade > 0.02 && uAnalytic > 0.5 && wsReflect.y > 0.0) 
 }`,
       );
   };
-  material.customProgramCacheKey = () => "wet-road-analytic-ray-v7";
+  material.customProgramCacheKey = () => "wet-road-analytic-ray-v8";
   material.needsUpdate = true;
 }

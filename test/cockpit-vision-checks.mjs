@@ -185,3 +185,12 @@ for (const fps of [30,60,120,240]) {
 }
 assert.ok(model.includes("slick-rubber-grain-v1") && model.includes("sx * 0.39"),"rubber detail and lowered side padding");
 console.log("compact cockpit, time trial chevrons and steering look checks passed");
+
+// Shared asphalt regression: GLSL is compiled at runtime, not by TypeScript.
+assert.ok(!/\bRIPPLE_(?:CELL_SIZE|SPEED|SECONDARY_SPEED|SECONDARY_OFFSET)\b/.test(wetShader), "ripple parameters must be defined in GLSL");
+const fixture = wetShader.slice(wetShader.indexOf("vec2 fixtureLight("), wetShader.indexOf("#include <roughnessmap_fragment>"));
+assert.ok(fixture.includes("float traced = 0.0;") && fixture.includes("wsTraceEmitter(vWetP, refl, fixture"), "fixture reflection declares traced before use");
+assert.ok(world.includes('roadMesh.name = "Asphalt racing surface"'), "shared road mesh identifiable");
+assert.ok(racePage.includes('if (manual && !padLive)') && racePage.includes('if (brake > 0 || reverse) throttle = 0;') && racePage.includes('else if (r.phase === "racing") throttle = 1;'), "keyboard/touch throttle-only assist with brake priority");
+assert.ok(audio.includes("this.exhaustNoise.gain.setTargetAtTime") && audio.includes("setPeriodicWave(rivalWave)"), "load dependent exhaust and bandlimited rival engine");
+console.log("road shader declarations, throttle assist and engine voice source checks passed");
