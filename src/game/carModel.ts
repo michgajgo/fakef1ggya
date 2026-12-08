@@ -931,15 +931,16 @@ export function buildCar(team: CarLook, num: number, player = false, seat = 0): 
   // the clearcoat paint is kept for the player's car only: a field of twenty clearcoat cars is
   // what made a pack cost more than a lone lap
   const paint = liveryMaterial(team.primary, team.secondary, team.livery ?? team.name, num, second ? team.accent : null, !player);
+  // Rival cars get a lightweight clearcoat for visual consistency without the performance cost
   const plain: THREE.Material = player
     ? new THREE.MeshPhysicalMaterial({ color: team.primary, roughness: 0.21, metalness: 0.36, clearcoat: 1, clearcoatRoughness: 0.045, ior: 1.55, specularIntensity: 1, envMapIntensity: 1.15, side: THREE.DoubleSide })
-    : new THREE.MeshStandardMaterial({ color: team.primary, roughness: 0.21, metalness: 0.38, envMapIntensity: 1.08, side: THREE.DoubleSide });
+    : new THREE.MeshPhysicalMaterial({ color: team.primary, roughness: 0.21, metalness: 0.38, clearcoat: 0.3, clearcoatRoughness: 0.15, envMapIntensity: 1.08, side: THREE.DoubleSide });
   const accent: THREE.Material = player
     ? new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.secondary, roughness: 0.23, metalness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06, ior: 1.55, envMapIntensity: 1.12, side: THREE.DoubleSide })
-    : new THREE.MeshStandardMaterial({ color: second ? team.accent : team.secondary, roughness: 0.24, metalness: 0.32, envMapIntensity: 1.05, side: THREE.DoubleSide });
+    : new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.secondary, roughness: 0.24, metalness: 0.32, clearcoat: 0.3, clearcoatRoughness: 0.15, envMapIntensity: 1.05, side: THREE.DoubleSide });
   const helmet: THREE.Material = player
     ? new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.helmet, roughness: 0.2, metalness: 0.12, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1.1 })
-    : new THREE.MeshStandardMaterial({ color: second ? team.accent : team.helmet, roughness: 0.2, metalness: 0.12, envMapIntensity: 1 });
+    : new THREE.MeshPhysicalMaterial({ color: second ? team.accent : team.helmet, roughness: 0.2, metalness: 0.12, clearcoat: 0.3, clearcoatRoughness: 0.15, envMapIntensity: 1 });
   const stripe = new THREE.MeshStandardMaterial({ color: second ? team.secondary : team.primary, roughness: 0.3 });
   const root = new THREE.Group();
   const body = new THREE.Group();

@@ -181,6 +181,7 @@ export class PostFX {
     // threshold sits above white paint (about 1.0 in linear light), so only lamps, glints, LED
     // boards, the wet road and sparks bleed; the strength is low enough that a white kerb keeps
     // its edge, and the wide radius is what makes the halo feel like a lens rather than a blur.
+    // Natural bloom: a faint halo with a small hot core. Threshold above white paint so kerbs stay sharp.
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.145, 0.55, 1.3);
     // One NaN or infinite pixel (a glint where a normal degenerates at grazing light) is spread by
     // the blur over the whole picture and the screen turned black once the car was moving. The

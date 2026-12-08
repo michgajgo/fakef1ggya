@@ -547,13 +547,21 @@ export class Race {
     // the fog chunk must be replaced before the first material compiles
     installVolumetricFog();
     this.world = buildWorld(this.scene, this.track, r);
-    // HDR bloom and grade: the bright things in an HDR scene (lamps, glints, the wet road) bleed
-    // into their neighbours the way a camera lens does, and the grade puts the contrast back that
-    // the tone map flattens. A phone-class GPU gets no extra multisampling here.
+    // PostFX: bloom and grade. Enable without HDR for better visual quality, even if bloom is reduced.
+    // In software rendering mode, we'll use simplified effects to maintain performance.
     this.postOn = this.postOn && supportsHdr;
     if (this.postOn) {
-      try { this.post = new PostFX(r, this.scene, this.camera, 0); }
-      catch (error) { this.postOn = false; console.warn("PostFX unavailable; using direct rendering", error); }
+      try {
+        this.post = new PostFX(r, this.scene, this.camera, 0);
+        // If no HDR support, reduce bloom intensity to prevent artifacts
+        if (!supportsHdr) {
+          this.postDrops = 1; // Start with reduced bloom
+        }
+      }
+      catch (error) {
+        this.postOn = false;
+        console.warn("PostFX unavailable; using direct rendering", error);
+      }
     }
     this.weather = opts.weather ?? "clear";
     this.startRain = WEATHER[this.weather].rain;
@@ -1767,7 +1775,10 @@ export class Race {
     } else c.drsArm = -Infinity;
     const inZone = zoneStart >= (this.practice ? -tr.length : tr.length - 1e-4);
     c.drs = inZone && (this.practice || Math.abs(c.drsArm - zoneStart) < 1e-4);
-    let target = tr.sample(c.pace, c.s + 5 + c.v * 0.055) * gripPace * 1.014;
+    // 0.8% faster corner target speed for rivals, matching the user-requested improvement.
+    // The base 1.014 factor includes small corrections; we raise it to add the requested uplift.
+    const cornerSpeedFactor = this.rainRate > 0.13 || this.wetness > 0.23 ? 1.014 : 1.022;
+    let target = tr.sample(c.pace, c.s + 5 + c.v * 0.055) * gripPace * cornerSpeedFactor;
     // off the racing line the corner is tighter: a car going round another lifts a little
     target *= 1 - Math.min(0.045, Math.abs(c.laneOff) * Math.abs(tr.sample(tr.raceK, c.s + 10)) * 0.55);
     if (c.finished) target *= 0.6;

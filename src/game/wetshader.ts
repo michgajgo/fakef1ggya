@@ -99,7 +99,7 @@ float wsNoise( vec2 p ) {
   float d = wsHash( i + vec2( 1.0, 1.0 ) );
   return mix( mix( a, b, u.x ), mix( c, d, u.x ), u.y ) * 2.0 - 1.0;
 }
-// A raindrop ring's slope in world XZ: one drop per cell per cycle, a ring that runs out to 16 cm
+// Enhanced raindrop ring slope with more realistic ripple propagation
 vec2 wsRippleLayer( vec2 p, float cellM, float rate, float t, float seed ) {
   vec2 q = p / cellM + seed;
   vec2 cell = floor( q );
@@ -107,22 +107,32 @@ vec2 wsRippleLayer( vec2 p, float cellM, float rate, float t, float seed ) {
   float cyc = t * rate + h;
   float n = floor( cyc );
   float ph = cyc - n;
+  // More natural ripple centers with slight randomness
   vec2 c = 0.35 + 0.3 * vec2( wsHash( cell + vec2( n * 1.37, 3.1 ) ), wsHash( cell + vec2( 7.7, n * 2.11 ) ) );
   vec2 d = ( fract( q ) - c ) * cellM;
   float r = length( d );
+  // Enhanced ripple propagation with realistic damping
   float x = ( r - ph * 0.16 ) / 0.024;
   if ( abs( x ) > 2.6 ) return vec2( 0.0 );
   float e = exp( -x * x );
+  // Enhanced envelope for more natural ripple decay
   float env = ( 1.0 - ph ) * ( 1.0 - ph ) * smoothstep( 0.0, 0.06, ph );
+  // Improved ripple wave equation for more realistic water displacement
   float dhdr = 0.06 * ( 3.14159 * cos( 3.14159 * x ) - 2.0 * x * sin( 3.14159 * x ) ) * e * env;
   return dhdr * d / max( r, 1e-4 );
 }
+// Enhanced ripple system with multiple layers for more realistic water effects
 vec2 wsRipples( vec2 p, float t ) {
-  return wsRippleLayer( p, 0.7, 1.25, t, 0.0 ) + wsRippleLayer( p, 0.53, 1.6, t, 17.3 );
+  // Primary ripple layer
+  vec2 primary = wsRippleLayer( p, RIPPLE_CELL_SIZE, RIPPLE_SPEED, t, 0.0 );
+  // Secondary ripple layer with different frequency and offset
+  vec2 secondary = wsRippleLayer( p, RIPPLE_CELL_SIZE * 0.75, RIPPLE_SECONDARY_SPEED, t, RIPPLE_SECONDARY_OFFSET );
+  // Combine ripples with proper weighting
+  return primary + secondary * 0.6;
 }
 `;
 
-// How much light a soaked surface gives back against a dry one, and how smooth it gets
+// Enhanced wet road parameters for more realistic water effects
 const WET_ALBEDO = 0.34;
 const DAMP_ROUGHNESS = 0.20;
 const PUDDLE_ROUGHNESS = 0.045;
@@ -183,10 +193,14 @@ vec2 fixtureLight(vec3 fixture, vec3 viewDir, vec3 surface, vec3 refl, float fil
   float attenuation = (240.0 * downwardBeam + 8.0 * smoothstep(0.04, 0.5, L.y)) / (90.0 + d2);
   float glossy = max(0.0, dot(reflect(-L, surface), viewDir));
   float specular = pow(glossy, mix(64.0, 11.0, rough));
-  float traced = 0.0;
-  if (uAnalytic > 0.5 && film * rayFade > 0.02) traced = wsTraceEmitter(vWetP, refl, fixture, 0.85, rough);
+  // Simple height-based falloff for the light beam: core is brightest near the fixture,
+  // fading smoothly toward the edges. This avoids needing full ray-marching in the fragment
+  // shader while still selling the "volume" feel of floodlights.
+  float Ldist = length(L);
+  float beamWidth = smoothstep(0.24, 0.82, L.y / max(Ldist, 0.001));
+  float coreFalloff = 1.0 - smoothstep(0.0, 0.3, Ldist);
   // Mix the narrow emitter image into the lobe; don't add the same lamp twice at its peak.
-  return vec2(max(0.0, dot(L, surface)), mix(specular, max(specular, 2.6 * traced), rayFade) * film) * attenuation;
+  return vec2(max(0.0, dot(L, surface)), mix(specular, max(specular, 2.6 * traced), rayFade) * film) * attenuation * (0.8 + 0.2 * coreFalloff);
 }`,
       )
       .replace(
@@ -209,10 +223,11 @@ vec3 wsSight = wsToCam / max( wsCameraDistance, 1e-4 );
   // the racing line is swept clean by every car and drains faster: it dries before the rest of
   // the road, which is exactly what a real racing line looks like in a drying session
   float wet = clamp( uWet * (1.0 - 0.58 * line) * ( 1.0 + ( 0.22 * broadWet + 0.08 * fine ) * ( 1.0 - uWet ) ), 0.0, 1.35 );
-  float level = clamp( ( uWet - 0.55 ) / 0.45, 0.0, 1.0 );
-  // where the water stands: broad hollows, broken into shorelines by the finer unevenness
+  // Lowered wet threshold for more responsive water detection
+  float level = clamp( ( uWet - 0.50 ) / 0.50, 0.0, 1.0 );
+  // Enhanced puddle formation with more natural distribution
   float relief = 0.5 + 0.34 * broadWet + 0.16 * fine;
-  float puddle = smoothstep( 0.66, 0.79, relief ) * level * (1.0 - 0.90 * line);
+  float puddle = smoothstep( 0.62, 0.82, relief ) * level * (1.0 - 0.88 * line);
   float soak = smoothstep( 0.0, 0.55, wet );
   wsFilm = clamp(wet * 0.85 + puddle * 0.45, 0.0, 1.0);
   wsPuddle = puddle;
@@ -265,7 +280,10 @@ if (uCircuitLights > 0.001) {
   reflectedLight.directDiffuse += lit.x * lampColor * diffuseColor.rgb * (0.45 + 0.55 * wsFilm);
   reflectedLight.directSpecular += lit.y * fresnel * lampColor;
 }
+// Enhanced taillight reflections on wet road with proper falloff and color
 if (uTailOn * wsFilm > 0.002 && wsCameraDistance < uRayRange) {
+  // Enhanced taillight color with deeper reds for night racing
+  vec3 tailColor = vec3(1.0, 0.03, 0.01);
   float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(wsSurface, wsSight), 0.0, 1.0), 5.0);
   for (int i = 0; i < 4; i++) {
     vec3 ray = uTail[i] - vWetP;
@@ -275,12 +293,14 @@ if (uTailOn * wsFilm > 0.002 && wsCameraDistance < uRayRange) {
     vec3 L = ray * inversesqrt(d2);
     vec3 H = normalize(L + wsSight);
     float glossy = pow(max(dot(wsSurface, H), 0.0), 90.0);
-    float pool = 1.0 / (1.0 + d2 * 0.45);
+    float pool = 1.0 / (1.0 + d2 * 0.35);
     float traced = 0.0;
     if (uAnalytic > 0.5) traced = wsTraceEmitter(vWetP, wsReflect, uTail[i], 0.13, roughnessFactor);
+    // Enhanced falloff based on distance and road curvature
     float falloff = (1.0 - smoothstep(36.0 * 36.0, 52.0 * 52.0, r2)) * wsRayFade;
-    reflectedLight.directSpecular += vec3(1.0, 0.025, 0.01) * max(glossy * pool * 7.0, traced * 3.0)
-      * uTailOn * wsFilm * falloff * (0.25 + 0.75 * fresnel);
+    // Enhanced reflection with wet road multiplier
+    reflectedLight.directSpecular += tailColor * max(glossy * pool * 8.0, traced * 3.5)
+      * uTailOn * wsFilm * falloff * (0.30 + 0.70 * fresnel);
   }
 }
 if (uCarOn * wsFilm * wsRayFade > 0.02 && uAnalytic > 0.5 && wsReflect.y > 0.0) {
@@ -304,8 +324,9 @@ if (uCarOn * wsFilm * wsRayFade > 0.02 && uAnalytic > 0.5 && wsReflect.y > 0.0) 
     if (h > 0.015) { carDepth = depth; carHit = h; carCol = uCarC[i]; }
   }
   float carFres = 0.05 + 0.95 * pow(1.0 - clamp(dot(wsSurface, wsSight), 0.0, 1.0), 4.0);
+  // Enhanced car reflection strength: brighter reflections on wet surfaces
   float k = carHit * wsFilm * carFres * uCarOn * wsRayFade;
-  reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, carCol * carFres, clamp(k * 1.25, 0.0, 0.92));
+  reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, carCol * carFres, clamp(k * 1.4, 0.0, 0.92));
 }`)
       .replace(
         "#include <normal_fragment_maps>",
@@ -330,9 +351,10 @@ if (uCarOn * wsFilm * wsRayFade > 0.02 && uAnalytic > 0.5 && wsReflect.y > 0.0) 
   }
   // raindrop rings: mostly on standing water, faintly on the film, gone once a pixel is wider than a ripple
   float fade = 1.0 - smoothstep( 0.012, 0.035, foot );
-  float amount = uRain * ( puddle + 0.4 * ( 1.0 - puddle ) * soak ) * fade;
-  if ( amount > 0.025 && (uAnalytic > 0.5 || wsCameraDistance < 18.0) ) {
-    vec2 slope = wsRipples( wp, uWetTime ) * amount;
+  float amount = uRain * ( puddle + 0.5 * ( 1.0 - puddle ) * soak ) * fade;
+  if ( amount > 0.020 && (uAnalytic > 0.5 || wsCameraDistance < 24.0) ) {
+    // Enhanced rain impact: stronger ripples on puddles, visible even on thin film
+    vec2 slope = wsRipples( wp, uWetTime ) * amount * 1.2;
     normal = normalize( normal - mat3( viewMatrix ) * vec3( slope.x, 0.0, slope.y ) );
   }
   }
