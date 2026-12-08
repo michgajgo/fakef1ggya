@@ -27,6 +27,17 @@ jobs:
       - run: npx vite build
         env:
           BASE_PATH: /fakef1ggya/
+      - name: Install browser for WebGL road regression
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+      - name: Compile actual road shaders in a browser
+        run: |
+          npx vite preview --host 127.0.0.1 --port 4173 > /tmp/f1-preview.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4173/fakef1ggya/ > /dev/null && break; sleep 1; done
+          node test/road-shader-browser.mjs
+        env:
+          BASE_PATH: /fakef1ggya/
       - uses: actions/upload-artifact@v4
         with:
           name: validated-preview

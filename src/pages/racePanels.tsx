@@ -338,7 +338,7 @@ export function RacePanels() {
                   <div className="rounded bg-black/40 p-4 text-sm leading-[1.8] text-[#c8cfdc]" style={{ wordBreak: "keep-all" }}>
                     <div><b className="text-white">← →</b> 조향 · <b className="text-white">↑</b> 가속 · <b className="text-white">↓ / 스페이스</b> 브레이크 (멈춘 뒤 계속 누르면 후진)</div>
                     <div><b className="text-white">P</b> 피트 인 · <b className="text-white">V</b> 무전 · <b className="text-white">D</b> DRS · <b className="text-white">C</b> 시점 · <b className="text-white">R</b> 트랙 복귀 · <b className="text-white">M</b> 소리</div>
-                    <div className="mt-2 text-[#8a93a6]">휴대폰·태블릿에서는 화면 아래 버튼으로 조종하고 가속은 자동이에요. 브레이크를 누르면 서고, 멈춘 뒤 계속 누르면 후진해요. 키보드로는 가속도 직접 하며, 손을 떼면 차는 알아서 달리지 않아요.</div>
+                    <div className="mt-2 text-[#8a93a6]">키보드·터치 모드는 출발 신호 이후 자동 가속합니다. 조향과 브레이크는 직접 조작하고, 브레이크를 떼면 다시 가속해요. 멈춘 뒤 브레이크를 계속 누르면 후진합니다.</div>
                   </div>
                 ) : cam === "on" && visionRef.current ? (
                   <div>

@@ -1,7 +1,5 @@
-// Synthesised V6 turbo-hybrid: two detuned saws through a waveshaper and a resonant low-pass,
-// a noise bed for wind and tyre scrub, and a short click on gear changes.
-// The shaper runs oversampled and is fed below full scale: a hard-clipped saw folds back as
-// harsh inharmonic tones, worst when the microphone pulls the device to a lower sample rate.
+// Original procedural V6 turbo-hybrid: firing-order harmonics, mechanical orders,
+// load-dependent exhaust turbulence, turbo and separate spatial ambience.
 // Shared page lifecycle: iPadOS may freeze animation frames while audio keeps running.
 let pageActive = true;
 export function audioForeground() { return pageActive && document.visibilityState === "visible"; }
@@ -122,6 +120,8 @@ export class EngineAudio {
   private turboF: BiquadFilterNode;
   private noise: AudioBufferSourceNode;
   private eng: GainNode;
+  private exhaustNoise: GainNode;
+  private exhaustNoiseF: BiquadFilterNode;
   private wind: GainNode;
   private windF: BiquadFilterNode;
   private hiss: GainNode;
@@ -161,8 +161,18 @@ export class EngineAudio {
     // the mix sits close to full scale: the old 0.6 (and the 0.55 set by level()) left the car
     // so quiet on a phone speaker that it sounded like the race had no sound at all
     this.master.gain.value = 0.9;
+    const wave = (harmonics: number[], phases: number[] = []) => {
+      const real = new Float32Array(harmonics.length), imag = new Float32Array(harmonics.length);
+      for (let i = 1; i < harmonics.length; i++) {
+        const phase = phases[i] ?? 0;
+        real[i] = harmonics[i] * Math.sin(phase);
+        imag[i] = harmonics[i] * Math.cos(phase);
+      }
+      return ctx.createPeriodicWave(real, imag);
+    };
+    const rivalWave = wave([0, 1, 0.43, 0.30, 0.13, 0.10, 0.045], [0, 0, 0.4, -0.3, 0.8]);
     for (let i = 0; i < 3; i++) {
-      const o = ctx.createOscillator(); o.type = "sawtooth"; o.frequency.value = 90;
+      const o = ctx.createOscillator(); o.setPeriodicWave(rivalWave); o.frequency.value = 90;
       const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 900; f.Q.value = 2.5;
       const g = ctx.createGain(); g.gain.value = 0;
       const p = ctx.createPanner();
@@ -198,7 +208,7 @@ export class EngineAudio {
     for (let i = 0; i < 1024; i++) { const x = (i / 1023) * 2 - 1; curve[i] = Math.tanh(x * 1.08); }
     shaper.curve = curve;
     shaper.oversample = "2x";
-    const drive = ctx.createGain(); drive.gain.value = 0.29; // two saws and a square sum to 2.25: keep them inside the curve
+    const drive = ctx.createGain(); drive.gain.value = 0.36; // headroom for the weighted firing orders
     drive.connect(shaper);
     // a narrow peak riding on top of the low-pass: the metallic rasp of the exhaust note
     this.rasp = ctx.createBiquadFilter();
@@ -213,23 +223,23 @@ export class EngineAudio {
     this.eng.gain.value = 0;
     // Original harmonic spectra, not samples from a commercial game. The firing
     // fundamental is the V6 pulse; the lower mechanical order supplies body.
-    const wave = (harmonics: number[]) => ctx.createPeriodicWave(new Float32Array(harmonics.length), new Float32Array(harmonics));
-    this.o1 = ctx.createOscillator(); this.o1.setPeriodicWave(wave([0,1,0.57,0.35,0.24,0.13,0.075,0.044,0.025,0.012]));
-    this.o2 = ctx.createOscillator(); this.o2.setPeriodicWave(wave([0,0.78,0.36,0.25,0.14,0.09,0.045,0.026,0.012])); this.o2.detune.value = 3;
-    this.o3 = ctx.createOscillator(); this.o3.setPeriodicWave(wave([0,1,0.18,0.12,0.04]));
-    const g3 = ctx.createGain(); g3.gain.value = 0.26;
+    this.o1 = ctx.createOscillator(); this.o1.setPeriodicWave(wave([0,1,0.68,0.43,0.24,0.18,0.09,0.055,0.032,0.018], [0,0,0.32,-0.42,0.76,-0.65,0.95]));
+    this.o2 = ctx.createOscillator(); this.o2.setPeriodicWave(wave([0,1,0.32,0.19,0.10,0.065,0.03], [0,0,0.5,-0.6,0.35]));
+    const g2 = ctx.createGain(); g2.gain.value = 0.28;
+    this.o3 = ctx.createOscillator(); this.o3.setPeriodicWave(wave([0,1,0.24,0.12,0.04]));
+    const g3 = ctx.createGain(); g3.gain.value = 0.14;
     // An octave above the body note: the hard, bright edge of a V6 that a pair of saws alone
     // cannot make. Quiet enough that it adds bite without turning into a buzz.
-    this.o4 = ctx.createOscillator(); this.o4.setPeriodicWave(wave([0,1,0.45,0.22,0.12,0.05])); this.o4.detune.value = -3;
-    const g4 = ctx.createGain(); g4.gain.value = 0.056;
-    this.o1.connect(drive); this.o2.connect(drive); this.o3.connect(g3).connect(drive); this.o4.connect(g4).connect(drive);
+    this.o4 = ctx.createOscillator(); this.o4.setPeriodicWave(wave([0,1,0.32,0.15,0.07], [0,0,0.6,-0.35]));
+    const g4 = ctx.createGain(); g4.gain.value = 0.095;
+    this.o1.connect(drive); this.o2.connect(g2).connect(drive); this.o3.connect(g3).connect(drive); this.o4.connect(g4).connect(drive);
     // Voiced against the reference onboard recording the owner sent: its engine sits mostly in
     // 1-4 kHz (the high-rev scream), with little energy under 150 Hz. The old low shelf boosted the
     // boom that a phone or tablet speaker turns into mud, so the body is trimmed a little and a
     // broad presence peak brings the scream forward instead of simply making everything louder.
-    const bodyEQ = ctx.createBiquadFilter(); bodyEQ.type = "lowshelf"; bodyEQ.frequency.value = 180; bodyEQ.gain.value = -1.5;
-    const presence = ctx.createBiquadFilter(); presence.type = "peaking"; presence.frequency.value = 2600; presence.Q.value = 0.8; presence.gain.value = 3.2;
-    const airEQ = ctx.createBiquadFilter(); airEQ.type = "highshelf"; airEQ.frequency.value = 5600; airEQ.gain.value = -1.8;
+    const bodyEQ = ctx.createBiquadFilter(); bodyEQ.type = "lowshelf"; bodyEQ.frequency.value = 180; bodyEQ.gain.value = 0.5;
+    const presence = ctx.createBiquadFilter(); presence.type = "peaking"; presence.frequency.value = 2100; presence.Q.value = 0.75; presence.gain.value = 1.7;
+    const airEQ = ctx.createBiquadFilter(); airEQ.type = "highshelf"; airEQ.frequency.value = 4900; airEQ.gain.value = -2.2;
     shaper.connect(this.lp).connect(this.rasp).connect(bodyEQ).connect(presence).connect(airEQ).connect(this.eng).connect(this.master);
 
     const noise = (this.noise = ctx.createBufferSource());
@@ -237,6 +247,13 @@ export class EngineAudio {
     const d = buf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     noise.buffer = buf; noise.loop = true;
+    // Broad combustion texture; load and RPM drive this layer.
+    this.exhaustNoiseF = ctx.createBiquadFilter();
+    this.exhaustNoiseF.type = "bandpass";
+    this.exhaustNoiseF.frequency.value = 750;
+    this.exhaustNoiseF.Q.value = 0.75;
+    this.exhaustNoise = ctx.createGain(); this.exhaustNoise.gain.value = 0;
+    noise.connect(this.exhaustNoiseF).connect(this.exhaustNoise).connect(this.lp);
     this.windF = ctx.createBiquadFilter(); this.windF.type = "bandpass"; this.windF.Q.value = 0.6;
     this.wind = ctx.createGain(); this.wind.gain.value = 0;
     noise.connect(this.windF).connect(this.wind).connect(this.master);
@@ -369,17 +386,19 @@ export class EngineAudio {
     this.o4.frequency.setTargetAtTime(f * 2, t, 0.018);
     // open the filter further up the revs than before: the old 4 kHz ceiling at full throttle
     // filed the top off the note and made it sound muffled through a phone speaker
-    this.lp.frequency.setTargetAtTime(1200 + throttle * 3200 + rpm * 0.155, t, 0.035);
+    this.lp.frequency.setTargetAtTime(Math.min(this.ctx.sampleRate * 0.42, 950 + throttle * 2600 + rpm * 0.21), t, 0.035);
+    this.exhaustNoiseF.frequency.setTargetAtTime(450 + f * 1.55, t, 0.055);
+    this.exhaustNoise.gain.setTargetAtTime(0.018 + 0.065 * throttle * Math.min(1, rpm / 9000), t, 0.045);
     // the rasp sits an octave and a half above the firing frequency and climbs with the revs
     this.rasp.frequency.setTargetAtTime(420 + f * 1.8, t, 0.045);
-    this.rasp.gain.setTargetAtTime(0.35 + throttle * 1.15, t, 0.055);
+    this.rasp.gain.setTargetAtTime(0.2 + throttle * 0.85, t, 0.055);
     // a gear change owns the gain for a moment, so the cut is heard instead of being
     // overwritten by the next frame's target and smeared into a wobble
     // the exhaust is the sound of the game: idle is clearly audible and full throttle is loud
-    if (t >= this.cutUntil) this.eng.gain.setTargetAtTime(0.24 + throttle * 0.40, t, 0.05);
+    if (t >= this.cutUntil) this.eng.gain.setTargetAtTime(0.28 + throttle * 0.46, t, 0.045);
     this.windF.frequency.setTargetAtTime(145 + Math.min(90, speed) * 6.2, t, 0.1);
-    this.wind.gain.setTargetAtTime(Math.min(0.043, (speed / 95) ** 2 * 0.043), t, 0.18);
-    this.hiss.gain.setTargetAtTime(Math.min(0.010, (speed / 95) ** 2 * 0.010) * (0.7 + wetness * 0.3), t, 0.18);
+    this.wind.gain.setTargetAtTime(Math.min(0.030, (speed / 95) ** 2 * 0.030), t, 0.18);
+    this.hiss.gain.setTargetAtTime(Math.min(0.006, (speed / 95) ** 2 * 0.006) * (0.7 + wetness * 0.3), t, 0.18);
     // tyre scrub: a band that rises with the slide, so a lock-up is a squeal and a small slip is a hiss
     // a wide, soft band: a narrow high-Q peak here squealed like an electrical hiss when the
     // tyres slid a little on every corner
@@ -436,12 +455,12 @@ export class EngineAudio {
   shift() {
     const ctx = this.ctx, t = ctx.currentTime;
     const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
-    o.type = "square";
-    o.frequency.setValueAtTime(104, t);
-    o.frequency.exponentialRampToValueAtTime(54, t + 0.07);
+    o.type = "triangle";
+    o.frequency.setValueAtTime(155, t);
+    o.frequency.exponentialRampToValueAtTime(64, t + 0.055);
     f.type = "lowpass"; f.frequency.value = 850;
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(0.07, t + 0.008);
+    g.gain.linearRampToValueAtTime(0.045, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
     o.connect(f).connect(g).connect(this.master);
     o.start(t); o.stop(t + 0.12);

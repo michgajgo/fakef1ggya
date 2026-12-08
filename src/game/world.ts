@@ -606,7 +606,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
   const asphaltN = keep(T.asphaltNormalTexture());
   const asphaltR = keep(T.asphaltRoughTexture());
   // Sharper oblique road textures at the low cockpit eye; no additional shader pass.
-  const roadAnisotropy = matchMedia("(pointer: coarse)").matches ? 4 : 8;
+  const roadAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), matchMedia("(pointer: coarse)").matches ? 8 : 16);
   for (const tex of [asphalt, asphaltN, asphaltR]) tex.anisotropy = roadAnisotropy;
   // a roughness map so the sheen of the sun moves across polished and coarse patches instead of
   // sitting flat on the whole road, and a little more relief from the stone normal map
@@ -639,6 +639,7 @@ export function buildWorld(scene: THREE.Scene, track: Track, renderer: THREE.Web
     }
   }
   const roadMesh = toMesh(road, roadMat);
+  roadMesh.name = "Asphalt racing surface";
   const roadGeo = roadMesh.geometry;
   const coords = roadGeo.getAttribute("uv");
   const offsets = new Float32Array(coords.count);

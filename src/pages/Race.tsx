@@ -506,6 +506,13 @@ export default function RacePage() {
           reverse = false;
         }
       }
+      // Keyboard and touch share a throttle-only assist: no AI steering or automatic braking.
+      // Do not apply it before the start signal, after finishing, or against the driver's brake.
+      if (manual && !padLive) {
+        auto = false;
+        if (brake > 0 || reverse) throttle = 0;
+        else if (r.phase === "racing") throttle = 1;
+      }
       r.input.steer = steer;
       r.input.throttle = throttle;
       r.input.brake = brake;
